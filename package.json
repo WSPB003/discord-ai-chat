@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node bot.js",
     "dev": "node --watch bot.js",
-    "check": "node --check bot.js"
+    "check": "node --check bot.js && node --check pvp.js"
   },
   "keywords": [
     "discord",

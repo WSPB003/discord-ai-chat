@@ -15,5 +15,8 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 
+# Runtime data
+stats.json
+
 # Railway local CLI cache
 .railway/

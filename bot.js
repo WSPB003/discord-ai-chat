@@ -4,7 +4,13 @@ const {
   Client,
   Events,
   GatewayIntentBits,
+  MessageFlags,
 } = require("discord.js");
+const {
+  isDuelCommand,
+  handleDuelCommand,
+  handleDuelInteraction,
+} = require("./pvp");
 
 const REQUIRED_ENV = ["DISCORD_TOKEN", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL"];
 const missingEnv = REQUIRED_ENV.filter((key) => !process.env[key]?.trim());
@@ -377,6 +383,26 @@ client.once(Events.ClientReady, (readyClient) => {
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || message.system) return;
 
+  // จัดการมินิเกมประลองเวท (!duel / !stats) แยกห้องตาม PVP_CHANNEL_ID
+  if (isDuelCommand(message.content)) {
+    const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
+    if (pvpChannelId && message.channelId !== pvpChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (!targetChannelId || message.channelId === targetChannelId) {
+        await message.reply({
+          content: `จะตีกันไปห้อง <#${pvpChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleDuelCommand(message).catch((err) => {
+      console.error("[PvP Command Error]", err);
+    });
+    return;
+  }
+
   const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
   const isTargetChannel =
     targetChannelId && message.channelId === targetChannelId;
@@ -459,6 +485,26 @@ client.on(Events.MessageCreate, async (message) => {
         .catch(() => {});
     }
   });
+});
+
+client.on(Events.InteractionCreate, async (interaction) => {
+  try {
+    await handleDuelInteraction(interaction);
+  } catch (err) {
+    console.error("[PvP Interaction Error]", err);
+    if (
+      interaction.isRepliable() &&
+      !interaction.replied &&
+      !interaction.deferred
+    ) {
+      await interaction
+        .reply({
+          content: "ปุ่มแอบเอ๋อว่ะ ลองกดใหม่อีกรอบดิ๊เพื่อน",
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+    }
+  }
 });
 
 client.on(Events.Error, (err) => {
