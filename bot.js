@@ -11,6 +11,11 @@ const {
   handleDuelCommand,
   handleDuelInteraction,
 } = require("./pvp");
+const {
+  isShopCommand,
+  handleShopCommand,
+  handleShopInteraction,
+} = require("./shop");
 
 const REQUIRED_ENV = ["DISCORD_TOKEN", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL"];
 const missingEnv = REQUIRED_ENV.filter((key) => !process.env[key]?.trim());
@@ -388,7 +393,14 @@ client.on(Events.MessageCreate, async (message) => {
     const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
     if (pvpChannelId && message.channelId !== pvpChannelId) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
-      if (!targetChannelId || message.channelId === targetChannelId) {
+      const shopChannelId = (
+        process.env.SHOP_CHANNEL_ID || process.env["Shop-CHANNEL_ID"]
+      )?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === shopChannelId
+      ) {
         await message.reply({
           content: `จะตีกันไปห้อง <#${pvpChannelId}> นู่นเพื่อน`,
           allowedMentions: SAFE_ALLOWED_MENTIONS,
@@ -399,6 +411,33 @@ client.on(Events.MessageCreate, async (message) => {
 
     await handleDuelCommand(message).catch((err) => {
       console.error("[PvP Command Error]", err);
+    });
+    return;
+  }
+
+  // จัดการร้านค้าตรอกไดแอกอน & ธนาคารกริงกอตส์ แยกห้องตาม SHOP_CHANNEL_ID
+  if (isShopCommand(message.content)) {
+    const shopChannelId = (
+      process.env.SHOP_CHANNEL_ID || process.env["Shop-CHANNEL_ID"]
+    )?.trim();
+    if (shopChannelId && message.channelId !== shopChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId
+      ) {
+        await message.reply({
+          content: `เรื่องเงินกับร้านค้าไปห้อง <#${shopChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleShopCommand(message).catch((err) => {
+      console.error("[Shop Command Error]", err);
     });
     return;
   }
@@ -489,9 +528,11 @@ client.on(Events.MessageCreate, async (message) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
-    await handleDuelInteraction(interaction);
+    const handledDuel = await handleDuelInteraction(interaction);
+    if (handledDuel) return;
+    await handleShopInteraction(interaction);
   } catch (err) {
-    console.error("[PvP Interaction Error]", err);
+    console.error("[Interaction Error]", err);
     if (
       interaction.isRepliable() &&
       !interaction.replied &&

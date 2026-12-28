@@ -1,5 +1,3 @@
-const fs = require("fs");
-const path = require("path");
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -7,11 +5,18 @@ const {
   EmbedBuilder,
   MessageFlags,
 } = require("discord.js");
+const {
+  MAX_LOAN,
+  SHOP_ITEMS,
+  loadData,
+  saveData,
+  getUser,
+  getMaxStamina,
+} = require("./shop");
 
-const STATS_FILE =
-  process.env.STATS_FILE_PATH?.trim() || path.join(__dirname, "stats.json");
 const PENDING_TIMEOUT_MS = 60_000;
 const TURN_TIMEOUT_MS = 180_000; // 3 นาทีถ้าไม่เดินเทิร์นจะจบแมตช์กันผู้เล่นค้างในระบบ
+const WIN_REWARD = 200;
 
 const activeDuels = new Map();
 const pendingDuels = new Map();
@@ -155,47 +160,24 @@ function isDuelCommand(content = "") {
   return cmd === "!duel" || cmd === "!stats";
 }
 
-// ===== ระบบสถิติ stats.json =====
-function loadStats() {
-  if (!fs.existsSync(STATS_FILE)) return {};
-  try {
-    const raw = fs.readFileSync(STATS_FILE, "utf8");
-    return raw.trim() ? JSON.parse(raw) : {};
-  } catch (err) {
-    console.error("[PvP Stats Load Error]", err.message);
-    return {};
-  }
-}
-
-function saveStats(stats) {
-  try {
-    fs.mkdirSync(path.dirname(STATS_FILE), { recursive: true });
-    fs.writeFileSync(STATS_FILE, JSON.stringify(stats, null, 2));
-  } catch (err) {
-    console.error("[PvP Stats Save Error]", err.message);
-  }
-}
-
+// ===== บันทึกผลการประลอง + แจกรางวัลผู้ชนะลง stats.json =====
 function recordDuelResult(winnerId, loserId) {
-  const stats = loadStats();
-  if (!stats[winnerId]) {
-    stats[winnerId] = { wins: 0, losses: 0, streak: 0, bestStreak: 0 };
-  }
-  if (!stats[loserId]) {
-    stats[loserId] = { wins: 0, losses: 0, streak: 0, bestStreak: 0 };
-  }
+  const data = loadData();
+  const winnerUser = getUser(data, winnerId);
+  const loserUser = getUser(data, loserId);
 
-  stats[winnerId].wins += 1;
-  stats[winnerId].streak += 1;
-  if (stats[winnerId].streak > stats[winnerId].bestStreak) {
-    stats[winnerId].bestStreak = stats[winnerId].streak;
+  winnerUser.wins += 1;
+  winnerUser.streak += 1;
+  if (winnerUser.streak > winnerUser.bestStreak) {
+    winnerUser.bestStreak = winnerUser.streak;
   }
+  winnerUser.galleons += WIN_REWARD;
 
-  stats[loserId].losses += 1;
-  stats[loserId].streak = 0;
+  loserUser.losses += 1;
+  loserUser.streak = 0;
 
-  saveStats(stats);
-  return { winner: stats[winnerId], loser: stats[loserId] };
+  saveData(data);
+  return { winner: winnerUser, loser: loserUser };
 }
 
 // ===== ฟังก์ชันช่วย =====
@@ -204,7 +186,8 @@ function randInt(min, max) {
 }
 
 function makeBar(current, max, fillEmoji) {
-  const filled = Math.max(0, Math.round((current / max) * 10));
+  if (max <= 0) return "⬜".repeat(10);
+  const filled = Math.max(0, Math.min(10, Math.round((current / max) * 10)));
   return fillEmoji.repeat(filled) + "⬜".repeat(10 - filled);
 }
 
@@ -244,7 +227,7 @@ function rollTurnEvent(player) {
 
   const events = [
     () => {
-      player.stamina = Math.min(100, player.stamina + 15);
+      player.stamina = Math.min(player.maxStamina, player.stamina + 15);
       return `✨ **อีเวนต์สุ่ม:** ลมเวทมนตร์พัดผ่าน! <@${player.id}> ฟื้น **+15 Stamina**`;
     },
     () => {
@@ -265,11 +248,23 @@ function rollTurnEvent(player) {
 }
 
 function createPlayer(id, name) {
+  const data = loadData();
+  const user = getUser(data, id);
+  saveData(data);
+
+  const wand = user.equippedWand ? SHOP_ITEMS[user.equippedWand] : null;
+  const maxSt = getMaxStamina(user.debt); // 50 - 100 ตามหนี้กริงกอตส์
+
   return {
     id,
     name,
+    wandName: wand ? wand.name : "ไม้ฝึกหัด",
+    wandDmg: wand ? wand.bonusDmg : 0,
+    wandCrit: wand ? wand.bonusCrit : 0,
+    luckyCrit: false,
     hp: 100,
-    stamina: 100,
+    stamina: maxSt,
+    maxStamina: maxSt,
     shield: false,
     burn: 0,
     bleed: 0,
@@ -290,6 +285,7 @@ function createPlayer(id, name) {
 function formatStatuses(p) {
   const tags = [];
   if (p.shield) tags.push("🛡️ เกราะ");
+  if (p.luckyCrit) tags.push("🍀 นำโชค(คริ 100%)");
   if (p.burn > 0) tags.push(`🔥 ไฟไหม้(${p.burn})`);
   if (p.bleed > 0) tags.push(`🩸 เลือดออก(${p.bleed})`);
   if (p.weaken > 0) tags.push(`⚡ อ่อนแรง(${p.weaken})`);
@@ -309,22 +305,22 @@ function buildDuelEmbed(duel, lastLog = "เริ่มการประลอ
     )
     .addFields(
       {
-        name: `${p1.name}${formatStatuses(p1)}`,
+        name: `${p1.name} • 🪄 ${p1.wandName}${formatStatuses(p1)}`,
         value:
           `❤️ HP: ${makeBar(p1.hp, 100, "🟩")} **${p1.hp}/100**\n` +
-          `💧 ST: ${makeBar(p1.stamina, 100, "🟦")} **${p1.stamina}/100**`,
+          `💧 ST: ${makeBar(p1.stamina, p1.maxStamina, "🟦")} **${p1.stamina}/${p1.maxStamina}**`,
       },
       {
-        name: `${p2.name}${formatStatuses(p2)}`,
+        name: `${p2.name} • 🪄 ${p2.wandName}${formatStatuses(p2)}`,
         value:
           `❤️ HP: ${makeBar(p2.hp, 100, "🟩")} **${p2.hp}/100**\n` +
-          `💧 ST: ${makeBar(p2.stamina, 100, "🟦")} **${p2.stamina}/100**`,
+          `💧 ST: ${makeBar(p2.stamina, p2.maxStamina, "🟦")} **${p2.stamina}/${p2.maxStamina}**`,
       }
     )
     .setColor(0x9b59b6);
 }
 
-// 1 แถว 5 ปุ่ม: คาถาสุ่ม 3 ใบ + Protego (+25) + ยอมแพ้
+// แถว 1: คาถาสุ่ม 3 ใบ + Protego (+25) + ยอมแพ้
 function buildHandRow(player, duelId) {
   const row = new ActionRowBuilder();
 
@@ -362,7 +358,88 @@ function buildHandRow(player, duelId) {
       .setStyle(ButtonStyle.Secondary)
   );
 
-  return [row];
+  return row;
+}
+
+// แถว 2: น้ำยาจากร้านค้า (กดใช้ฟรี ไม่เสียเทิร์น)
+function buildPotionRow(player, duelId, inv) {
+  const buttons = [];
+
+  if ((inv.pepperup || 0) > 0) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`duel:item:${duelId}:pepperup`)
+        .setLabel(`Pepperup +40 ST [${inv.pepperup}]`)
+        .setEmoji("🧪")
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(player.stamina >= player.maxStamina)
+    );
+  }
+  if ((inv.episkey_kit || 0) > 0) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`duel:item:${duelId}:episkey_kit`)
+        .setLabel(`Wiggenweld +30 HP [${inv.episkey_kit}]`)
+        .setEmoji("💚")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(player.hp >= 100)
+    );
+  }
+  if ((inv.felix_felicis || 0) > 0) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`duel:item:${duelId}:felix_felicis`)
+        .setLabel(`Felix คริ 100% [${inv.felix_felicis}]`)
+        .setEmoji("🍀")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(player.luckyCrit)
+    );
+  }
+
+  return buttons.length > 0 ? new ActionRowBuilder().addComponents(buttons) : null;
+}
+
+// แถว 3: ม้วนคาถาต้องห้ามจากร้านค้า (ร่ายได้ทันทีแม้มือสุ่มไม่ได้)
+function buildScrollRow(player, duelId, inv) {
+  const scrollKeys = [
+    "sectum_scroll",
+    "crucio_scroll",
+    "imperio_scroll",
+    "avada_scroll",
+  ];
+  const buttons = [];
+
+  for (const scrollKey of scrollKeys) {
+    const qty = inv[scrollKey] || 0;
+    if (qty <= 0) continue;
+
+    const item = SHOP_ITEMS[scrollKey];
+    const spell = SPELLS[item.spellKey];
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`duel:scroll:${duelId}:${scrollKey}`)
+        .setLabel(`ม้วน ${spell.name} (-${spell.cost}) [${qty}]`)
+        .setEmoji("📜")
+        .setStyle(ButtonStyle.Danger)
+        .setDisabled(player.stamina < spell.cost)
+    );
+  }
+
+  return buttons.length > 0 ? new ActionRowBuilder().addComponents(buttons) : null;
+}
+
+function buildDuelComponents(player, duelId) {
+  const data = loadData();
+  const user = getUser(data, player.id);
+  const inv = user.inventory || {};
+
+  const rows = [buildHandRow(player, duelId)];
+  const potionRow = buildPotionRow(player, duelId, inv);
+  if (potionRow) rows.push(potionRow);
+  const scrollRow = buildScrollRow(player, duelId, inv);
+  if (scrollRow) rows.push(scrollRow);
+
+  return rows;
 }
 
 function applyDamage(
@@ -370,12 +447,21 @@ function applyDamage(
   rawDmg,
   { pierce = "none", attacker = null, allowCrit = true } = {}
 ) {
-  let dmg = rawDmg;
+  let dmg = rawDmg + (attacker ? attacker.wandDmg : 0);
   let critNote = "";
 
-  if (allowCrit && Math.random() < 0.15) {
+  const critRate = 0.15 + (attacker ? attacker.wandCrit : 0);
+  if (
+    allowCrit &&
+    ((attacker && attacker.luckyCrit) || Math.random() < critRate)
+  ) {
+    if (attacker && attacker.luckyCrit) {
+      attacker.luckyCrit = false;
+      critNote = " **🍀 คริติคอลนำโชค!**";
+    } else {
+      critNote = " **💥 คริติคอล!**";
+    }
     dmg = Math.round(dmg * 1.5);
-    critNote = " **💥 คริติคอล!**";
   }
 
   if (attacker && attacker.weaken > 0) {
@@ -482,12 +568,269 @@ async function finishMatch(interaction, duelId, winner, loser, summaryLog) {
         .setTitle(`🏆 จบการประลอง! ${winner.name} เป็นฝ่ายชนะ!`)
         .setDescription(
           `${summaryLog}\n\n` +
+            `💰 รางวัลผู้ชนะ: **+${WIN_REWARD} G** (ยอดรวม **${result.winner.galleons} G**)\n` +
             `📊 สถิติ <@${winner.id}>: ชนะ **${result.winner.wins}** | แพ้ **${result.winner.losses}** | 🔥 Streak: **${result.winner.streak}**`
         )
         .setColor(0xf1c40f),
     ],
     components: [],
   });
+}
+
+async function resolveSpellTurn(
+  interaction,
+  duelId,
+  duel,
+  attacker,
+  defender,
+  action,
+  spell,
+  { fromScroll = false } = {}
+) {
+  // หักหรือฟื้น Stamina (ไม่เกิน maxStamina ตามหนี้)
+  if (spell.cost > 0) {
+    attacker.stamina = Math.max(0, attacker.stamina - spell.cost);
+  } else {
+    attacker.stamina = Math.min(
+      attacker.maxStamina,
+      attacker.stamina + Math.abs(spell.cost)
+    );
+  }
+
+  if (!fromScroll && typeof spell.limit === "number") {
+    attacker.usesLeft[action] -= 1;
+  }
+
+  const logs = [];
+  const scrollPrefix = fromScroll ? "📜 *(ใช้ม้วนคาถา)* " : "";
+
+  // เช็กสถานะสับสน (Confundo)
+  let confusedFail = false;
+  if (attacker.confuse > 0) {
+    attacker.confuse -= 1;
+    if (Math.random() < 0.5) {
+      confusedFail = true;
+      const selfDmg = randInt(8, 14);
+      attacker.hp = Math.max(0, attacker.hp - selfDmg);
+      logs.push(
+        `🌀 ${scrollPrefix}<@${attacker.id}> ยังสับสน! ร่าย **${spell.name}** พลาดโดนตัวเอง **-${selfDmg} HP**`
+      );
+    }
+  }
+
+  if (!confusedFail) {
+    switch (action) {
+      case "expelliarmus": {
+        const { dmg, shieldNote, critNote } = applyDamage(
+          defender,
+          randInt(spell.minDmg, spell.maxDmg),
+          { attacker }
+        );
+        let extra = "";
+        if (Math.random() < 0.35) {
+          defender.weaken = 1;
+          extra = " + อีกฝ่ายติด **อ่อนแรง**!";
+        }
+        logs.push(
+          `⚡ <@${attacker.id}> ร่าย **Expelliarmus** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}${extra}`
+        );
+        break;
+      }
+      case "diffindo": {
+        const { dmg, shieldNote, critNote } = applyDamage(
+          defender,
+          randInt(spell.minDmg, spell.maxDmg),
+          { pierce: "half", attacker }
+        );
+        logs.push(
+          `🗡️ <@${attacker.id}> ร่าย **Diffindo** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
+        );
+        break;
+      }
+      case "incendio": {
+        const { dmg, shieldNote, critNote } = applyDamage(
+          defender,
+          randInt(spell.minDmg, spell.maxDmg),
+          { attacker }
+        );
+        defender.burn = 2;
+        logs.push(
+          `🔥 <@${attacker.id}> ร่าย **Incendio** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote} + ติด **ไฟไหม้ 2 เทิร์น**`
+        );
+        break;
+      }
+      case "stupefy": {
+        const { dmg, shieldNote, critNote } = applyDamage(
+          defender,
+          randInt(spell.minDmg, spell.maxDmg),
+          { attacker }
+        );
+        logs.push(
+          `💥 <@${attacker.id}> ร่าย **Stupefy** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
+        );
+        break;
+      }
+      case "bombarda": {
+        const { dmg, shieldNote, critNote } = applyDamage(
+          defender,
+          randInt(spell.minDmg, spell.maxDmg),
+          { attacker }
+        );
+        logs.push(
+          `💣 <@${attacker.id}> ร่าย **Bombarda** ระเบิดใส่ **${dmg} HP**${critNote}${shieldNote}`
+        );
+        break;
+      }
+      case "protego": {
+        attacker.shield = true;
+        logs.push(
+          `🛡️ <@${attacker.id}> กาง **Protego** และฟื้น **+25 Stamina**`
+        );
+        break;
+      }
+      case "episkey": {
+        const heal = randInt(18, 25);
+        attacker.hp = Math.min(100, attacker.hp + heal);
+        logs.push(
+          `💚 <@${attacker.id}> ร่าย **Episkey** ฟื้นฟู **+${heal} HP**`
+        );
+        break;
+      }
+      case "patronum": {
+        attacker.burn = 0;
+        attacker.bleed = 0;
+        attacker.weaken = 0;
+        attacker.stun = 0;
+        attacker.confuse = 0;
+        attacker.hp = Math.min(100, attacker.hp + 10);
+        logs.push(
+          `🦌 <@${attacker.id}> เสก **Expecto Patronum** ล้างดีบัฟทั้งหมด ฟื้น **+10 HP** และ **+15 Stamina**`
+        );
+        break;
+      }
+      case "petrificus": {
+        const { dmg, shieldNote, critNote } = applyDamage(
+          defender,
+          randInt(spell.minDmg, spell.maxDmg),
+          { attacker }
+        );
+        let extra = "";
+        if (Math.random() < 0.45) {
+          defender.stun = 1;
+          extra = " + อีกฝ่าย **แข็งค้างเสีย 1 เทิร์น**!";
+        }
+        logs.push(
+          `🧊 <@${attacker.id}> ร่าย **Petrificus Totalus** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}${extra}`
+        );
+        break;
+      }
+      case "confundo": {
+        defender.confuse = 1;
+        logs.push(
+          `🌀 <@${attacker.id}> ร่าย **Confundo** ใส่ <@${defender.id}> (เทิร์นหน้ามีโอกาส 50% ร่ายพลาด!)`
+        );
+        break;
+      }
+      case "sectumsempra": {
+        const { dmg, shieldNote, critNote } = applyDamage(
+          defender,
+          randInt(spell.minDmg, spell.maxDmg),
+          { attacker }
+        );
+        defender.bleed = 2;
+        logs.push(
+          `🩸 ${scrollPrefix}<@${attacker.id}> ร่าย **Sectumsempra** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote} + ติด **เลือดออก 2 เทิร์น**`
+        );
+        break;
+      }
+      case "crucio": {
+        const { dmg, shieldNote, critNote } = applyDamage(
+          defender,
+          randInt(spell.minDmg, spell.maxDmg),
+          { pierce: "full", attacker }
+        );
+        logs.push(
+          `💀 ${scrollPrefix}<@${attacker.id}> ร่ายคำสาปต้องห้าม **Crucio** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
+        );
+        break;
+      }
+      case "imperio": {
+        const selfDmg = randInt(spell.minDmg, spell.maxDmg) + attacker.wandDmg;
+        defender.hp = Math.max(0, defender.hp - selfDmg);
+        logs.push(
+          `🎭 ${scrollPrefix}<@${attacker.id}> ร่าย **Imperio** บังคับให้ <@${defender.id}> โจมตีตัวเอง **-${selfDmg} HP**`
+        );
+        break;
+      }
+      case "avada": {
+        if (defender.hp > 50 && Math.random() < 0.25) {
+          logs.push(
+            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **Avada Kedavra**... แต่ **พลาดเป้า!** (หมดแรงไป 95 Stamina!)`
+          );
+        } else {
+          const { dmg, shieldNote } = applyDamage(
+            defender,
+            randInt(spell.minDmg, spell.maxDmg),
+            { pierce: "full", attacker, allowCrit: false }
+          );
+          logs.push(
+            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **Avada Kedavra** ปลิดชีพใส่ **${dmg} HP**${shieldNote}`
+          );
+        }
+        break;
+      }
+    }
+  }
+
+  if (attacker.weaken > 0) attacker.weaken -= 1;
+
+  if (defender.hp <= 0) {
+    await finishMatch(interaction, duelId, attacker, defender, logs.join("\n"));
+    return;
+  }
+  if (attacker.hp <= 0) {
+    await finishMatch(interaction, duelId, defender, attacker, logs.join("\n"));
+    return;
+  }
+
+  // สลับเทิร์นไปยัง defender
+  let nextPlayer = defender;
+  if (defender.stun > 0) {
+    defender.stun -= 1;
+    logs.push(
+      `🧊 <@${defender.id}> ยังแข็งค้างขยับไม่ได้! ข้ามเทิร์นกลับไปที่ <@${attacker.id}>`
+    );
+    nextPlayer = attacker;
+  }
+
+  // ดาเมจต่อเนื่องตอนเริ่มเทิร์น
+  logs.push(...applyDotOnTurnStart(nextPlayer));
+  // สุ่มอีเวนต์สนามประลอง
+  const eventLog = rollTurnEvent(nextPlayer);
+  if (eventLog) logs.push(eventLog);
+
+  if (nextPlayer.hp <= 0) {
+    const winner = nextPlayer.id === attacker.id ? defender : attacker;
+    await finishMatch(
+      interaction,
+      duelId,
+      winner,
+      nextPlayer,
+      logs.join("\n")
+    );
+    return;
+  }
+
+  // สุ่มคาถาชุดใหม่ 3 ใบให้คนที่ถึงตา
+  duel.round += 1;
+  duel.turn = nextPlayer.id;
+  drawRandomSpells(nextPlayer, 3);
+
+  await interaction.update({
+    embeds: [buildDuelEmbed(duel, logs.join("\n"))],
+    components: buildDuelComponents(nextPlayer, duelId),
+  });
+  resetTurnTimeout(duelId, interaction.message);
 }
 
 // ===== คำสั่ง !duel และ !stats =====
@@ -501,22 +844,30 @@ async function handleDuelCommand(message) {
       message.guild?.members?.cache?.get(target.id)?.displayName ||
       target.displayName ||
       target.username;
-    const stats = loadStats()[target.id] || {
-      wins: 0,
-      losses: 0,
-      streak: 0,
-      bestStreak: 0,
-    };
+
+    const data = loadData();
+    const user = getUser(data, target.id);
+    saveData(data);
+
+    const wandName = user.equippedWand
+      ? SHOP_ITEMS[user.equippedWand]?.name
+      : "ไม้ฝึกหัด";
+    const maxSt = getMaxStamina(user.debt);
+
     return message.reply({
       embeds: [
         new EmbedBuilder()
           .setTitle(`📊 สถิติการประลองของ ${targetName}`)
+          .setDescription(
+            `🪄 ไม้ที่ถือ: **${wandName}**\n` +
+              `💰 เงิน: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** | 💧 ST เริ่มต้น: **${maxSt}/100**`
+          )
           .addFields(
-            { name: "ชนะ", value: `**${stats.wins}**`, inline: true },
-            { name: "แพ้", value: `**${stats.losses}**`, inline: true },
+            { name: "ชนะ", value: `**${user.wins}**`, inline: true },
+            { name: "แพ้", value: `**${user.losses}**`, inline: true },
             {
               name: "Win Streak",
-              value: `🔥 **${stats.streak}** (สูงสุด ${stats.bestStreak})`,
+              value: `🔥 **${user.streak}** (สูงสุด ${user.bestStreak})`,
               inline: true,
             }
           )
@@ -540,7 +891,9 @@ async function handleDuelCommand(message) {
     );
   }
   if (target) {
-    if (target.bot) return message.reply("⚠️ ท้าบอทไม่ได้เพื่อน ไปหาคนจริงตีดิ๊");
+    if (target.bot) {
+      return message.reply("⚠️ ท้าบอทไม่ได้เพื่อน ไปหาคนจริงตีดิ๊");
+    }
     if (target.id === challenger.id) {
       return message.reply("⚠️ เหงาขนาดต้องท้าตัวเองตีเลยเหรอเพื่อน");
     }
@@ -553,8 +906,8 @@ async function handleDuelCommand(message) {
     .setTitle("⚔️ คำท้าประลองเวท!")
     .setDescription(
       target
-        ? `<@${challenger.id}> ท้าประลอง <@${target.id}>!\nรอ <@${target.id}> กดรับคำท้าภายใน **60 วินาที**`
-        : `<@${challenger.id}> เปิดลานประลองแบบ **ใครก็ได้!**\nกดปุ่มรับคำท้าด้านล่างภายใน **60 วินาที**`
+        ? `<@${challenger.id}> ท้าประลอง <@${target.id}>! *(ผู้ชนะรับ **+${WIN_REWARD} G**)*\nรอ <@${target.id}> กดรับคำท้าภายใน **60 วินาที**`
+        : `<@${challenger.id}> เปิดลานประลองแบบ **ใครก็ได้!** *(ผู้ชนะรับ **+${WIN_REWARD} G**)*\nกดปุ่มรับคำท้าด้านล่างภายใน **60 วินาที**`
     )
     .setColor(0xf1c40f);
 
@@ -650,7 +1003,7 @@ async function handleDuelInteraction(interaction) {
       embeds: [
         buildDuelEmbed(duel, `🎲 สุ่มได้ <@${firstPlayer.id}> เริ่มเทิร์นแรก!`),
       ],
-      components: buildHandRow(firstPlayer, duelId),
+      components: buildDuelComponents(firstPlayer, duelId),
     });
     resetTurnTimeout(duelId, interaction.message);
     return true;
@@ -690,6 +1043,137 @@ async function handleDuelInteraction(interaction) {
     return true;
   }
 
+  // ใช้ไอเทมน้ำยา (ไม่เสียเทิร์น)
+  if (type === "item") {
+    const itemKey = parts[3];
+    const duel = activeDuels.get(duelId);
+    if (!duel) {
+      return interaction.reply({
+        content: "แมตช์นี้จบไปแล้วเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    if (interaction.user.id !== duel.turn) {
+      return interaction.reply({
+        content: "ใจเย็น ยังไม่ถึงเทิร์นของมึง!",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const player = duel.turn === duel.p1.id ? duel.p1 : duel.p2;
+    const data = loadData();
+    const user = getUser(data, player.id);
+
+    if (!user.inventory[itemKey] || user.inventory[itemKey] <= 0) {
+      return interaction.reply({
+        content: "ไม่มีไอเทมนี้ในกระเป๋าแล้วเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    let log = "";
+    if (itemKey === "pepperup") {
+      if (player.stamina >= player.maxStamina) {
+        return interaction.reply({
+          content: `Stamina เต็มเพดาน (${player.maxStamina}) แล้ว จะกินเปลืองทำไม`,
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      player.stamina = Math.min(player.maxStamina, player.stamina + 40);
+      log = `🧪 <@${player.id}> ดื่ม **น้ำยาชูกำลัง (Pepperup)** ฟื้น **+40 Stamina**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+    } else if (itemKey === "episkey_kit") {
+      if (player.hp >= 100) {
+        return interaction.reply({
+          content: "เลือดเต็ม 100 แล้วเพื่อน เก็บไว้กินตอนใกล้ตุยเหอะ",
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      player.hp = Math.min(100, player.hp + 30);
+      log = `💚 <@${player.id}> ดื่ม **น้ำยาฟื้นฟู (Wiggenweld)** ฟื้น **+30 HP**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+    } else if (itemKey === "felix_felicis") {
+      if (player.luckyCrit) {
+        return interaction.reply({
+          content: "บัฟนำโชคเปิดอยู่แล้วเพื่อน กดโจมตีได้เลย!",
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      player.luckyCrit = true;
+      log = `🍀 <@${player.id}> ดื่ม **น้ำยานำโชค (Felix Felicis)** โจมตีครั้งถัดไป **คริติคอล 100%**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+    } else {
+      return false;
+    }
+
+    user.inventory[itemKey] -= 1;
+    if (user.inventory[itemKey] <= 0) delete user.inventory[itemKey];
+    saveData(data);
+
+    await interaction.update({
+      embeds: [buildDuelEmbed(duel, log)],
+      components: buildDuelComponents(player, duelId),
+    });
+    resetTurnTimeout(duelId, interaction.message);
+    return true;
+  }
+
+  // ใช้ม้วนคาถาต้องห้ามจากกระเป๋า (จบเทิร์นเหมือนร่ายคาถาปกติ)
+  if (type === "scroll") {
+    const scrollKey = parts[3];
+    const duel = activeDuels.get(duelId);
+    if (!duel) {
+      return interaction.reply({
+        content: "แมตช์นี้จบไปแล้วเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    if (interaction.user.id !== duel.turn) {
+      return interaction.reply({
+        content: "ใจเย็น ยังไม่ถึงเทิร์นของมึง!",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const item = SHOP_ITEMS[scrollKey];
+    if (!item || item.type !== "scroll") return false;
+    const spell = SPELLS[item.spellKey];
+    if (!spell) return false;
+
+    const attacker = duel.turn === duel.p1.id ? duel.p1 : duel.p2;
+    const defender = duel.turn === duel.p1.id ? duel.p2 : duel.p1;
+
+    if (attacker.stamina < spell.cost) {
+      return interaction.reply({
+        content: `Stamina ไม่พอร่ายม้วน **${spell.name}** (ต้องใช้ ${spell.cost} ST)`,
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const data = loadData();
+    const user = getUser(data, attacker.id);
+    if (!user.inventory[scrollKey] || user.inventory[scrollKey] <= 0) {
+      return interaction.reply({
+        content: "ไม่มีม้วนคาถานี้ในกระเป๋าแล้วเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    user.inventory[scrollKey] -= 1;
+    if (user.inventory[scrollKey] <= 0) delete user.inventory[scrollKey];
+    saveData(data);
+
+    await resolveSpellTurn(
+      interaction,
+      duelId,
+      duel,
+      attacker,
+      defender,
+      item.spellKey,
+      spell,
+      { fromScroll: true }
+    );
+    return true;
+  }
+
+  // กดร่ายคาถาปกติ / Protego / ยอมแพ้
   if (type === "act") {
     const action = parts[3];
     const duel = activeDuels.get(duelId);
@@ -742,257 +1226,15 @@ async function handleDuelInteraction(interaction) {
       });
     }
 
-    // หัก Stamina และโควตา
-    if (spell.cost > 0) {
-      attacker.stamina = Math.max(0, attacker.stamina - spell.cost);
-    } else {
-      attacker.stamina = Math.min(100, attacker.stamina + Math.abs(spell.cost));
-    }
-    if (typeof spell.limit === "number") {
-      attacker.usesLeft[action] -= 1;
-    }
-
-    const logs = [];
-
-    // เช็กสถานะสับสน (Confundo)
-    let confusedFail = false;
-    if (attacker.confuse > 0) {
-      attacker.confuse -= 1;
-      if (Math.random() < 0.5) {
-        confusedFail = true;
-        const selfDmg = randInt(8, 14);
-        attacker.hp = Math.max(0, attacker.hp - selfDmg);
-        logs.push(
-          `🌀 <@${attacker.id}> ยังสับสน! ร่าย **${spell.name}** พลาดโดนตัวเอง **-${selfDmg} HP**`
-        );
-      }
-    }
-
-    if (!confusedFail) {
-      switch (action) {
-        case "expelliarmus": {
-          const { dmg, shieldNote, critNote } = applyDamage(
-            defender,
-            randInt(spell.minDmg, spell.maxDmg),
-            { attacker }
-          );
-          let extra = "";
-          if (Math.random() < 0.35) {
-            defender.weaken = 1;
-            extra = " + อีกฝ่ายติด **อ่อนแรง**!";
-          }
-          logs.push(
-            `⚡ <@${attacker.id}> ร่าย **Expelliarmus** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}${extra}`
-          );
-          break;
-        }
-        case "diffindo": {
-          const { dmg, shieldNote, critNote } = applyDamage(
-            defender,
-            randInt(spell.minDmg, spell.maxDmg),
-            { pierce: "half", attacker }
-          );
-          logs.push(
-            `🗡️ <@${attacker.id}> ร่าย **Diffindo** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
-          );
-          break;
-        }
-        case "incendio": {
-          const { dmg, shieldNote, critNote } = applyDamage(
-            defender,
-            randInt(spell.minDmg, spell.maxDmg),
-            { attacker }
-          );
-          defender.burn = 2;
-          logs.push(
-            `🔥 <@${attacker.id}> ร่าย **Incendio** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote} + ติด **ไฟไหม้ 2 เทิร์น**`
-          );
-          break;
-        }
-        case "stupefy": {
-          const { dmg, shieldNote, critNote } = applyDamage(
-            defender,
-            randInt(spell.minDmg, spell.maxDmg),
-            { attacker }
-          );
-          logs.push(
-            `💥 <@${attacker.id}> ร่าย **Stupefy** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
-          );
-          break;
-        }
-        case "bombarda": {
-          const { dmg, shieldNote, critNote } = applyDamage(
-            defender,
-            randInt(spell.minDmg, spell.maxDmg),
-            { attacker }
-          );
-          logs.push(
-            `💣 <@${attacker.id}> ร่าย **Bombarda** ระเบิดใส่ **${dmg} HP**${critNote}${shieldNote}`
-          );
-          break;
-        }
-        case "protego": {
-          attacker.shield = true;
-          logs.push(
-            `🛡️ <@${attacker.id}> กาง **Protego** และฟื้น **+25 Stamina**`
-          );
-          break;
-        }
-        case "episkey": {
-          const heal = randInt(18, 25);
-          attacker.hp = Math.min(100, attacker.hp + heal);
-          logs.push(
-            `💚 <@${attacker.id}> ร่าย **Episkey** ฟื้นฟู **+${heal} HP**`
-          );
-          break;
-        }
-        case "patronum": {
-          attacker.burn = 0;
-          attacker.bleed = 0;
-          attacker.weaken = 0;
-          attacker.stun = 0;
-          attacker.confuse = 0;
-          attacker.hp = Math.min(100, attacker.hp + 10);
-          logs.push(
-            `🦌 <@${attacker.id}> เสก **Expecto Patronum** ล้างดีบัฟทั้งหมด ฟื้น **+10 HP** และ **+15 Stamina**`
-          );
-          break;
-        }
-        case "petrificus": {
-          const { dmg, shieldNote, critNote } = applyDamage(
-            defender,
-            randInt(spell.minDmg, spell.maxDmg),
-            { attacker }
-          );
-          let extra = "";
-          if (Math.random() < 0.45) {
-            defender.stun = 1;
-            extra = " + อีกฝ่าย **แข็งค้างเสีย 1 เทิร์น**!";
-          }
-          logs.push(
-            `🧊 <@${attacker.id}> ร่าย **Petrificus Totalus** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}${extra}`
-          );
-          break;
-        }
-        case "confundo": {
-          defender.confuse = 1;
-          logs.push(
-            `🌀 <@${attacker.id}> ร่าย **Confundo** ใส่ <@${defender.id}> (เทิร์นหน้ามีโอกาส 50% ร่ายพลาด!)`
-          );
-          break;
-        }
-        case "sectumsempra": {
-          const { dmg, shieldNote, critNote } = applyDamage(
-            defender,
-            randInt(spell.minDmg, spell.maxDmg),
-            { attacker }
-          );
-          defender.bleed = 2;
-          logs.push(
-            `🩸 <@${attacker.id}> ร่าย **Sectumsempra** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote} + ติด **เลือดออก 2 เทิร์น**`
-          );
-          break;
-        }
-        case "crucio": {
-          const { dmg, shieldNote, critNote } = applyDamage(
-            defender,
-            randInt(spell.minDmg, spell.maxDmg),
-            { pierce: "full", attacker }
-          );
-          logs.push(
-            `💀 <@${attacker.id}> ร่ายคำสาปต้องห้าม **Crucio** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
-          );
-          break;
-        }
-        case "imperio": {
-          const selfDmg = randInt(spell.minDmg, spell.maxDmg);
-          defender.hp = Math.max(0, defender.hp - selfDmg);
-          logs.push(
-            `🎭 <@${attacker.id}> ร่าย **Imperio** บังคับให้ <@${defender.id}> โจมตีตัวเอง **-${selfDmg} HP**`
-          );
-          break;
-        }
-        case "avada": {
-          if (defender.hp > 50 && Math.random() < 0.25) {
-            logs.push(
-              `☠️ <@${attacker.id}> ร่าย **Avada Kedavra**... แต่ **พลาดเป้า!** (หมดแรงไป 95 Stamina!)`
-            );
-          } else {
-            const { dmg, shieldNote } = applyDamage(
-              defender,
-              randInt(spell.minDmg, spell.maxDmg),
-              { pierce: "full", attacker, allowCrit: false }
-            );
-            logs.push(
-              `☠️ <@${attacker.id}> ร่าย **Avada Kedavra** ปลิดชีพใส่ **${dmg} HP**${shieldNote}`
-            );
-          }
-          break;
-        }
-      }
-    }
-
-    if (attacker.weaken > 0) attacker.weaken -= 1;
-
-    if (defender.hp <= 0) {
-      await finishMatch(
-        interaction,
-        duelId,
-        attacker,
-        defender,
-        logs.join("\n")
-      );
-      return true;
-    }
-    if (attacker.hp <= 0) {
-      await finishMatch(
-        interaction,
-        duelId,
-        defender,
-        attacker,
-        logs.join("\n")
-      );
-      return true;
-    }
-
-    // สลับเทิร์นไปยัง defender
-    let nextPlayer = defender;
-    if (defender.stun > 0) {
-      defender.stun -= 1;
-      logs.push(
-        `🧊 <@${defender.id}> ยังแข็งค้างขยับไม่ได้! ข้ามเทิร์นกลับไปที่ <@${attacker.id}>`
-      );
-      nextPlayer = attacker;
-    }
-
-    // ดาเมจต่อเนื่องตอนเริ่มเทิร์น
-    logs.push(...applyDotOnTurnStart(nextPlayer));
-    // สุ่มอีเวนต์สนามประลอง
-    const eventLog = rollTurnEvent(nextPlayer);
-    if (eventLog) logs.push(eventLog);
-
-    if (nextPlayer.hp <= 0) {
-      const winner = nextPlayer.id === attacker.id ? defender : attacker;
-      await finishMatch(
-        interaction,
-        duelId,
-        winner,
-        nextPlayer,
-        logs.join("\n")
-      );
-      return true;
-    }
-
-    // สุ่มคาถาชุดใหม่ 3 ใบให้คนที่ถึงตา
-    duel.round += 1;
-    duel.turn = nextPlayer.id;
-    drawRandomSpells(nextPlayer, 3);
-
-    await interaction.update({
-      embeds: [buildDuelEmbed(duel, logs.join("\n"))],
-      components: buildHandRow(nextPlayer, duelId),
-    });
-    resetTurnTimeout(duelId, interaction.message);
+    await resolveSpellTurn(
+      interaction,
+      duelId,
+      duel,
+      attacker,
+      defender,
+      action,
+      spell
+    );
     return true;
   }
 
