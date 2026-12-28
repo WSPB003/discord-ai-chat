@@ -15,8 +15,12 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 
-# Runtime data
+# Runtime data (แยกโฟลเดอร์ออกจากโค้ด กันถูก git/deploy เขียนทับ)
+data/
 stats.json
+stats.json.migrated
+*.bak.json
+*.tmp
 
 # Railway local CLI cache
 .railway/

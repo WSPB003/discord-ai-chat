@@ -1,0 +1,176 @@
+const fs = require("fs");
+const path = require("path");
+
+const START_GALLEONS = 1000;
+
+// แยกโฟลเดอร์เก็บข้อมูลออกจากโค้ด (บน Railway ตั้ง DATA_DIR=/data ผูกกับ Volume ได้เลย ข้อมูลจะไม่หายตอนอัปเดตโค้ด)
+const DATA_DIR =
+  process.env.DATA_DIR?.trim() || path.join(__dirname, "data");
+const PVP_STATS_FILE = path.join(DATA_DIR, "pvp-stats.json");
+const ECONOMY_FILE = path.join(DATA_DIR, "economy.json");
+
+function ensureDataDir() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+function getBackupPath(filePath) {
+  return filePath.replace(/\.json$/i, ".bak.json");
+}
+
+function readJsonSafe(filePath) {
+  const backupPath = getBackupPath(filePath);
+
+  for (const target of [filePath, backupPath]) {
+    if (!fs.existsSync(target)) continue;
+    try {
+      const raw = fs.readFileSync(target, "utf8");
+      if (!raw.trim()) continue;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        if (target === backupPath) {
+          console.warn(
+            `[Storage] ไฟล์หลักเสียหาย กู้คืนข้อมูลจากไฟล์สำรอง: ${path.basename(backupPath)}`
+          );
+        }
+        return parsed;
+      }
+    } catch (err) {
+      console.error(`[Storage Read Error] ${path.basename(target)}:`, err.message);
+    }
+  }
+
+  return {};
+}
+
+// เขียนไฟล์แบบ Atomic (เขียน .tmp แล้วค่อยสลับชื่อ) + สำรองไฟล์เก่าอัตโนมัติ กันไฟล์พังหรือถูกเขียนทับไม่สมบูรณ์
+function writeJsonAtomic(filePath, data) {
+  try {
+    ensureDataDir();
+    const tmpPath = `${filePath}.tmp`;
+    const backupPath = getBackupPath(filePath);
+    const serialized = JSON.stringify(data, null, 2);
+
+    if (fs.existsSync(filePath)) {
+      try {
+        fs.copyFileSync(filePath, backupPath);
+      } catch {}
+    }
+
+    fs.writeFileSync(tmpPath, serialized, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    console.error(`[Storage Write Error] ${path.basename(filePath)}:`, err.message);
+  }
+}
+
+// ย้ายข้อมูลจาก stats.json เวอร์ชันเก่าอัตโนมัติ (รันครั้งเดียวถ้ามีไฟล์เก่าอยู่)
+function migrateLegacyStatsIfNeeded() {
+  const legacyPath =
+    process.env.STATS_FILE_PATH?.trim() || path.join(__dirname, "stats.json");
+  if (!fs.existsSync(legacyPath)) return;
+  if (fs.existsSync(PVP_STATS_FILE) || fs.existsSync(ECONOMY_FILE)) return;
+
+  try {
+    const raw = fs.readFileSync(legacyPath, "utf8");
+    if (!raw.trim()) return;
+    const legacy = JSON.parse(raw);
+    if (!legacy || typeof legacy !== "object") return;
+
+    const pvpStats = {};
+    const economy = {};
+
+    for (const [userId, entry] of Object.entries(legacy)) {
+      if (!entry || typeof entry !== "object") continue;
+      pvpStats[userId] = {
+        wins: typeof entry.wins === "number" ? entry.wins : 0,
+        losses: typeof entry.losses === "number" ? entry.losses : 0,
+        streak: typeof entry.streak === "number" ? entry.streak : 0,
+        bestStreak: typeof entry.bestStreak === "number" ? entry.bestStreak : 0,
+      };
+      economy[userId] = {
+        galleons:
+          typeof entry.galleons === "number" ? entry.galleons : START_GALLEONS,
+        debt: typeof entry.debt === "number" ? entry.debt : 0,
+        lastDaily: typeof entry.lastDaily === "number" ? entry.lastDaily : 0,
+        equippedWand: entry.equippedWand ?? null,
+        inventory:
+          entry.inventory && typeof entry.inventory === "object"
+            ? entry.inventory
+            : {},
+      };
+    }
+
+    writeJsonAtomic(PVP_STATS_FILE, pvpStats);
+    writeJsonAtomic(ECONOMY_FILE, economy);
+    fs.renameSync(legacyPath, `${legacyPath}.migrated`);
+    console.log(
+      `[Storage] ย้ายข้อมูลจาก stats.json เก่าไปที่ ${DATA_DIR} เรียบร้อยแล้ว`
+    );
+  } catch (err) {
+    console.error("[Storage Migration Error]", err.message);
+  }
+}
+
+migrateLegacyStatsIfNeeded();
+
+// ===== PvP Stats (data/pvp-stats.json) =====
+function loadPvpStats() {
+  return readJsonSafe(PVP_STATS_FILE);
+}
+
+function savePvpStats(stats) {
+  writeJsonAtomic(PVP_STATS_FILE, stats);
+}
+
+function getPvpUser(stats, userId) {
+  if (!stats[userId] || typeof stats[userId] !== "object") {
+    stats[userId] = { wins: 0, losses: 0, streak: 0, bestStreak: 0 };
+  }
+  const u = stats[userId];
+  if (typeof u.wins !== "number") u.wins = 0;
+  if (typeof u.losses !== "number") u.losses = 0;
+  if (typeof u.streak !== "number") u.streak = 0;
+  if (typeof u.bestStreak !== "number") u.bestStreak = 0;
+  return u;
+}
+
+// ===== Economy / Shop / Gringotts Bank (data/economy.json) =====
+function loadEconomy() {
+  return readJsonSafe(ECONOMY_FILE);
+}
+
+function saveEconomy(economy) {
+  writeJsonAtomic(ECONOMY_FILE, economy);
+}
+
+function getEconomyUser(economy, userId) {
+  if (!economy[userId] || typeof economy[userId] !== "object") {
+    economy[userId] = {
+      galleons: START_GALLEONS,
+      debt: 0,
+      lastDaily: 0,
+      equippedWand: null,
+      inventory: {},
+    };
+  }
+  const u = economy[userId];
+  if (typeof u.galleons !== "number") u.galleons = START_GALLEONS;
+  if (typeof u.debt !== "number") u.debt = 0;
+  if (typeof u.lastDaily !== "number") u.lastDaily = 0;
+  if (u.equippedWand === undefined) u.equippedWand = null;
+  if (!u.inventory || typeof u.inventory !== "object") u.inventory = {};
+  return u;
+}
+
+module.exports = {
+  DATA_DIR,
+  PVP_STATS_FILE,
+  ECONOMY_FILE,
+  START_GALLEONS,
+  loadPvpStats,
+  savePvpStats,
+  getPvpUser,
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+};

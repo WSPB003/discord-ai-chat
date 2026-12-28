@@ -16,6 +16,7 @@ const {
   handleShopCommand,
   handleShopInteraction,
 } = require("./shop");
+const { DATA_DIR } = require("./storage");
 
 function loadAIKeys() {
   const candidates = [
@@ -492,7 +493,7 @@ function getFriendlyErrorMessage(err) {
 
 client.once(Events.ClientReady, (readyClient) => {
   console.log(
-    `บอทออนไลน์แล้วในชื่อ: ${readyClient.user.tag} (doobby mode | โหลด AI Key ${AI_API_KEYS.length} คีย์)`
+    `บอทออนไลน์แล้วในชื่อ: ${readyClient.user.tag} (doobby mode | โหลด AI Key ${AI_API_KEYS.length} คีย์ | DATA_DIR=${DATA_DIR})`
   );
   readyClient.user.setActivity("พร้อมกวนประสาททุกคน", {
     type: ActivityType.Custom,

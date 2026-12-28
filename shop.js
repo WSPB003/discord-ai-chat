@@ -1,16 +1,16 @@
-const fs = require("fs");
-const path = require("path");
 const {
   ActionRowBuilder,
   EmbedBuilder,
   MessageFlags,
   StringSelectMenuBuilder,
 } = require("discord.js");
+const {
+  START_GALLEONS,
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+} = require("./storage");
 
-const DATA_FILE =
-  process.env.STATS_FILE_PATH?.trim() || path.join(__dirname, "stats.json");
-
-const START_GALLEONS = 1000;
 const MAX_LOAN = 1000;
 const DAILY_REWARD = 200;
 const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -124,71 +124,24 @@ function getMaxStamina(debt = 0) {
   return Math.round(100 - penalty); // ต่ำสุด 50, สูงสุด 100
 }
 
-function loadData() {
-  if (!fs.existsSync(DATA_FILE)) return {};
-  try {
-    const raw = fs.readFileSync(DATA_FILE, "utf8");
-    return raw.trim() ? JSON.parse(raw) : {};
-  } catch (err) {
-    console.error("[Data Load Error]", err.message);
-    return {};
-  }
-}
-
-function saveData(data) {
-  try {
-    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
-  } catch (err) {
-    console.error("[Data Save Error]", err.message);
-  }
-}
-
-function getUser(data, userId) {
-  if (!data[userId]) {
-    data[userId] = {
-      wins: 0,
-      losses: 0,
-      streak: 0,
-      bestStreak: 0,
-      galleons: START_GALLEONS,
-      debt: 0,
-      lastDaily: 0,
-      equippedWand: null,
-      inventory: {},
-    };
-  }
-  const u = data[userId];
-  if (typeof u.wins !== "number") u.wins = 0;
-  if (typeof u.losses !== "number") u.losses = 0;
-  if (typeof u.streak !== "number") u.streak = 0;
-  if (typeof u.bestStreak !== "number") u.bestStreak = 0;
-  if (typeof u.galleons !== "number") u.galleons = START_GALLEONS;
-  if (typeof u.debt !== "number") u.debt = 0;
-  if (!u.inventory || typeof u.inventory !== "object") u.inventory = {};
-  if (typeof u.lastDaily !== "number") u.lastDaily = 0;
-  if (u.equippedWand === undefined) u.equippedWand = null;
-  return u;
-}
-
 // ===== คำสั่งร้านค้าและธนาคารกริงกอตส์ =====
 async function handleShopCommand(message) {
   const content = message.content.trim();
   const args = content.split(/\s+/);
   const cmd = args[0]?.toLowerCase();
 
-  const data = loadData();
-  const user = getUser(data, message.author.id);
+  const data = loadEconomy();
+  const user = getEconomyUser(data, message.author.id);
 
   // !bal [@เพื่อน] — เช็กเงิน หนี้ และสเตมิน่าเริ่มต้น
   if (cmd === "!bal") {
     const target = message.mentions.users.first() || message.author;
-    const targetUser = getUser(data, target.id);
-    saveData(data);
+    const targetUser = getEconomyUser(data, target.id);
+    saveEconomy(data);
     const maxSt = getMaxStamina(targetUser.debt);
     return message.reply(
       `💰 <@${target.id}> มีเงิน **${targetUser.galleons} G**\n` +
-        `🏦 หนี้กริงกอตส์: **${targetUser.debt}/${MAX_LOAN} G** | 💧 สเตมิน่าเริ่มประลอง: **${maxSt}/100**`
+        `🏦 หนี้กริงกอตส์: **${targetUser.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มประลอง: **${maxSt}/100**`
     );
   }
 
@@ -212,7 +165,7 @@ async function handleShopCommand(message) {
 
     user.galleons += DAILY_REWARD;
     user.lastDaily = Date.now();
-    saveData(data);
+    saveEconomy(data);
     return message.reply(
       `🎁 รับเงินรายวันสำเร็จ! ได้ไป **+${DAILY_REWARD} G** (ยอดรวม **${user.galleons} G**)`
     );
@@ -240,13 +193,13 @@ async function handleShopCommand(message) {
       message.author.displayName ||
       message.author.username;
 
-    saveData(data);
+    saveEconomy(data);
     return message.reply({
       embeds: [
         new EmbedBuilder()
           .setTitle(`🎒 กระเป๋าของ ${displayName}`)
           .setDescription(
-            `💰 เงิน: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** (💧 ST เริ่มต้น **${maxSt}/100**)\n` +
+            `💰 เงิน: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** (💧 แรงเริ่มต้น **${maxSt}/100**)\n` +
               `🪄 ไม้ที่ถืออยู่: **${wandName}**\n\n` +
               `**รายการของในกระเป๋า:**\n${listText}`
           )
@@ -260,7 +213,7 @@ async function handleShopCommand(message) {
     const wandKey = args[1]?.toLowerCase();
     if (wandKey === "none" || wandKey === "off") {
       user.equippedWand = null;
-      saveData(data);
+      saveEconomy(data);
       return message.reply("🪄 ถอดไม้กายสิทธิ์กลับไปใช้ไม้ฝึกหัดแล้วเพื่อน");
     }
 
@@ -276,7 +229,7 @@ async function handleShopCommand(message) {
       );
     }
     user.equippedWand = wandKey;
-    saveData(data);
+    saveEconomy(data);
     return message.reply(
       `🪄 สวมใส่ **${item.name}** เรียบร้อย! (${item.desc})`
     );
@@ -309,7 +262,7 @@ async function handleShopCommand(message) {
       user.equippedWand = null;
     }
     user.galleons += totalRefund;
-    saveData(data);
+    saveEconomy(data);
 
     return message.reply(
       `💸 ขาย **${item.name}** ×${qty} สำเร็จ! รับคืน **+${totalRefund} G** (ยอดรวม **${user.galleons} G**)`
@@ -340,16 +293,16 @@ async function handleShopCommand(message) {
       );
     }
 
-    const targetUser = getUser(data, target.id);
+    const targetUser = getEconomyUser(data, target.id);
     user.galleons -= amount;
     targetUser.galleons += amount;
-    saveData(data);
+    saveEconomy(data);
     return message.reply(
       `🤝 โอน **${amount} G** ให้ <@${target.id}> เรียบร้อย! (คงเหลือ **${user.galleons} G**)`
     );
   }
 
-  // !loan <จำนวนเงิน> — กู้เงินธนาคารกริงกอตส์ (สูงสุด 1,000 G แลกลด Stamina เหลือต่ำสุด 50%)
+  // !loan <จำนวนเงิน> — กู้เงินธนาคารกริงกอตส์ (สูงสุด 1,000 G แลกลดแรงเหลือต่ำสุด 50%)
   if (cmd === "!loan") {
     const amount = parseInt(args[1], 10);
     const canBorrow = MAX_LOAN - user.debt;
@@ -363,7 +316,7 @@ async function handleShopCommand(message) {
       return message.reply(
         `🏦 **ธนาคารกริงกอตส์**\n` +
           `วิธีใช้: \`!loan <จำนวนเงิน>\` *(กู้ได้อีกสูงสุด **${canBorrow} G**)*\n` +
-          `⚠️ ยิ่งกู้เยอะ เพดาน Stamina ใน \`!duel\` ยิ่งลดลง (กู้เต็ม 1,000 G เหลือ 50%)`
+          `⚠️ ยิ่งกู้เยอะ เพดานแรงใน \`!duel\` ยิ่งลดลง (กู้เต็ม 1,000 G เหลือ 50%)`
       );
     }
     if (amount > canBorrow) {
@@ -374,7 +327,7 @@ async function handleShopCommand(message) {
 
     user.debt += amount;
     user.galleons += amount;
-    saveData(data);
+    saveEconomy(data);
 
     const newMaxSt = getMaxStamina(user.debt);
     return message.reply({
@@ -384,19 +337,19 @@ async function handleShopCommand(message) {
           .setDescription(
             `ได้รับเงินเพิ่ม: **+${amount} G** (ยอดเงินรวม **${user.galleons} G**)\n` +
               `หนี้สะสมปัจจุบัน: **${user.debt}/${MAX_LOAN} G**\n` +
-              `⚠️ **ผลกระทบ:** เพดาน Stamina ใน \`!duel\` ของมึงลดเหลือ **${newMaxSt}/100**`
+              `⚠️ **ผลกระทบ:** เพดานแรงใน \`!duel\` ของมึงลดเหลือ **${newMaxSt}/100**`
           )
           .setColor(0xe67e22),
       ],
     });
   }
 
-  // !repay <จำนวนเงิน | all> — คืนหนี้ปลดล็อก Stamina คืน
+  // !repay <จำนวนเงิน | all> — คืนหนี้ปลดล็อกแรงคืน
   if (cmd === "!repay") {
     const arg = args[1]?.toLowerCase();
     if (user.debt <= 0) {
       return message.reply(
-        "✅ ไม่มีหนี้ค้างกับกริงกอตส์สักแดงเดียว สเตมิน่าเต็ม **100/100** สบายตัว!"
+        "✅ ไม่มีหนี้ค้างกับกริงกอตส์สักแดงเดียว แรงเต็ม **100/100** สบายตัว!"
       );
     }
 
@@ -416,19 +369,19 @@ async function handleShopCommand(message) {
 
     user.galleons -= amount;
     user.debt -= amount;
-    saveData(data);
+    saveEconomy(data);
 
     const newMaxSt = getMaxStamina(user.debt);
     return message.reply(
       `✅ ชำระหนี้ **${amount} G** เรียบร้อย!\n` +
         `💰 เงินคงเหลือ: **${user.galleons} G** | 🏦 หนี้คงเหลือ: **${user.debt}/${MAX_LOAN} G**\n` +
-        `💧 เพดาน Stamina ใน \`!duel\` ฟื้นกลับมาเป็น **${newMaxSt}/100**!`
+        `💧 เพดานแรงใน \`!duel\` ฟื้นกลับมาเป็น **${newMaxSt}/100**!`
     );
   }
 
   // !shop — เปิดหน้าร้านค้าตรอกไดแอกอน & ตรอกน็อกเทิร์น
   if (cmd === "!shop") {
-    saveData(data);
+    saveEconomy(data);
     const maxSt = getMaxStamina(user.debt);
     const wands = Object.entries(SHOP_ITEMS).filter(
       ([, i]) => i.type === "wand"
@@ -461,7 +414,7 @@ async function handleShopCommand(message) {
         new EmbedBuilder()
           .setTitle("🦉 ร้านค้าตรอกไดแอกอน & ตรอกน็อกเทิร์น")
           .setDescription(
-            `💰 เงินของคุณ: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** (💧 ST **${maxSt}/100**)\n` +
+            `💰 เงินของคุณ: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** (💧 แรง **${maxSt}/100**)\n` +
               `*(คำสั่งเสริม: \`!bal\`, \`!daily\`, \`!bag\`, \`!equip\`, \`!sell\`, \`!pay\`, \`!loan\`, \`!repay\`)*`
           )
           .addFields(
@@ -492,8 +445,8 @@ async function handleShopInteraction(interaction) {
   const item = SHOP_ITEMS[itemKey];
   if (!item) return false;
 
-  const data = loadData();
-  const user = getUser(data, interaction.user.id);
+  const data = loadEconomy();
+  const user = getEconomyUser(data, interaction.user.id);
 
   // กันซื้อไม้กายสิทธิ์ซ้ำ (เพราะเป็นของถาวร)
   if (item.type === "wand" && (user.inventory[itemKey] || 0) > 0) {
@@ -519,7 +472,7 @@ async function handleShopInteraction(interaction) {
     extraMsg = "🪄 **สวมใส่ไม้กายสิทธิ์ให้อัตโนมัติแล้ว!**";
   }
 
-  saveData(data);
+  saveEconomy(data);
 
   await interaction.reply({
     content: `✅ ซื้อ **${item.name}** สำเร็จ! (คงเหลือ **${user.galleons} G** | ${extraMsg})`,
@@ -535,8 +488,5 @@ module.exports = {
   isShopCommand,
   handleShopCommand,
   handleShopInteraction,
-  loadData,
-  saveData,
-  getUser,
   getMaxStamina,
 };

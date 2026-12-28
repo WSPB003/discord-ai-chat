@@ -5,14 +5,15 @@ const {
   EmbedBuilder,
   MessageFlags,
 } = require("discord.js");
+const { MAX_LOAN, SHOP_ITEMS, getMaxStamina } = require("./shop");
 const {
-  MAX_LOAN,
-  SHOP_ITEMS,
-  loadData,
-  saveData,
-  getUser,
-  getMaxStamina,
-} = require("./shop");
+  loadPvpStats,
+  savePvpStats,
+  getPvpUser,
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+} = require("./storage");
 
 const PENDING_TIMEOUT_MS = 60_000;
 const TURN_TIMEOUT_MS = 180_000; // 3 นาทีถ้าไม่เดินเทิร์นจะจบแมตช์กันผู้เล่นค้างในระบบ
@@ -174,24 +175,31 @@ function isDuelCommand(content = "") {
   return cmd === "!duel" || cmd === "!stats" || cmd === "!stat";
 }
 
-// ===== บันทึกผลการประลอง + แจกรางวัลผู้ชนะลง stats.json =====
+// ===== บันทึกผลการประลอง (pvp-stats.json) + แจกรางวัลผู้ชนะ (economy.json) แยกไฟล์กัน =====
 function recordDuelResult(winnerId, loserId) {
-  const data = loadData();
-  const winnerUser = getUser(data, winnerId);
-  const loserUser = getUser(data, loserId);
+  const pvpStats = loadPvpStats();
+  const winnerStats = getPvpUser(pvpStats, winnerId);
+  const loserStats = getPvpUser(pvpStats, loserId);
 
-  winnerUser.wins += 1;
-  winnerUser.streak += 1;
-  if (winnerUser.streak > winnerUser.bestStreak) {
-    winnerUser.bestStreak = winnerUser.streak;
+  winnerStats.wins += 1;
+  winnerStats.streak += 1;
+  if (winnerStats.streak > winnerStats.bestStreak) {
+    winnerStats.bestStreak = winnerStats.streak;
   }
-  winnerUser.galleons += WIN_REWARD;
 
-  loserUser.losses += 1;
-  loserUser.streak = 0;
+  loserStats.losses += 1;
+  loserStats.streak = 0;
+  savePvpStats(pvpStats);
 
-  saveData(data);
-  return { winner: winnerUser, loser: loserUser };
+  const economy = loadEconomy();
+  const winnerEco = getEconomyUser(economy, winnerId);
+  winnerEco.galleons += WIN_REWARD;
+  saveEconomy(economy);
+
+  return {
+    winner: { ...winnerStats, galleons: winnerEco.galleons },
+    loser: loserStats,
+  };
 }
 
 // ===== ฟังก์ชันช่วย =====
@@ -262,9 +270,9 @@ function rollTurnEvent(player) {
 }
 
 function createPlayer(id, name) {
-  const data = loadData();
-  const user = getUser(data, id);
-  saveData(data);
+  const economy = loadEconomy();
+  const user = getEconomyUser(economy, id);
+  saveEconomy(economy);
 
   const wand = user.equippedWand ? SHOP_ITEMS[user.equippedWand] : null;
   const maxSt = getMaxStamina(user.debt); // 50 - 100 ตามหนี้กริงกอตส์
@@ -473,8 +481,8 @@ function buildScrollRow(player, duelId, inv) {
 }
 
 function buildDuelComponents(player, duelId) {
-  const data = loadData();
-  const user = getUser(data, player.id);
+  const economy = loadEconomy();
+  const user = getEconomyUser(economy, player.id);
   const inv = user.inventory || {};
 
   const rows = [buildHandRow(player, duelId)];
@@ -889,14 +897,18 @@ async function handleDuelCommand(message) {
       target.displayName ||
       target.username;
 
-    const data = loadData();
-    const user = getUser(data, target.id);
-    saveData(data);
+    const pvpStats = loadPvpStats();
+    const stats = getPvpUser(pvpStats, target.id);
+    savePvpStats(pvpStats);
 
-    const wandName = user.equippedWand
-      ? SHOP_ITEMS[user.equippedWand]?.name
+    const economy = loadEconomy();
+    const eco = getEconomyUser(economy, target.id);
+    saveEconomy(economy);
+
+    const wandName = eco.equippedWand
+      ? SHOP_ITEMS[eco.equippedWand]?.name
       : "ไม้ฝึกหัด";
-    const maxSt = getMaxStamina(user.debt);
+    const maxSt = getMaxStamina(eco.debt);
 
     return message.reply({
       embeds: [
@@ -904,14 +916,14 @@ async function handleDuelCommand(message) {
           .setTitle(`📊 สถิติการประลองของ ${targetName}`)
           .setDescription(
             `🪄 ไม้ที่ถือ: **${wandName}**\n` +
-              `💰 เงิน: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** | 💧 ST เริ่มต้น: **${maxSt}/100**`
+              `💰 เงิน: **${eco.galleons} G** | 🏦 หนี้: **${eco.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มต้น: **${maxSt}/100**`
           )
           .addFields(
-            { name: "ชนะ", value: `**${user.wins}**`, inline: true },
-            { name: "แพ้", value: `**${user.losses}**`, inline: true },
+            { name: "ชนะ", value: `**${stats.wins}**`, inline: true },
+            { name: "แพ้", value: `**${stats.losses}**`, inline: true },
             {
               name: "Win Streak",
-              value: `🔥 **${user.streak}** (สูงสุด ${user.bestStreak})`,
+              value: `🔥 **${stats.streak}** (สูงสุด ${stats.bestStreak})`,
               inline: true,
             }
           )
@@ -1105,8 +1117,8 @@ async function handleDuelInteraction(interaction) {
     }
 
     const player = duel.turn === duel.p1.id ? duel.p1 : duel.p2;
-    const data = loadData();
-    const user = getUser(data, player.id);
+    const economy = loadEconomy();
+    const user = getEconomyUser(economy, player.id);
 
     if (!user.inventory[itemKey] || user.inventory[itemKey] <= 0) {
       return interaction.reply({
@@ -1149,7 +1161,7 @@ async function handleDuelInteraction(interaction) {
 
     user.inventory[itemKey] -= 1;
     if (user.inventory[itemKey] <= 0) delete user.inventory[itemKey];
-    saveData(data);
+    saveEconomy(economy);
 
     await interaction.update({
       embeds: [buildDuelEmbed(duel, log)],
@@ -1191,8 +1203,8 @@ async function handleDuelInteraction(interaction) {
       });
     }
 
-    const data = loadData();
-    const user = getUser(data, attacker.id);
+    const economy = loadEconomy();
+    const user = getEconomyUser(economy, attacker.id);
     if (!user.inventory[scrollKey] || user.inventory[scrollKey] <= 0) {
       return interaction.reply({
         content: "ไม่มีม้วนคาถานี้ในกระเป๋าแล้วเพื่อน",
@@ -1202,7 +1214,7 @@ async function handleDuelInteraction(interaction) {
 
     user.inventory[scrollKey] -= 1;
     if (user.inventory[scrollKey] <= 0) delete user.inventory[scrollKey];
-    saveData(data);
+    saveEconomy(economy);
 
     await resolveSpellTurn(
       interaction,
