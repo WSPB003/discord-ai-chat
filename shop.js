@@ -64,19 +64,19 @@ const SHOP_ITEMS = {
 
   // ===== น้ำยา (type: 'consumable') =====
   pepperup: {
-    name: "น้ำยาชูกำลัง (Pepperup)",
+    name: "น้ำยาชูกำลัง",
     type: "consumable",
     price: 150,
-    desc: "กดใช้ใน !duel: ฟื้น Stamina +40 (ไม่เสียเทิร์น)",
+    desc: "กดใช้ใน !duel: ฟื้นแรง +40 (ไม่เสียเทิร์น)",
   },
   episkey_kit: {
-    name: "น้ำยาฟื้นฟู (Wiggenweld)",
+    name: "น้ำยาฟื้นฟู",
     type: "consumable",
     price: 200,
-    desc: "กดใช้ใน !duel: ฟื้น HP +30 (ไม่เสียเทิร์น)",
+    desc: "กดใช้ใน !duel: ฟื้นเลือด +30 (ไม่เสียเทิร์น)",
   },
   felix_felicis: {
-    name: "น้ำยานำโชค (Felix Felicis)",
+    name: "น้ำยานำโชค",
     type: "consumable",
     price: 450,
     desc: "กดใช้ใน !duel: โจมตีครั้งถัดไปคริติคอล 100%",
@@ -84,32 +84,32 @@ const SHOP_ITEMS = {
 
   // ===== ม้วนคาถาต้องห้าม (type: 'scroll') =====
   sectum_scroll: {
-    name: "ม้วนคาถา Sectumsempra",
+    name: "ม้วนคาถา คมดาบโลหิต",
     type: "scroll",
     spellKey: "sectumsempra",
     price: 350,
-    desc: "ร่าย Sectumsempra ได้ทันทีใน !duel (55 ST)",
+    desc: "ร่าย คมดาบโลหิต ได้ทันทีใน !duel (ใช้ 55 แรง)",
   },
   crucio_scroll: {
-    name: "ม้วนคาถา Crucio",
+    name: "ม้วนคาถา คำสาปกรีดแทง",
     type: "scroll",
     spellKey: "crucio",
     price: 500,
-    desc: "ร่าย Crucio ทะลุเกราะทันทีใน !duel (65 ST)",
+    desc: "ร่าย คำสาปกรีดแทง ทะลุเกราะทันทีใน !duel (ใช้ 65 แรง)",
   },
   imperio_scroll: {
-    name: "ม้วนคาถา Imperio",
+    name: "ม้วนคาถา คำสาปสะกดใจ",
     type: "scroll",
     spellKey: "imperio",
     price: 500,
-    desc: "ร่าย Imperio บังคับตีตัวเองทันทีใน !duel (60 ST)",
+    desc: "ร่าย คำสาปสะกดใจ บังคับตีตัวเองทันทีใน !duel (ใช้ 60 แรง)",
   },
   avada_scroll: {
-    name: "ม้วนคาถา Avada Kedavra",
+    name: "ม้วนคาถา คำสาปพิฆาต",
     type: "scroll",
     spellKey: "avada",
     price: 1000,
-    desc: "ร่าย Avada Kedavra ทันทีใน !duel (95 ST)",
+    desc: "ร่าย คำสาปพิฆาต ปิดฉากทันทีใน !duel (ใช้ 95 แรง)",
   },
 };
 

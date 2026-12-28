@@ -22,11 +22,12 @@ const activeDuels = new Map();
 const pendingDuels = new Map();
 const playerInDuel = new Set();
 
-// เพิ่ม weight (ค่ายิ่งมากยิ่งสุ่มออกบ่อย)
+// เพิ่ม weight (ค่ายิ่งมากยิ่งสุ่มออกบ่อย) พร้อมชื่อและคำอธิบายภาษาไทย
 const SPELLS = {
   // โจมตี
   expelliarmus: {
-    name: "Expelliarmus",
+    name: "ปลดอาวุธ",
+    desc: "โจมตี 12-18 ดาเมจ • โอกาส 35% ทำอีกฝ่ายอ่อนแรง (-30% ดาเมจ)",
     cost: 15,
     minDmg: 12,
     maxDmg: 18,
@@ -35,7 +36,8 @@ const SPELLS = {
     weight: 22,
   },
   diffindo: {
-    name: "Diffindo",
+    name: "เฉือนคมมีด",
+    desc: "โจมตี 16-22 ดาเมจ • เจาะเกราะได้บางส่วน",
     cost: 20,
     minDmg: 16,
     maxDmg: 22,
@@ -44,7 +46,8 @@ const SPELLS = {
     weight: 18,
   },
   incendio: {
-    name: "Incendio",
+    name: "เพลิงผลาญ",
+    desc: "โจมตี 10-15 ดาเมจ • ติดไฟไหม้ -7 เลือด/เทิร์น (2 เทิร์น)",
     cost: 25,
     minDmg: 10,
     maxDmg: 15,
@@ -53,7 +56,8 @@ const SPELLS = {
     weight: 16,
   },
   stupefy: {
-    name: "Stupefy",
+    name: "สะกดนิ่ง",
+    desc: "โจมตีแรง 24-32 ดาเมจ",
     cost: 30,
     minDmg: 24,
     maxDmg: 32,
@@ -62,7 +66,8 @@ const SPELLS = {
     weight: 16,
   },
   bombarda: {
-    name: "Bombarda",
+    name: "ระเบิดกัมปนาท",
+    desc: "ระเบิดใส่แรงมาก 34-44 ดาเมจ",
     cost: 45,
     minDmg: 34,
     maxDmg: 44,
@@ -73,13 +78,15 @@ const SPELLS = {
 
   // ป้องกัน / ฟื้นฟู (protego การันตีขึ้นมือทุกเทิร์น ไม่ใส่ในกองสุ่ม)
   protego: {
-    name: "Protego",
+    name: "เกราะเวท",
+    desc: "กางเกราะลดดาเมจ 50% ครั้งถัดไป + ฟื้นแรง +25",
     cost: -25,
     emoji: "🛡️",
     style: ButtonStyle.Success,
   },
   episkey: {
-    name: "Episkey",
+    name: "ฟื้นฟูบาดแผล",
+    desc: "ฮีลเลือดตัวเอง +18 ถึง +25 (ใช้ได้ 2 ครั้ง/แมตช์)",
     cost: 20,
     emoji: "💚",
     style: ButtonStyle.Success,
@@ -87,7 +94,8 @@ const SPELLS = {
     weight: 12,
   },
   patronum: {
-    name: "Expecto Patronum",
+    name: "คาถาผู้พิทักษ์",
+    desc: "ล้างสถานะผิดปกติทั้งหมด + ฮีล +10 เลือด + ฟื้นแรง +15",
     cost: -15,
     emoji: "🦌",
     style: ButtonStyle.Success,
@@ -96,7 +104,8 @@ const SPELLS = {
 
   // ป่วน / ดีบัฟ
   petrificus: {
-    name: "Petrificus Totalus",
+    name: "แช่แข็งตัว",
+    desc: "โจมตี 8-12 ดาเมจ • โอกาส 45% แช่แข็งข้ามเทิร์นอีกฝ่าย",
     cost: 40,
     minDmg: 8,
     maxDmg: 12,
@@ -105,7 +114,8 @@ const SPELLS = {
     weight: 10,
   },
   confundo: {
-    name: "Confundo",
+    name: "คาถางงงวย",
+    desc: "ทำอีกฝ่ายสับสน เทิร์นหน้ามีโอกาส 50% ร่ายพลาดโดนตัวเอง",
     cost: 25,
     emoji: "🌀",
     style: ButtonStyle.Secondary,
@@ -114,7 +124,8 @@ const SPELLS = {
 
   // ศาสตร์มืด / คาถาต้องห้าม (เรทออกน้อยกว่า)
   sectumsempra: {
-    name: "Sectumsempra",
+    name: "คมดาบโลหิต",
+    desc: "ศาสตร์มืด! โจมตี 32-42 ดาเมจ + เลือดออก -10 เลือด/เทิร์น (2 เทิร์น)",
     cost: 55,
     minDmg: 32,
     maxDmg: 42,
@@ -124,7 +135,8 @@ const SPELLS = {
     weight: 6,
   },
   crucio: {
-    name: "Crucio",
+    name: "คำสาปกรีดแทง",
+    desc: "คำสาปต้องห้าม! โจมตี 42-52 ดาเมจ ทะลุเกราะ 100%",
     cost: 65,
     minDmg: 42,
     maxDmg: 52,
@@ -134,7 +146,8 @@ const SPELLS = {
     weight: 5,
   },
   imperio: {
-    name: "Imperio",
+    name: "คำสาปสะกดใจ",
+    desc: "คำสาปต้องห้าม! บังคับอีกฝ่ายโจมตีตัวเอง 20-28 ดาเมจ",
     cost: 60,
     minDmg: 20,
     maxDmg: 28,
@@ -144,7 +157,8 @@ const SPELLS = {
     weight: 5,
   },
   avada: {
-    name: "Avada Kedavra",
+    name: "คำสาปพิฆาต",
+    desc: "คำสาปต้องห้าม! ปิดฉาก 75-95 ดาเมจ ทะลุเกราะ (ถ้าอีกฝ่ายเลือด >50 มีโอกาสพลาด 25%)",
     cost: 95,
     minDmg: 75,
     maxDmg: 95,
@@ -228,19 +242,19 @@ function rollTurnEvent(player) {
   const events = [
     () => {
       player.stamina = Math.min(player.maxStamina, player.stamina + 15);
-      return `✨ **อีเวนต์สุ่ม:** ลมเวทมนตร์พัดผ่าน! <@${player.id}> ฟื้น **+15 Stamina**`;
+      return `✨ **อีเวนต์สุ่ม:** ลมเวทมนตร์พัดผ่าน! <@${player.id}> ฟื้นแรง **+15**`;
     },
     () => {
       player.hp = Math.min(100, player.hp + 10);
-      return `🧪 **อีเวนต์สุ่ม:** เจอขวดน้ำยาตกอยู่! <@${player.id}> ฟื้น **+10 HP**`;
+      return `🧪 **อีเวนต์สุ่ม:** เจอขวดน้ำยาตกอยู่! <@${player.id}> ฟื้นเลือด **+10**`;
     },
     () => {
       player.stamina = Math.max(0, player.stamina - 10);
-      return `🌩️ **อีเวนต์สุ่ม:** พายุเวทมนตร์ปะทุ! <@${player.id}> เสีย **-10 Stamina**`;
+      return `🌩️ **อีเวนต์สุ่ม:** พายุเวทมนตร์ปะทุ! <@${player.id}> เสียแรง **-10**`;
     },
     () => {
       player.hp = Math.max(0, player.hp - 8);
-      return `💥 **อีเวนต์สุ่ม:** เศษหินจากสนามประลองกระเด็นโดน! <@${player.id}> เสีย **-8 HP**`;
+      return `💥 **อีเวนต์สุ่ม:** เศษหินจากสนามประลองกระเด็นโดน! <@${player.id}> เสียเลือด **-8**`;
     },
   ];
 
@@ -294,33 +308,63 @@ function formatStatuses(p) {
   return tags.length > 0 ? ` • ${tags.join(" ")}` : "";
 }
 
+function formatHandGuide(player) {
+  const lines = player.hand.map((key) => {
+    const spell = SPELLS[key];
+    const costText =
+      spell.cost < 0 ? `+${Math.abs(spell.cost)} แรง` : `-${spell.cost} แรง`;
+    const notEnough =
+      spell.cost > 0 && player.stamina < spell.cost ? " *(แรงไม่พอ)*" : "";
+    return `${spell.emoji} **${spell.name} (${costText})**${notEnough} — ${spell.desc}`;
+  });
+
+  lines.push(
+    `${SPELLS.protego.emoji} **${SPELLS.protego.name} (+25 แรง)** — ${SPELLS.protego.desc}`
+  );
+
+  if (player.wandDmg > 0 || player.wandCrit > 0) {
+    const bonuses = [];
+    if (player.wandDmg > 0) bonuses.push(`ดาเมจ +${player.wandDmg}`);
+    if (player.wandCrit > 0) {
+      bonuses.push(`คริติคอล +${Math.round(player.wandCrit * 100)}%`);
+    }
+    lines.push(`🪄 *โบนัสจาก${player.wandName}: ${bonuses.join(" | ")}*`);
+  }
+
+  return lines.join("\n");
+}
+
 function buildDuelEmbed(duel, lastLog = "เริ่มการประลอง!") {
   const { p1, p2, turn, round } = duel;
   const current = turn === p1.id ? p1 : p2;
 
   return new EmbedBuilder()
-    .setTitle(`⚡ สโมสรการประลองเวท — เทิร์นที่ ${round}`)
+    .setTitle(`⚡ ลานประลองเวท — เทิร์นที่ ${round}`)
     .setDescription(
-      `**ตาของ:** <@${current.id}> *(สุ่มคาถาขึ้นมือ 3 ใบ)*\n\n${lastLog}`
+      `**ตาของ:** <@${current.id}> *(สุ่มคาถาขึ้นมือ 3 ใบ กดปุ่มด้านล่างเพื่อร่าย)*\n\n${lastLog}`
     )
     .addFields(
       {
         name: `${p1.name} • 🪄 ${p1.wandName}${formatStatuses(p1)}`,
         value:
-          `❤️ HP: ${makeBar(p1.hp, 100, "🟩")} **${p1.hp}/100**\n` +
-          `💧 ST: ${makeBar(p1.stamina, p1.maxStamina, "🟦")} **${p1.stamina}/${p1.maxStamina}**`,
+          `❤️ เลือด: ${makeBar(p1.hp, 100, "🟩")} **${p1.hp}/100**\n` +
+          `💧 แรง: ${makeBar(p1.stamina, p1.maxStamina, "🟦")} **${p1.stamina}/${p1.maxStamina}**`,
       },
       {
         name: `${p2.name} • 🪄 ${p2.wandName}${formatStatuses(p2)}`,
         value:
-          `❤️ HP: ${makeBar(p2.hp, 100, "🟩")} **${p2.hp}/100**\n` +
-          `💧 ST: ${makeBar(p2.stamina, p2.maxStamina, "🟦")} **${p2.stamina}/${p2.maxStamina}**`,
+          `❤️ เลือด: ${makeBar(p2.hp, 100, "🟩")} **${p2.hp}/100**\n` +
+          `💧 แรง: ${makeBar(p2.stamina, p2.maxStamina, "🟦")} **${p2.stamina}/${p2.maxStamina}**`,
+      },
+      {
+        name: `🃏 คาถาในมือของ ${current.name} รอบนี้`,
+        value: formatHandGuide(current),
       }
     )
     .setColor(0x9b59b6);
 }
 
-// แถว 1: คาถาสุ่ม 3 ใบ + Protego (+25) + ยอมแพ้
+// แถว 1: คาถาสุ่ม 3 ใบ + เกราะเวท (+25) + ยอมแพ้
 function buildHandRow(player, duelId) {
   const row = new ActionRowBuilder();
 
@@ -348,7 +392,7 @@ function buildHandRow(player, duelId) {
   row.addComponents(
     new ButtonBuilder()
       .setCustomId(`duel:act:${duelId}:protego`)
-      .setLabel("Protego (+25)")
+      .setLabel("เกราะเวท (+25)")
       .setEmoji("🛡️")
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
@@ -369,7 +413,7 @@ function buildPotionRow(player, duelId, inv) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:pepperup`)
-        .setLabel(`Pepperup +40 ST [${inv.pepperup}]`)
+        .setLabel(`น้ำยาชูกำลัง +40 แรง [${inv.pepperup}]`)
         .setEmoji("🧪")
         .setStyle(ButtonStyle.Primary)
         .setDisabled(player.stamina >= player.maxStamina)
@@ -379,7 +423,7 @@ function buildPotionRow(player, duelId, inv) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:episkey_kit`)
-        .setLabel(`Wiggenweld +30 HP [${inv.episkey_kit}]`)
+        .setLabel(`น้ำยาฟื้นฟู +30 เลือด [${inv.episkey_kit}]`)
         .setEmoji("💚")
         .setStyle(ButtonStyle.Success)
         .setDisabled(player.hp >= 100)
@@ -389,7 +433,7 @@ function buildPotionRow(player, duelId, inv) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:felix_felicis`)
-        .setLabel(`Felix คริ 100% [${inv.felix_felicis}]`)
+        .setLabel(`น้ำยานำโชค คริ 100% [${inv.felix_felicis}]`)
         .setEmoji("🍀")
         .setStyle(ButtonStyle.Success)
         .setDisabled(player.luckyCrit)
@@ -491,12 +535,12 @@ function applyDotOnTurnStart(player) {
   if (player.burn > 0) {
     player.hp = Math.max(0, player.hp - 7);
     player.burn -= 1;
-    logs.push(`🔥 <@${player.id}> โดนไฟไหม้ **-7 HP**`);
+    logs.push(`🔥 <@${player.id}> โดนไฟไหม้ **-7 เลือด**`);
   }
   if (player.bleed > 0) {
     player.hp = Math.max(0, player.hp - 10);
     player.bleed -= 1;
-    logs.push(`🩸 <@${player.id}> เสียเลือด **-10 HP**`);
+    logs.push(`🩸 <@${player.id}> เสียเลือด **-10 เลือด**`);
   }
   return logs;
 }
@@ -604,7 +648,7 @@ async function resolveSpellTurn(
   const logs = [];
   const scrollPrefix = fromScroll ? "📜 *(ใช้ม้วนคาถา)* " : "";
 
-  // เช็กสถานะสับสน (Confundo)
+  // เช็กสถานะสับสน
   let confusedFail = false;
   if (attacker.confuse > 0) {
     attacker.confuse -= 1;
@@ -613,7 +657,7 @@ async function resolveSpellTurn(
       const selfDmg = randInt(8, 14);
       attacker.hp = Math.max(0, attacker.hp - selfDmg);
       logs.push(
-        `🌀 ${scrollPrefix}<@${attacker.id}> ยังสับสน! ร่าย **${spell.name}** พลาดโดนตัวเอง **-${selfDmg} HP**`
+        `🌀 ${scrollPrefix}<@${attacker.id}> ยังสับสน! ร่าย **${spell.name}** พลาดโดนตัวเอง **-${selfDmg} เลือด**`
       );
     }
   }
@@ -632,7 +676,7 @@ async function resolveSpellTurn(
           extra = " + อีกฝ่ายติด **อ่อนแรง**!";
         }
         logs.push(
-          `⚡ <@${attacker.id}> ร่าย **Expelliarmus** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}${extra}`
+          `⚡ <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}${extra}`
         );
         break;
       }
@@ -643,7 +687,7 @@ async function resolveSpellTurn(
           { pierce: "half", attacker }
         );
         logs.push(
-          `🗡️ <@${attacker.id}> ร่าย **Diffindo** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
+          `🗡️ <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -655,7 +699,7 @@ async function resolveSpellTurn(
         );
         defender.burn = 2;
         logs.push(
-          `🔥 <@${attacker.id}> ร่าย **Incendio** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote} + ติด **ไฟไหม้ 2 เทิร์น**`
+          `🔥 <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote} + ติด **ไฟไหม้ 2 เทิร์น**`
         );
         break;
       }
@@ -666,7 +710,7 @@ async function resolveSpellTurn(
           { attacker }
         );
         logs.push(
-          `💥 <@${attacker.id}> ร่าย **Stupefy** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
+          `💥 <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -677,14 +721,14 @@ async function resolveSpellTurn(
           { attacker }
         );
         logs.push(
-          `💣 <@${attacker.id}> ร่าย **Bombarda** ระเบิดใส่ **${dmg} HP**${critNote}${shieldNote}`
+          `💣 <@${attacker.id}> ร่าย **${spell.name}** ระเบิดใส่ **${dmg} ดาเมจ**${critNote}${shieldNote}`
         );
         break;
       }
       case "protego": {
         attacker.shield = true;
         logs.push(
-          `🛡️ <@${attacker.id}> กาง **Protego** และฟื้น **+25 Stamina**`
+          `🛡️ <@${attacker.id}> กาง **${spell.name}** (ลดดาเมจครั้งหน้า 50%) และฟื้นแรง **+25**`
         );
         break;
       }
@@ -692,7 +736,7 @@ async function resolveSpellTurn(
         const heal = randInt(18, 25);
         attacker.hp = Math.min(100, attacker.hp + heal);
         logs.push(
-          `💚 <@${attacker.id}> ร่าย **Episkey** ฟื้นฟู **+${heal} HP**`
+          `💚 <@${attacker.id}> ร่าย **${spell.name}** ฟื้นเลือด **+${heal}**`
         );
         break;
       }
@@ -704,7 +748,7 @@ async function resolveSpellTurn(
         attacker.confuse = 0;
         attacker.hp = Math.min(100, attacker.hp + 10);
         logs.push(
-          `🦌 <@${attacker.id}> เสก **Expecto Patronum** ล้างดีบัฟทั้งหมด ฟื้น **+10 HP** และ **+15 Stamina**`
+          `🦌 <@${attacker.id}> เสก **${spell.name}** ล้างสถานะผิดปกติทั้งหมด ฟื้นเลือด **+10** และแรง **+15**`
         );
         break;
       }
@@ -720,14 +764,14 @@ async function resolveSpellTurn(
           extra = " + อีกฝ่าย **แข็งค้างเสีย 1 เทิร์น**!";
         }
         logs.push(
-          `🧊 <@${attacker.id}> ร่าย **Petrificus Totalus** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}${extra}`
+          `🧊 <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}${extra}`
         );
         break;
       }
       case "confundo": {
         defender.confuse = 1;
         logs.push(
-          `🌀 <@${attacker.id}> ร่าย **Confundo** ใส่ <@${defender.id}> (เทิร์นหน้ามีโอกาส 50% ร่ายพลาด!)`
+          `🌀 <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> (เทิร์นหน้ามีโอกาส 50% ร่ายพลาดโดนตัวเอง!)`
         );
         break;
       }
@@ -739,7 +783,7 @@ async function resolveSpellTurn(
         );
         defender.bleed = 2;
         logs.push(
-          `🩸 ${scrollPrefix}<@${attacker.id}> ร่าย **Sectumsempra** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote} + ติด **เลือดออก 2 เทิร์น**`
+          `🩸 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote} + ติด **เลือดออก 2 เทิร์น**`
         );
         break;
       }
@@ -750,7 +794,7 @@ async function resolveSpellTurn(
           { pierce: "full", attacker }
         );
         logs.push(
-          `💀 ${scrollPrefix}<@${attacker.id}> ร่ายคำสาปต้องห้าม **Crucio** ทำดาเมจ **${dmg} HP**${critNote}${shieldNote}`
+          `💀 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -758,14 +802,14 @@ async function resolveSpellTurn(
         const selfDmg = randInt(spell.minDmg, spell.maxDmg) + attacker.wandDmg;
         defender.hp = Math.max(0, defender.hp - selfDmg);
         logs.push(
-          `🎭 ${scrollPrefix}<@${attacker.id}> ร่าย **Imperio** บังคับให้ <@${defender.id}> โจมตีตัวเอง **-${selfDmg} HP**`
+          `🎭 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** บังคับให้ <@${defender.id}> โจมตีตัวเอง **-${selfDmg} เลือด**`
         );
         break;
       }
       case "avada": {
         if (defender.hp > 50 && Math.random() < 0.25) {
           logs.push(
-            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **Avada Kedavra**... แต่ **พลาดเป้า!** (หมดแรงไป 95 Stamina!)`
+            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}**... แต่ **พลาดเป้า!** (หมดแรงไป 95 ฟรีๆ!)`
           );
         } else {
           const { dmg, shieldNote } = applyDamage(
@@ -774,7 +818,7 @@ async function resolveSpellTurn(
             { pierce: "full", attacker, allowCrit: false }
           );
           logs.push(
-            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **Avada Kedavra** ปลิดชีพใส่ **${dmg} HP**${shieldNote}`
+            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ปลิดชีพใส่ **${dmg} ดาเมจ**${shieldNote}`
           );
         }
         break;
@@ -1075,12 +1119,12 @@ async function handleDuelInteraction(interaction) {
     if (itemKey === "pepperup") {
       if (player.stamina >= player.maxStamina) {
         return interaction.reply({
-          content: `Stamina เต็มเพดาน (${player.maxStamina}) แล้ว จะกินเปลืองทำไม`,
+          content: `แรงเต็มเพดาน (${player.maxStamina}) แล้ว จะกินเปลืองทำไม`,
           flags: MessageFlags.Ephemeral,
         });
       }
       player.stamina = Math.min(player.maxStamina, player.stamina + 40);
-      log = `🧪 <@${player.id}> ดื่ม **น้ำยาชูกำลัง (Pepperup)** ฟื้น **+40 Stamina**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      log = `🧪 <@${player.id}> ดื่ม **น้ำยาชูกำลัง** ฟื้นแรง **+40**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
     } else if (itemKey === "episkey_kit") {
       if (player.hp >= 100) {
         return interaction.reply({
@@ -1089,7 +1133,7 @@ async function handleDuelInteraction(interaction) {
         });
       }
       player.hp = Math.min(100, player.hp + 30);
-      log = `💚 <@${player.id}> ดื่ม **น้ำยาฟื้นฟู (Wiggenweld)** ฟื้น **+30 HP**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      log = `💚 <@${player.id}> ดื่ม **น้ำยาฟื้นฟู** ฟื้นเลือด **+30**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
     } else if (itemKey === "felix_felicis") {
       if (player.luckyCrit) {
         return interaction.reply({
@@ -1098,7 +1142,7 @@ async function handleDuelInteraction(interaction) {
         });
       }
       player.luckyCrit = true;
-      log = `🍀 <@${player.id}> ดื่ม **น้ำยานำโชค (Felix Felicis)** โจมตีครั้งถัดไป **คริติคอล 100%**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      log = `🍀 <@${player.id}> ดื่ม **น้ำยานำโชค** โจมตีครั้งถัดไป **คริติคอล 100%**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
     } else {
       return false;
     }
@@ -1142,7 +1186,7 @@ async function handleDuelInteraction(interaction) {
 
     if (attacker.stamina < spell.cost) {
       return interaction.reply({
-        content: `Stamina ไม่พอร่ายม้วน **${spell.name}** (ต้องใช้ ${spell.cost} ST)`,
+        content: `แรงไม่พอร่ายม้วน **${spell.name}** (ต้องใช้ ${spell.cost} แรง)`,
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -1215,7 +1259,7 @@ async function handleDuelInteraction(interaction) {
     }
     if (spell.cost > 0 && attacker.stamina < spell.cost) {
       return interaction.reply({
-        content: "Stamina ไม่พอแล้ว กด Protego ฟื้นแรงก่อนดิ๊",
+        content: "แรงไม่พอแล้ว กด เกราะเวท (+25) ฟื้นแรงก่อนดิ๊",
         flags: MessageFlags.Ephemeral,
       });
     }
