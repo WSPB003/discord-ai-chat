@@ -8,15 +8,17 @@ const {
 } = require("discord.js");
 const {
   isDuelCommand,
+  buildPvpPanelPayload,
   handleDuelCommand,
   handleDuelInteraction,
 } = require("./pvp");
 const {
   isShopCommand,
+  buildShopPanelPayload,
   handleShopCommand,
   handleShopInteraction,
 } = require("./shop");
-const { DATA_DIR } = require("./storage");
+const { DATA_DIR, loadPanels, savePanels } = require("./storage");
 
 function loadAIKeys() {
   const candidates = [
@@ -491,26 +493,106 @@ function getFriendlyErrorMessage(err) {
   return "เซิร์ฟ AI เอ๋อแป๊บนึงว่ะ เดี๋ยวลองทักใหม่นะเพื่อน";
 }
 
-client.once(Events.ClientReady, (readyClient) => {
+function getShopChannelId() {
+  return (
+    process.env.SHOP_CHANNEL_ID || process.env["Shop-CHANNEL_ID"]
+  )?.trim();
+}
+
+async function syncPanelMessage(
+  readyClient,
+  channelId,
+  panelKey,
+  payload,
+  { forceRepost = false } = {}
+) {
+  if (!channelId) return;
+  try {
+    const channel = await readyClient.channels.fetch(channelId);
+    if (!channel || !channel.isTextBased()) return;
+
+    const panels = loadPanels();
+    const saved = panels[panelKey];
+
+    if (saved && saved.channelId === channelId && saved.messageId) {
+      const existing = await channel.messages
+        .fetch(saved.messageId)
+        .catch(() => null);
+      if (existing) {
+        if (!forceRepost) {
+          await existing.edit(payload);
+          return;
+        }
+        await existing.delete().catch(() => {});
+      }
+    }
+
+    const sent = await channel.send(payload);
+    panels[panelKey] = { channelId, messageId: sent.id };
+    savePanels(panels);
+  } catch (err) {
+    console.error(`[Panel Sync Error: ${panelKey}]`, err.message);
+  }
+}
+
+client.once(Events.ClientReady, async (readyClient) => {
   console.log(
     `บอทออนไลน์แล้วในชื่อ: ${readyClient.user.tag} (doobby mode | โหลด AI Key ${AI_API_KEYS.length} คีย์ | DATA_DIR=${DATA_DIR})`
   );
   readyClient.user.setActivity("พร้อมกวนประสาททุกคน", {
     type: ActivityType.Custom,
   });
+
+  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP และห้อง Shop (ไม่โพสต์ซ้ำซ้อนตอนรีสตาร์ต)
+  await syncPanelMessage(
+    readyClient,
+    process.env.PVP_CHANNEL_ID?.trim(),
+    "pvp",
+    buildPvpPanelPayload()
+  );
+  await syncPanelMessage(
+    readyClient,
+    getShopChannelId(),
+    "shop",
+    buildShopPanelPayload()
+  );
 });
 
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || message.system) return;
 
+  const trimmedLower = message.content.trim().toLowerCase();
+  const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
+  const shopChannelId = getShopChannelId();
+
+  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
+  if (trimmedLower === "!menu" || trimmedLower === "!panel") {
+    if (pvpChannelId && message.channelId === pvpChannelId) {
+      await syncPanelMessage(
+        client,
+        pvpChannelId,
+        "pvp",
+        buildPvpPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
+    if (shopChannelId && message.channelId === shopChannelId) {
+      await syncPanelMessage(
+        client,
+        shopChannelId,
+        "shop",
+        buildShopPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
+  }
+
   // จัดการมินิเกมประลองเวท (!duel / !stats / !stat) แยกห้องตาม PVP_CHANNEL_ID
   if (isDuelCommand(message.content)) {
-    const firstWord = message.content.trim().split(/\s+/)[0]?.toLowerCase();
+    const firstWord = trimmedLower.split(/\s+/)[0];
     const isStatsCheck = firstWord === "!stats" || firstWord === "!stat";
-    const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
-    const shopChannelId = (
-      process.env.SHOP_CHANNEL_ID || process.env["Shop-CHANNEL_ID"]
-    )?.trim();
     const allowedInThisChannel =
       !pvpChannelId ||
       message.channelId === pvpChannelId ||
@@ -539,12 +621,8 @@ client.on(Events.MessageCreate, async (message) => {
 
   // จัดการร้านค้าตรอกไดแอกอน & ธนาคารกริงกอตส์ แยกห้องตาม SHOP_CHANNEL_ID
   if (isShopCommand(message.content)) {
-    const shopChannelId = (
-      process.env.SHOP_CHANNEL_ID || process.env["Shop-CHANNEL_ID"]
-    )?.trim();
     if (shopChannelId && message.channelId !== shopChannelId) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
-      const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
       if (
         !targetChannelId ||
         message.channelId === targetChannelId ||

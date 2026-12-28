@@ -8,6 +8,7 @@ const DATA_DIR =
   process.env.DATA_DIR?.trim() || path.join(__dirname, "data");
 const PVP_STATS_FILE = path.join(DATA_DIR, "pvp-stats.json");
 const ECONOMY_FILE = path.join(DATA_DIR, "economy.json");
+const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
 function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -162,10 +163,20 @@ function getEconomyUser(economy, userId) {
   return u;
 }
 
+// ===== UI Panels Message IDs (data/panels.json) =====
+function loadPanels() {
+  return readJsonSafe(PANELS_FILE);
+}
+
+function savePanels(panels) {
+  writeJsonAtomic(PANELS_FILE, panels);
+}
+
 module.exports = {
   DATA_DIR,
   PVP_STATS_FILE,
   ECONOMY_FILE,
+  PANELS_FILE,
   START_GALLEONS,
   loadPvpStats,
   savePvpStats,
@@ -173,4 +184,6 @@ module.exports = {
   loadEconomy,
   saveEconomy,
   getEconomyUser,
+  loadPanels,
+  savePanels,
 };

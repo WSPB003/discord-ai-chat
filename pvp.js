@@ -4,6 +4,7 @@ const {
   ButtonStyle,
   EmbedBuilder,
   MessageFlags,
+  UserSelectMenuBuilder,
 } = require("discord.js");
 const { MAX_LOAN, SHOP_ITEMS, getMaxStamina } = require("./shop");
 const {
@@ -885,76 +886,97 @@ async function resolveSpellTurn(
   resetTurnTimeout(duelId, interaction.message);
 }
 
-// ===== คำสั่ง !duel และ !stats =====
-async function handleDuelCommand(message) {
-  const content = message.content.trim();
-  const cmd = content.split(/\s+/)[0]?.toLowerCase();
+// ===== เมนูปุ่มกดประจำห้องลานประลอง =====
+function buildPvpPanelPayload() {
+  const embed = new EmbedBuilder()
+    .setTitle("⚡ ลานประลองเวทมนตร์")
+    .setDescription(
+      "กดปุ่มด้านล่างเพื่อท้าดวลหรือดูสถิติได้เลย ไม่ต้องพิมพ์คำสั่ง!\n" +
+        `• ผู้ชนะได้รับเงินรางวัล **+${WIN_REWARD} G** ทุกแมตช์\n` +
+        "• สุ่มคาถาขึ้นมือเทิร์นละ 3 ใบ + `เกราะเวท (+25 แรง)` + ใช้น้ำยา & ม้วนคาถาจากร้านค้าได้\n" +
+        "• ระวัง! ยิ่งมีหนี้ธนาคารกริงกอตส์เยอะ แรงเริ่มต้นในสนามจะยิ่งลดลง\n\n" +
+        "*(ถ้าเมนูเลื่อนขึ้นไปไกล พิมพ์ `!menu` เพื่อเรียกเมนูใหม่ด้านล่างได้)*"
+    )
+    .setColor(0x9b59b6);
 
-  if (cmd === "!stats" || cmd === "!stat") {
-    const target = message.mentions.users.first() || message.author;
-    const targetName =
-      message.guild?.members?.cache?.get(target.id)?.displayName ||
-      target.displayName ||
-      target.username;
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("pvp:menu:open")
+      .setLabel("เปิดลานท้าใครก็ได้")
+      .setEmoji("⚔️")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("pvp:menu:target")
+      .setLabel("ท้าดวลเลือกคู่แข่ง")
+      .setEmoji("🎯")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("pvp:menu:stats")
+      .setLabel("ดูสถิติของฉัน / ส่องเพื่อน")
+      .setEmoji("📊")
+      .setStyle(ButtonStyle.Secondary)
+  );
 
-    const pvpStats = loadPvpStats();
-    const stats = getPvpUser(pvpStats, target.id);
-    savePvpStats(pvpStats);
+  return { embeds: [embed], components: [row] };
+}
 
-    const economy = loadEconomy();
-    const eco = getEconomyUser(economy, target.id);
-    saveEconomy(economy);
+function buildStatsEmbed(targetUserId, targetName) {
+  const pvpStats = loadPvpStats();
+  const stats = getPvpUser(pvpStats, targetUserId);
+  savePvpStats(pvpStats);
 
-    const wandName = eco.equippedWand
-      ? SHOP_ITEMS[eco.equippedWand]?.name
-      : "ไม้ฝึกหัด";
-    const maxSt = getMaxStamina(eco.debt);
+  const economy = loadEconomy();
+  const eco = getEconomyUser(economy, targetUserId);
+  saveEconomy(economy);
 
-    return message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle(`📊 สถิติการประลองของ ${targetName}`)
-          .setDescription(
-            `🪄 ไม้ที่ถือ: **${wandName}**\n` +
-              `💰 เงิน: **${eco.galleons} G** | 🏦 หนี้: **${eco.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มต้น: **${maxSt}/100**`
-          )
-          .addFields(
-            { name: "ชนะ", value: `**${stats.wins}**`, inline: true },
-            { name: "แพ้", value: `**${stats.losses}**`, inline: true },
-            {
-              name: "Win Streak",
-              value: `🔥 **${stats.streak}** (สูงสุด ${stats.bestStreak})`,
-              inline: true,
-            }
-          )
-          .setColor(0x3498db),
-      ],
-    });
-  }
+  const wandName = eco.equippedWand
+    ? SHOP_ITEMS[eco.equippedWand]?.name
+    : "ไม้ฝึกหัด";
+  const maxSt = getMaxStamina(eco.debt);
 
-  if (cmd !== "!duel") return;
+  return new EmbedBuilder()
+    .setTitle(`📊 สถิติการประลองของ ${targetName}`)
+    .setDescription(
+      `🪄 ไม้ที่ถือ: **${wandName}**\n` +
+        `💰 เงิน: **${eco.galleons} G** | 🏦 หนี้: **${eco.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มต้น: **${maxSt}/100**`
+    )
+    .addFields(
+      { name: "ชนะ", value: `**${stats.wins}**`, inline: true },
+      { name: "แพ้", value: `**${stats.losses}**`, inline: true },
+      {
+        name: "Win Streak",
+        value: `🔥 **${stats.streak}** (สูงสุด ${stats.bestStreak})`,
+        inline: true,
+      }
+    )
+    .setColor(0x3498db);
+}
 
-  const challenger = message.author;
-  const challengerName =
-    message.member?.displayName ||
-    challenger.displayName ||
-    challenger.username;
-  const target = message.mentions.users.first() || null;
-
+async function createDuelChallenge({
+  channel,
+  replyMessage = null,
+  challenger,
+  challengerName,
+  target = null,
+}) {
   if (playerInDuel.has(challenger.id)) {
-    return message.reply(
-      "⚠️ ใจเย็นเพื่อน มึงยังมีคำท้าหรือติดแมตช์ประลองค้างอยู่เลย"
-    );
+    return {
+      ok: false,
+      error: "⚠️ ใจเย็นเพื่อน มึงยังมีคำท้าหรือติดแมตช์ประลองค้างอยู่เลย",
+    };
   }
   if (target) {
     if (target.bot) {
-      return message.reply("⚠️ ท้าบอทไม่ได้เพื่อน ไปหาคนจริงตีดิ๊");
+      return { ok: false, error: "⚠️ ท้าบอทไม่ได้เพื่อน ไปหาคนจริงตีดิ๊" };
     }
     if (target.id === challenger.id) {
-      return message.reply("⚠️ เหงาขนาดต้องท้าตัวเองตีเลยเหรอเพื่อน");
+      return { ok: false, error: "⚠️ เหงาขนาดต้องท้าตัวเองตีเลยเหรอเพื่อน" };
     }
     if (playerInDuel.has(target.id)) {
-      return message.reply("⚠️ อีกฝ่ายกำลังติดพันอยู่กับแมตช์อื่น รอคิวก่อนนะ");
+      return {
+        ok: false,
+        error: "⚠️ อีกฝ่ายกำลังติดพันอยู่กับแมตช์อื่น รอคิวก่อนนะ",
+      };
     }
   }
 
@@ -967,7 +989,12 @@ async function handleDuelCommand(message) {
     )
     .setColor(0xf1c40f);
 
-  const msg = await message.reply({ embeds: [embed] });
+  const msg = replyMessage
+    ? await replyMessage.reply({ embeds: [embed] })
+    : await channel.send({
+        content: target ? `<@${target.id}>` : undefined,
+        embeds: [embed],
+      });
   const duelId = msg.id;
 
   const row = new ActionRowBuilder().addComponents(
@@ -993,10 +1020,157 @@ async function handleDuelCommand(message) {
     timer: pendingTimer,
   });
   playerInDuel.add(challenger.id);
+
+  return { ok: true, msg };
 }
 
-// ===== จัดการปุ่มกดทั้งหมด =====
+// ===== คำสั่ง !duel และ !stats / !stat =====
+async function handleDuelCommand(message) {
+  const content = message.content.trim();
+  const cmd = content.split(/\s+/)[0]?.toLowerCase();
+
+  if (cmd === "!stats" || cmd === "!stat") {
+    const target = message.mentions.users.first() || message.author;
+    const targetName =
+      message.guild?.members?.cache?.get(target.id)?.displayName ||
+      target.displayName ||
+      target.username;
+
+    return message.reply({
+      embeds: [buildStatsEmbed(target.id, targetName)],
+    });
+  }
+
+  if (cmd !== "!duel") return;
+
+  const challenger = message.author;
+  const challengerName =
+    message.member?.displayName ||
+    challenger.displayName ||
+    challenger.username;
+  const target = message.mentions.users.first() || null;
+
+  const result = await createDuelChallenge({
+    channel: message.channel,
+    replyMessage: message,
+    challenger,
+    challengerName,
+    target,
+  });
+
+  if (!result.ok) {
+    return message.reply(result.error);
+  }
+}
+
+// ===== จัดการปุ่มกด & เมนูเลือกของลานประลองทั้งหมด =====
 async function handleDuelInteraction(interaction) {
+  // ปุ่มบน PvP Panel (pvp:menu:...)
+  if (interaction.isButton() && interaction.customId.startsWith("pvp:menu:")) {
+    const action = interaction.customId.split(":")[2];
+    const displayName =
+      interaction.member?.displayName ||
+      interaction.user.displayName ||
+      interaction.user.username;
+
+    if (action === "open") {
+      const result = await createDuelChallenge({
+        channel: interaction.channel,
+        challenger: interaction.user,
+        challengerName: displayName,
+        target: null,
+      });
+      await interaction.reply({
+        content: result.ok
+          ? "⚔️ เปิดลานท้าประลองให้แล้วเพื่อน รอคนมากดรับคำท้าเลย!"
+          : result.error,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (action === "target") {
+      const row = new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder()
+          .setCustomId("pvp:select_opponent")
+          .setPlaceholder("เลือกคู่แข่งที่อยากท้าดวล...")
+          .setMinValues(1)
+          .setMaxValues(1)
+      );
+      await interaction.reply({
+        content: "🎯 เลือกเพื่อนที่จะท้าประลองจากเมนูด้านล่างเลย:",
+        components: [row],
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (action === "stats") {
+      const row = new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder()
+          .setCustomId("pvp:select_stats_user")
+          .setPlaceholder("เลือกเพื่อนเพื่อส่องสถิติคนอื่น...")
+          .setMinValues(1)
+          .setMaxValues(1)
+      );
+      await interaction.reply({
+        embeds: [buildStatsEmbed(interaction.user.id, displayName)],
+        components: [row],
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+  }
+
+  // เมนูเลือกคู่แข่ง / เลือกคนส่องสถิติ
+  if (
+    interaction.isUserSelectMenu() &&
+    interaction.customId.startsWith("pvp:")
+  ) {
+    const target = interaction.users.first();
+    if (!target) return false;
+
+    if (interaction.customId === "pvp:select_opponent") {
+      const challengerName =
+        interaction.member?.displayName ||
+        interaction.user.displayName ||
+        interaction.user.username;
+      const result = await createDuelChallenge({
+        channel: interaction.channel,
+        challenger: interaction.user,
+        challengerName,
+        target,
+      });
+
+      await interaction.update({
+        content: result.ok
+          ? `⚔️ ส่งคำท้าประลองไปหา <@${target.id}> เรียบร้อยแล้ว!`
+          : result.error,
+        components: [],
+      });
+      return true;
+    }
+
+    if (interaction.customId === "pvp:select_stats_user") {
+      const targetName =
+        interaction.members.first()?.displayName ||
+        target.displayName ||
+        target.username;
+      const row = new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder()
+          .setCustomId("pvp:select_stats_user")
+          .setPlaceholder("เลือกเพื่อนคนอื่นเพื่อส่องต่อ...")
+          .setMinValues(1)
+          .setMaxValues(1)
+      );
+      await interaction.update({
+        embeds: [buildStatsEmbed(target.id, targetName)],
+        components: [row],
+      });
+      return true;
+    }
+  }
+
   if (!interaction.isButton()) return false;
   if (!interaction.customId.startsWith("duel:")) return false;
 
@@ -1297,4 +1471,9 @@ async function handleDuelInteraction(interaction) {
   return false;
 }
 
-module.exports = { isDuelCommand, handleDuelCommand, handleDuelInteraction };
+module.exports = {
+  isDuelCommand,
+  buildPvpPanelPayload,
+  handleDuelCommand,
+  handleDuelInteraction,
+};
