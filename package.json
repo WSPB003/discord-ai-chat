@@ -1,0 +1,26 @@
+{
+  "name": "discord-ai-chat",
+  "version": "1.0.0",
+  "main": "bot.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node bot.js",
+    "dev": "node --watch bot.js",
+    "check": "node --check bot.js"
+  },
+  "keywords": [
+    "discord",
+    "ai",
+    "chatbot",
+    "doobby"
+  ],
+  "author": "",
+  "license": "ISC",
+  "description": "doobby - Discord AI roast & banter bot",
+  "dependencies": {
+    "discord.js": "^14.29.0",
+    "dotenv": "^18.0.10"
+  }
+}
