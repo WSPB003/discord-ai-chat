@@ -157,7 +157,7 @@ const SPELLS = {
 
 function isDuelCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
-  return cmd === "!duel" || cmd === "!stats";
+  return cmd === "!duel" || cmd === "!stats" || cmd === "!stat";
 }
 
 // ===== บันทึกผลการประลอง + แจกรางวัลผู้ชนะลง stats.json =====
@@ -838,7 +838,7 @@ async function handleDuelCommand(message) {
   const content = message.content.trim();
   const cmd = content.split(/\s+/)[0]?.toLowerCase();
 
-  if (cmd === "!stats") {
+  if (cmd === "!stats" || cmd === "!stat") {
     const target = message.mentions.users.first() || message.author;
     const targetName =
       message.guild?.members?.cache?.get(target.id)?.displayName ||

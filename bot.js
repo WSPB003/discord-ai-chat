@@ -502,14 +502,21 @@ client.once(Events.ClientReady, (readyClient) => {
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || message.system) return;
 
-  // จัดการมินิเกมประลองเวท (!duel / !stats) แยกห้องตาม PVP_CHANNEL_ID
+  // จัดการมินิเกมประลองเวท (!duel / !stats / !stat) แยกห้องตาม PVP_CHANNEL_ID
   if (isDuelCommand(message.content)) {
+    const firstWord = message.content.trim().split(/\s+/)[0]?.toLowerCase();
+    const isStatsCheck = firstWord === "!stats" || firstWord === "!stat";
     const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
-    if (pvpChannelId && message.channelId !== pvpChannelId) {
+    const shopChannelId = (
+      process.env.SHOP_CHANNEL_ID || process.env["Shop-CHANNEL_ID"]
+    )?.trim();
+    const allowedInThisChannel =
+      !pvpChannelId ||
+      message.channelId === pvpChannelId ||
+      (isStatsCheck && shopChannelId && message.channelId === shopChannelId);
+
+    if (!allowedInThisChannel) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
-      const shopChannelId = (
-        process.env.SHOP_CHANNEL_ID || process.env["Shop-CHANNEL_ID"]
-      )?.trim();
       if (
         !targetChannelId ||
         message.channelId === targetChannelId ||
