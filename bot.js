@@ -17,14 +17,41 @@ const {
   handleShopInteraction,
 } = require("./shop");
 
-const REQUIRED_ENV = ["DISCORD_TOKEN", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL"];
+function loadAIKeys() {
+  const candidates = [
+    process.env.AI_API_KEY,
+    process.env.AI_API_KEY_BACKUP,
+    process.env.AI_API_KEY_PVP,
+    ...(process.env.AI_API_KEYS ? process.env.AI_API_KEYS.split(",") : []),
+  ];
+
+  const seen = new Set();
+  const keys = [];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      keys.push(trimmed);
+    }
+  }
+  return keys;
+}
+
+const AI_API_KEYS = loadAIKeys();
+const REQUIRED_ENV = ["DISCORD_TOKEN", "AI_BASE_URL", "AI_MODEL"];
 const missingEnv = REQUIRED_ENV.filter((key) => !process.env[key]?.trim());
+if (AI_API_KEYS.length === 0) {
+  missingEnv.push("AI_API_KEY");
+}
 if (missingEnv.length > 0) {
   console.error(
     `ตั้งค่า Environment Variables ไม่ครบ ขาด: ${missingEnv.join(", ")}`
   );
   process.exit(1);
 }
+
+const keyCooldownUntil = new Map(); // keyIndex -> timestampMs
+let currentKeyIndex = 0;
 
 const client = new Client({
   intents: [
@@ -230,73 +257,158 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function pickAvailableKeyIndex(triedIndices) {
+  const now = Date.now();
+  let earliestIdx = -1;
+  let earliestUntil = Infinity;
+
+  for (let offset = 0; offset < AI_API_KEYS.length; offset++) {
+    const idx = (currentKeyIndex + offset) % AI_API_KEYS.length;
+    if (triedIndices.has(idx)) continue;
+
+    const until = keyCooldownUntil.get(idx) || 0;
+    if (until <= now) {
+      return { index: idx, waitMs: 0 };
+    }
+    if (until < earliestUntil) {
+      earliestUntil = until;
+      earliestIdx = idx;
+    }
+  }
+
+  if (earliestIdx === -1) return null;
+  return { index: earliestIdx, waitMs: Math.max(0, earliestUntil - now) };
+}
+
 async function callAI(messages) {
   const baseUrl = (process.env.AI_BASE_URL || "").replace(/\/$/, "");
   const url = `${baseUrl}/chat/completions`;
-  const maxAttempts = 3;
+  const maxPasses = 2;
+  let lastError = null;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const payload = {
-      model: process.env.AI_MODEL,
-      temperature: 0.7,
-      messages: [SYSTEM_PROMPT, ...messages],
-    };
+  for (let pass = 1; pass <= maxPasses; pass++) {
+    const triedIndices = new Set();
 
-    if (supportsReasoningEffort) {
-      payload.reasoning_effort = "low";
-    }
+    while (triedIndices.size < AI_API_KEYS.length) {
+      const picked = pickAvailableKeyIndex(triedIndices);
+      if (!picked) break;
 
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.AI_API_KEY}`,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
-    });
+      const { index, waitMs } = picked;
+      if (waitMs > 0) {
+        if (waitMs <= 8000) {
+          await sleep(waitMs);
+        } else {
+          // ทุกคีย์ยังติดคูลดาวน์นาน (เช่น เต็มรายวัน) ไม่ต้องรอค้าง
+          break;
+        }
+      }
 
-    const data = await response.json().catch(() => ({}));
+      triedIndices.add(index);
 
-    if (!response.ok) {
-      const errMsg = data?.error?.message || `API Error: ${response.status}`;
+      const payload = {
+        model: process.env.AI_MODEL,
+        temperature: 0.7,
+        messages: [SYSTEM_PROMPT, ...messages],
+      };
 
-      // ถ้าเปลี่ยนไปใช้โมเดลที่ไม่รองรับ reasoning_effort ให้ตัดออกแล้วลองใหม่อัตโนมัติ
-      if (
-        response.status === 400 &&
-        supportsReasoningEffort &&
-        /reasoning/i.test(errMsg)
-      ) {
-        supportsReasoningEffort = false;
-        attempt--;
+      if (supportsReasoningEffort) {
+        payload.reasoning_effort = "low";
+      }
+
+      let response;
+      try {
+        response = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${AI_API_KEYS[index]}`,
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+        });
+      } catch (netErr) {
+        lastError = netErr;
+        currentKeyIndex = (index + 1) % AI_API_KEYS.length;
+        if (AI_API_KEYS.length > 1) {
+          console.warn(
+            `[AI Failover] คีย์ #${index + 1} เชื่อมต่อขัดข้อง -> ลองคีย์ถัดไป`
+          );
+        }
         continue;
       }
 
-      // ถ้าติด Rate Limit หรือเซิร์ฟเวอร์ปลายทางสะดุดชั่วคราว ให้รอลองใหม่อัตโนมัติสั้นๆ
-      const isRetryable =
-        response.status === 429 ||
-        (response.status >= 500 && response.status <= 504);
+      const data = await response.json().catch(() => ({}));
 
-      if (isRetryable && attempt < maxAttempts) {
-        const retryAfterHeader = Number(response.headers.get("retry-after"));
-        const waitMs =
-          !Number.isNaN(retryAfterHeader) && retryAfterHeader > 0
-            ? Math.min(retryAfterHeader * 1000, 8000)
-            : attempt * 1500;
-        await sleep(waitMs);
-        continue;
+      if (!response.ok) {
+        const errMsg = data?.error?.message || `API Error: ${response.status}`;
+
+        // ถ้าเปลี่ยนไปใช้โมเดลที่ไม่รองรับ reasoning_effort ให้ตัดออกแล้วลองใหม่อัตโนมัติ
+        if (
+          response.status === 400 &&
+          supportsReasoningEffort &&
+          /reasoning/i.test(errMsg)
+        ) {
+          supportsReasoningEffort = false;
+          triedIndices.delete(index);
+          continue;
+        }
+
+        const error = new Error(errMsg);
+        error.status = response.status;
+        lastError = error;
+
+        if (response.status === 429) {
+          const retryAfterHeader = Number(response.headers.get("retry-after"));
+          const isDailyLimit = /per day|RPD|TPD/i.test(errMsg);
+          const cooldownMs = isDailyLimit
+            ? 10 * 60 * 1000
+            : !Number.isNaN(retryAfterHeader) && retryAfterHeader > 0
+              ? Math.max(retryAfterHeader * 1000, 3000)
+              : 15_000;
+
+          keyCooldownUntil.set(index, Date.now() + cooldownMs);
+          currentKeyIndex = (index + 1) % AI_API_KEYS.length;
+
+          if (AI_API_KEYS.length > 1) {
+            console.warn(
+              `[AI Failover] คีย์ #${index + 1} โควตาเต็ม (429) -> สลับไปใช้คีย์ #${currentKeyIndex + 1}`
+            );
+          }
+          continue;
+        }
+
+        if (response.status === 401 || response.status === 403) {
+          keyCooldownUntil.set(index, Date.now() + 60 * 60 * 1000);
+          currentKeyIndex = (index + 1) % AI_API_KEYS.length;
+          if (AI_API_KEYS.length > 1) {
+            console.warn(
+              `[AI Failover] คีย์ #${index + 1} ใช้งานไม่ได้ (${response.status}) -> สลับไปใช้คีย์ #${currentKeyIndex + 1}`
+            );
+          }
+          continue;
+        }
+
+        if (response.status >= 500 && response.status <= 504) {
+          currentKeyIndex = (index + 1) % AI_API_KEYS.length;
+          if (AI_API_KEYS.length === 1) await sleep(1200);
+          continue;
+        }
+
+        throw error;
       }
 
-      const error = new Error(errMsg);
-      error.status = response.status;
-      throw error;
+      currentKeyIndex = index;
+      const rawReply = data?.choices?.[0]?.message?.content || "";
+      const cleanReply = sanitizeReply(rawReply);
+
+      return cleanReply || "เอ้า สมองช็อตเฉย พิมพ์ใหม่ดิ๊เพื่อน";
     }
 
-    const rawReply = data?.choices?.[0]?.message?.content || "";
-    const cleanReply = sanitizeReply(rawReply);
-
-    return cleanReply || "เอ้า สมองช็อตเฉย พิมพ์ใหม่ดิ๊เพื่อน";
+    // ถ้าจบรอบแรกแล้วยังติด 429 แบบรอได้ไม่เกิน 8 วิ ให้ลองอีกรอบเดียว
+    if (lastError?.status !== 429) break;
   }
+
+  throw lastError || new Error("AI API Error");
 }
 
 function splitMessage(text, maxLength = 1900) {
@@ -379,7 +491,9 @@ function getFriendlyErrorMessage(err) {
 }
 
 client.once(Events.ClientReady, (readyClient) => {
-  console.log(`บอทออนไลน์แล้วในชื่อ: ${readyClient.user.tag} (doobby mode)`);
+  console.log(
+    `บอทออนไลน์แล้วในชื่อ: ${readyClient.user.tag} (doobby mode | โหลด AI Key ${AI_API_KEYS.length} คีย์)`
+  );
   readyClient.user.setActivity("พร้อมกวนประสาททุกคน", {
     type: ActivityType.Custom,
   });
