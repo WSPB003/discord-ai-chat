@@ -387,7 +387,8 @@ async function handleHeistInteraction(interaction) {
 
     thief.lastRob = now;
     thief.robsTotal += 1;
-    const success = Math.random() < 0.5;
+    const robRollPct = randInt(1, 100);
+    const success = robRollPct <= 50;
 
     if (success) {
       const pct = randInt(10, 20) / 100;
@@ -413,7 +414,8 @@ async function handleHeistInteraction(interaction) {
           new EmbedBuilder()
             .setTitle("🥷 ล้วงกระเป๋าสำเร็จแบบเนียนกริบ!")
             .setDescription(
-              `คุณแอบย่องเข้าไปฉกเงินจาก <@${targetUser.id}> มาได้ **+${fmt(actualStolen)} G**!\n` +
+              `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ 50% — ผ่าน!)*\n` +
+                `คุณแอบย่องเข้าไปฉกเงินจาก <@${targetUser.id}> มาได้ **+${fmt(actualStolen)} G**!\n` +
                 `💰 เงินคงเหลือของคุณ: **${fmt(thiefEco.galleons)} G**\n` +
                 `⏱️ คูลดาวน์ล้วงกระเป๋าเพื่อน: **15 นาที**`
             )
@@ -424,7 +426,7 @@ async function handleHeistInteraction(interaction) {
 
       await interaction.channel
         ?.send(
-          `🥷💸 **จับขโมยเร็ว!!** <@${userId}> แอบล้วงกระเป๋า <@${targetUser.id}> ฉกเงินไป **${fmt(actualStolen)} G** แล้ววิ่งหนีหายไป!`
+          `🥷💸 **จับขโมยเร็ว!!** <@${userId}> แอบล้วงกระเป๋า <@${targetUser.id}> สำเร็จ *(สุ่มได้ ${robRollPct}%/50%)* ฉกเงินไป **${fmt(actualStolen)} G**!`
         )
         .catch(() => {});
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
@@ -449,7 +451,8 @@ async function handleHeistInteraction(interaction) {
           new EmbedBuilder()
             .setTitle("🚨 ล้วงกระเป๋าพลาด! โดนจับคาหนังคาเขา!")
             .setDescription(
-              `<@${targetUser.id}> รู้ตัวทันและร่ายคาถาจับมัดส่งมือปราบมาร!\n` +
+              `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ 50% — ไม่ผ่าน!)*\n` +
+                `<@${targetUser.id}> รู้ตัวทันและร่ายคาถาจับมัดส่งมือปราบมาร!\n` +
                 `💸 โดนยึดค่าทำขวัญให้เหยื่อ: **-${fmt(paid)} G** *(คงเหลือ **${fmt(thiefEco.galleons)} G**)*\n` +
                 `⛓️ ถูกส่งเข้า **คุกอัซคาบัน 1 ชั่วโมง** *(ค่าประกันตัว **350 G**)*`
             )
@@ -460,7 +463,7 @@ async function handleHeistInteraction(interaction) {
 
       await interaction.channel
         ?.send(
-          `🚨⛓️ <@${userId}> แอบล้วงกระเป๋า <@${targetUser.id}> แต่พลาดโดนจับได้! โดนปรับจ่ายค่าทำขวัญ **${fmt(paid)} G** และโดนส่งเข้าคุกอัซคาบัน **1 ชั่วโมง**!`
+          `🚨⛓️ <@${userId}> แอบล้วงกระเป๋า <@${targetUser.id}> แต่พลาดโดนจับได้ *(สุ่มได้ ${robRollPct}%/50%)*! โดนปรับจ่ายค่าทำขวัญ **${fmt(paid)} G** และโดนส่งเข้าคุกอัซคาบัน **1 ชั่วโมง**!`
         )
         .catch(() => {});
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
@@ -527,8 +530,8 @@ async function handleHeistInteraction(interaction) {
     return true;
   }
 
-  // ===== ปล้นธนาคารเดี่ยว: ขั้นตอนที่ 1 เลือกแผน =====
-  if (action === "solo") {
+  // ===== ปล้นธนาคารเดี่ยว: กดแล้วสุ่ม % ลุยทันที! =====
+  if (action === "solo" || action === "exec") {
     const modeKey = parts[2];
     const heist = SOLO_HEISTS[modeKey];
     if (!heist) return false;
@@ -544,73 +547,13 @@ async function handleHeistInteraction(interaction) {
       return true;
     }
 
-    const embed = new EmbedBuilder()
-      .setTitle(`${heist.title} — เลือกวิธีบุก!`)
-      .setDescription(
-        `🎯 โอกาสสำเร็จ: **${Math.round(heist.successChance * 100)}%** | 💰 รางวัล: **${fmt(heist.minLoot)}–${fmt(heist.maxLoot)} G**\n` +
-          `⛓️ ถ้าพลาด: ปรับ **${fmt(heist.fine)} G** + เข้าคุกอัซคาบัน **${formatMinutesLabel(heist.jailMinutes)}** *(ประกันตัว **${fmt(heist.bailCost)} G**)*\n\n` +
-          "เลือกวิธีบุกเข้าไปในตู้นิรภัยด้านล่าง:"
-      )
-      .setColor(0xc0392b);
-
-    const rows = heist.plans.map((p) =>
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`heist:exec:${modeKey}:${p.id}`)
-          .setLabel(p.label)
-          .setStyle(ButtonStyle.Danger)
-      )
-    );
-    rows.push(
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("heist:cancel_ephemeral")
-          .setLabel("เปลี่ยนใจ เลิกปล้น")
-          .setEmoji("❌")
-          .setStyle(ButtonStyle.Secondary)
-      )
-    );
-
-    await interaction.reply({
-      embeds: [embed],
-      components: rows,
-      flags: MessageFlags.Ephemeral,
-    });
-    return true;
-  }
-
-  if (action === "cancel_ephemeral") {
-    await interaction.update({
-      content: "❌ ยกเลิกแผนปล้นแล้ว (ไม่เสียคูลดาวน์ เป็นเด็กดีไว้ก่อนนะเพื่อน)",
-      embeds: [],
-      components: [],
-    });
-    return true;
-  }
-
-  // ===== ปล้นธนาคารเดี่ยว: ขั้นตอนที่ 2 ตัดสินผล =====
-  if (action === "exec") {
-    const modeKey = parts[2];
-    const planId = parts[3];
-    const heist = SOLO_HEISTS[modeKey];
-    if (!heist) return false;
-    const plan = heist.plans.find((p) => p.id === planId) || heist.plans[0];
-
-    const crimeStats = loadCrimeStats();
-    const u = getCrimeUser(crimeStats, userId);
-    const cd = HEIST_COOLDOWN_MS - (Date.now() - u.lastHeist);
-    if (cd > 0) {
-      await interaction.update({
-        content: `⏳ ยังติดคูลดาวน์ปล้นธนาคารอีก **${formatDuration(cd)}**`,
-        embeds: [],
-        components: [],
-      });
-      return true;
-    }
+    const plan = heist.plans[randInt(0, heist.plans.length - 1)];
+    const targetPct = Math.round(heist.successChance * 100);
+    const rollPct = randInt(1, 100);
+    const success = rollPct <= targetPct;
 
     u.lastHeist = Date.now();
     u.heistsTotal += 1;
-    const success = Math.random() < heist.successChance;
 
     if (success) {
       const loot = randInt(heist.minLoot, heist.maxLoot);
@@ -623,24 +566,24 @@ async function handleHeistInteraction(interaction) {
       u.totalStolen += loot;
       saveCrimeStats(crimeStats);
 
-      await interaction.update({
-        content: "",
+      await interaction.reply({
         embeds: [
           new EmbedBuilder()
             .setTitle(`💰 ปล้นสำเร็จ!! ${heist.title}`)
             .setDescription(
-              `คุณใช้แผน **${plan.label}** ทะลวงตู้เซฟกริงกอตส์สำเร็จและหนีออกมาได้แบบชิลๆ!\n\n` +
+              `🎲 **ผลสุ่ม:** ทอยได้ **${rollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*\n` +
+                `แผนที่ใช้: **${plan.label}** ทะลวงตู้เซฟกริงกอตส์สำเร็จ!\n\n` +
                 `💰 กวาดเหรียญมาได้: **+${fmt(loot)} G** *(ยอดรวม **${fmt(userEco.galleons)} G**)*\n` +
                 `⏱️ คูลดาวน์ปล้นธนาคาร: **10 นาที**`
             )
             .setColor(0x2ecc71),
         ],
-        components: [],
+        flags: MessageFlags.Ephemeral,
       });
 
       await interaction.channel
         ?.send(
-          `🚨💰 **ข่าวด่วนกริงกอตส์!** <@${userId}> บุก **${heist.title}** สำเร็จ กวาดทองหนีไป **+${fmt(loot)} G**!!`
+          `🚨💰 **ข่าวด่วนกริงกอตส์!** <@${userId}> บุก **${heist.title}** สำเร็จ *(สุ่มได้ ${rollPct}%/${targetPct}%)* กวาดทองหนีไป **+${fmt(loot)} G**!!`
         )
         .catch(() => {});
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
@@ -653,24 +596,24 @@ async function handleHeistInteraction(interaction) {
         reason: heist.reason,
       });
 
-      await interaction.update({
-        content: "",
+      await interaction.reply({
         embeds: [
           new EmbedBuilder()
             .setTitle(`⛓️ ปล้นพลาด! โดนมือปราบมารรวบเข้าอัซคาบัน!`)
             .setDescription(
-              `สัญญาณเตือนภัยดังลั่นตอนคุณใช้แผน **${plan.label}**! ก็อบลินล้อมจับส่งกระทรวงเวทมนตร์ทันที!\n\n` +
+              `🎲 **ผลสุ่ม:** ทอยได้ **${rollPct}%** *(ต้อง ≤ ${targetPct}% — ไม่ผ่าน!)*\n` +
+                `สัญญาณเตือนภัยดังลั่นระหว่าง **${plan.label}** ก็อบลินล้อมจับส่งกระทรวงเวทมนตร์ทันที!\n\n` +
                 `💸 โดนปรับ: **-${fmt(fineRes.removed)} G** *(คงเหลือ **${fmt(fineRes.galleons)} G**)*\n` +
                 `⛓️ โทษจำคุก: **${formatMinutesLabel(heist.jailMinutes)}** *(ค่าประกันตัว **${fmt(heist.bailCost)} G**)*`
             )
             .setColor(0xe74c3c),
         ],
-        components: [],
+        flags: MessageFlags.Ephemeral,
       });
 
       await interaction.channel
         ?.send(
-          `🚨⛓️ <@${userId}> บุก **${heist.title}** ไม่สำเร็จ! โดนปรับ **${fmt(fineRes.removed)} G** และโดนส่งเข้าคุกอัซคาบัน **${formatMinutesLabel(heist.jailMinutes)}**!`
+          `🚨⛓️ <@${userId}> บุก **${heist.title}** ไม่สำเร็จ *(สุ่มได้ ${rollPct}%/${targetPct}%)*! โดนปรับ **${fmt(fineRes.removed)} G** และโดนส่งเข้าคุกอัซคาบัน **${formatMinutesLabel(heist.jailMinutes)}**!`
         )
         .catch(() => {});
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
@@ -903,7 +846,9 @@ async function handleHeistInteraction(interaction) {
 
       const memberIds = lobby.members.map((m) => m.id);
       const chance = DRAGON_HEIST.chanceBySize[memberIds.length] || 0.45;
-      const success = Math.random() < chance;
+      const targetPct = Math.round(chance * 100);
+      const gangRollPct = randInt(1, 100);
+      const success = gangRollPct <= targetPct;
 
       for (const uid of memberIds) {
         const u = getCrimeUser(crimeStats, uid);
@@ -937,7 +882,8 @@ async function handleHeistInteraction(interaction) {
             new EmbedBuilder()
               .setTitle("🐉💰 ปล้นห้องนิรภัยมังกรสำเร็จระดับตำนาน!!")
               .setDescription(
-                `แก๊ง ${memberIds.length} คนขี่มังกรขาวแหกหลังคาธนาคารกริงกอตส์หนีออกมาได้พร้อมทองเต็มกระเป๋า!!\n\n` +
+                `🎲 **ผลสุ่มแก๊ง:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*\n` +
+                  `แก๊ง ${memberIds.length} คนขี่มังกรขาวแหกหลังคาธนาคารกริงกอตส์หนีออกมาได้พร้อมทองเต็มกระเป๋า!!\n\n` +
                   `${lootLines.join("\n")}\n\n` +
                   "⏱️ *คูลดาวน์ปล้นธนาคาร: **10 นาที***"
               )
@@ -971,7 +917,8 @@ async function handleHeistInteraction(interaction) {
             new EmbedBuilder()
               .setTitle("🐉⛓️ ปล้นนิรภัยมังกรล้มเหลว! โดนรวบเข้าอัซคาบันยกแก๊ง!!")
               .setDescription(
-                `มังกรพ่นไฟดักทางหนีจนมือปราบมารบุกจับได้ครบทั้ง ${memberIds.length} คน!\n\n` +
+                `🎲 **ผลสุ่มแก๊ง:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ไม่ผ่าน!)*\n` +
+                  `มังกรพ่นไฟดักทางหนีจนมือปราบมารบุกจับได้ครบทั้ง ${memberIds.length} คน!\n\n` +
                   `${fineLines.join("\n")}\n\n` +
                   `⛓️ **ทุกคนถูกส่งเข้าคุกอัซคาบัน ${formatMinutesLabel(DRAGON_HEIST.jailMinutes)}** *(ค่าประกันตัวคนละ **${fmt(DRAGON_HEIST.bailCost)} G**)*`
               )

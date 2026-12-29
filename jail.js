@@ -666,7 +666,9 @@ async function handleJailInteraction(interaction) {
     }
 
     u.lastEscapeAttempt = now;
-    const escaped = Math.random() < ESCAPE_SUCCESS_CHANCE;
+    const escapeTargetPct = Math.round(ESCAPE_SUCCESS_CHANCE * 100);
+    const escapeRollPct = Math.floor(Math.random() * 100) + 1;
+    const escaped = escapeRollPct <= escapeTargetPct;
 
     if (escaped) {
       u.jailUntil = 0;
@@ -680,7 +682,8 @@ async function handleJailInteraction(interaction) {
           new EmbedBuilder()
             .setTitle("🔓 แหกคุกอัซคาบันสำเร็จ!!")
             .setDescription(
-              "คุณแปลงร่างเป็นแอนิเมจัสลอดลูกกรงหนีผู้คุมวิญญาณออกมาได้แบบเนียนกริบ! เป็นอิสระทันทีไม่ต้องจ่ายค่าประกันสักแดงเดียว!"
+              `🎲 **ผลสุ่ม:** ทอยได้ **${escapeRollPct}%** *(ต้อง ≤ ${escapeTargetPct}% — ผ่าน!)*\n` +
+                "คุณแปลงร่างเป็นแอนิเมจัสลอดลูกกรงหนีผู้คุมวิญญาณออกมาได้แบบเนียนกริบ! เป็นอิสระทันทีไม่ต้องจ่ายค่าประกันสักแดงเดียว!"
             )
             .setColor(0x2ecc71),
         ],
@@ -694,7 +697,7 @@ async function handleJailInteraction(interaction) {
           : interaction.channel;
       await targetChannel
         ?.send(
-          `🚨🔓 **ข่าวด่วนอัซคาบัน!!** <@${userId}> แหกคุกหนีผู้คุมวิญญาณออกไปได้สำเร็จ!!`
+          `🚨🔓 **ข่าวด่วนอัซคาบัน!!** <@${userId}> แหกคุกหนีผู้คุมวิญญาณออกไปได้สำเร็จ *(สุ่มได้ ${escapeRollPct}%/${escapeTargetPct}%)*!!`
         )
         .catch(() => {});
       if (onJailPublicEvent && targetChannel) {
@@ -711,7 +714,8 @@ async function handleJailInteraction(interaction) {
           new EmbedBuilder()
             .setTitle("👻 แหกคุกพลาด! โดนผู้คุมวิญญาณจับได้คาหนังคาเขา!")
             .setDescription(
-              `ซวยจัด! โดนลากกลับเข้ากรงเดิมพร้อม **เพิ่มโทษ +${ESCAPE_FAIL_EXTRA_MIN} นาที** และ **เพิ่มค่าประกัน +${fmt(ESCAPE_FAIL_EXTRA_BAIL)} G**!\n\n` +
+              `🎲 **ผลสุ่ม:** ทอยได้ **${escapeRollPct}%** *(ต้อง ≤ ${escapeTargetPct}% — ไม่ผ่าน!)*\n` +
+                `ซวยจัด! โดนลากกลับเข้ากรงเดิมพร้อม **เพิ่มโทษ +${ESCAPE_FAIL_EXTRA_MIN} นาที** และ **เพิ่มค่าประกัน +${fmt(ESCAPE_FAIL_EXTRA_BAIL)} G**!\n\n` +
                 `⏳ โทษคงเหลือตอนนี้: **${formatDuration(newRem)}**\n` +
                 `💵 ค่าประกันตัวใหม่: **${fmt(u.bailCost)} G**`
             )
