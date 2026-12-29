@@ -39,6 +39,7 @@ const {
 
 const MAX_PER_TEAM = 3;
 const LOBBY_TIMEOUT_MS = 120_000; // รอรวมทีม 2 นาที
+const TEAM_WIN_REWARD = 300; // ชนะแบบทีมรับคนละ 300 G
 
 const teamLobbies = new Map(); // lobbyId -> { hostId, hostName, teamA: [], teamB: [], message, timer }
 const activeTeamBattles = new Map(); // matchId -> { teamA, teamB, activeTeamKey, turnPlayerId, round, turnTimer, turnToken, busy, message }
@@ -217,9 +218,9 @@ function recordTeamResult(winnerMembers, loserMembers) {
     stats.wins += 1;
     stats.streak += 1;
     if (stats.streak > stats.bestStreak) stats.bestStreak = stats.streak;
-    const balance = addMoney(w.id, WIN_REWARD);
+    const balance = addMoney(w.id, TEAM_WIN_REWARD);
     winnerSummaries.push(
-      `• <@${w.id}> (**+${WIN_REWARD} G** | รวม **${balance} G** | 🔥 Streak ${stats.streak})`
+      `• <@${w.id}> (**+${TEAM_WIN_REWARD} G** | รวม **${balance} G** | 🔥 Streak ${stats.streak})`
     );
   }
 
@@ -248,7 +249,7 @@ function buildLobbyEmbed(lobby) {
     .setTitle("👥 เปิดห้องประลองแบบทีม! (หลอดเลือด-แรงรวมทั้งทีม)")
     .setDescription(
       `หัวห้อง: <@${lobby.hostId}> • กดเลือกทีมด้านล่างได้เลย!\n` +
-        `💰 **ชนะรับคนละ +${WIN_REWARD} G** | 💸 **แพ้เสียคนละ -${LOSE_PENALTY} G**\n` +
+        `💰 **ชนะรับคนละ +${TEAM_WIN_REWARD} G** | 💸 **แพ้เสียคนละ -${LOSE_PENALTY} G**\n` +
         `⏱️ เวลาเดินเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กด 2 ตาติด ตัดสินจากเลือดทีมทันที!)`
     )
     .addFields(
@@ -541,7 +542,7 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
         .setTitle(`🏆 จบศึกแข่งทีม! ${getTeamLabel(winningTeamKey)} เป็นฝ่ายชนะ!`)
         .setDescription(
           `${summaryLog}\n\n` +
-            `💰 **ฝั่งชนะ (+${WIN_REWARD} G/คน):**\n${winnerSummaries.join("\n")}\n\n` +
+            `💰 **ฝั่งชนะ (+${TEAM_WIN_REWARD} G/คน):**\n${winnerSummaries.join("\n")}\n\n` +
             `💸 **ฝั่งแพ้ (-${LOSE_PENALTY} G/คน):**\n${loserSummaries.join("\n")}`
         )
         .setColor(winningTeamKey === "A" ? 0xe74c3c : 0x3498db),
