@@ -21,7 +21,10 @@ const {
   LOSE_PENALTY,
   TURN_TIMEOUT_MS,
   MAX_MISSED_TURNS,
-  playerInDuel,
+  inFlightCreates,
+  generateMatchId,
+  registerExternalBusyChecker,
+  buildBusyReplyPayload,
   drawRandomSpells,
   rollTurnEvent,
   createPlayer,
@@ -58,6 +61,75 @@ function notifyTeamEnded(channelId) {
     Promise.resolve(onTeamActivityEnded(channelId)).catch(() => {});
   }
 }
+
+// ลงทะเบียนตัวเช็กสถานะสดของ Team PvP กับ pvp.js (ไม่มีทางค้าง Ghost Lock!)
+registerExternalBusyChecker(
+  (userId) => {
+    for (const [id, match] of activeTeamBattles.entries()) {
+      if (
+        match.teamA.some((p) => p.id === userId) ||
+        match.teamB.some((p) => p.id === userId)
+      ) {
+        return { type: "team_match", id, label: "ศึกแข่งทีม", canCancel: false };
+      }
+    }
+    for (const [id, lobby] of teamLobbies.entries()) {
+      if (
+        lobby.teamA.some((m) => m.id === userId) ||
+        lobby.teamB.some((m) => m.id === userId)
+      ) {
+        return {
+          type: "team_lobby",
+          id,
+          label: "ห้องรอแข่งทีม",
+          canCancel: true,
+        };
+      }
+    }
+    return null;
+  },
+  async (userId) => {
+    let cleared = false;
+    for (const [lobbyId, lobby] of teamLobbies.entries()) {
+      const inLobby =
+        lobby.teamA.some((m) => m.id === userId) ||
+        lobby.teamB.some((m) => m.id === userId);
+      if (!inLobby) continue;
+
+      if (lobby.hostId === userId) {
+        if (lobby.timer) clearTimeout(lobby.timer);
+        teamLobbies.delete(lobbyId);
+        if (lobby.message) {
+          await lobby.message
+            .edit({
+              embeds: [
+                new EmbedBuilder()
+                  .setTitle("❌ ยกเลิกห้องแข่งทีมแล้ว")
+                  .setDescription(`ยกเลิกโดย <@${userId}>`)
+                  .setColor(0xe74c3c),
+              ],
+              components: [],
+            })
+            .catch(() => {});
+          notifyTeamEnded(lobby.message.channelId);
+        }
+      } else {
+        lobby.teamA = lobby.teamA.filter((m) => m.id !== userId);
+        lobby.teamB = lobby.teamB.filter((m) => m.id !== userId);
+        if (lobby.message) {
+          await lobby.message
+            .edit({
+              embeds: [buildLobbyEmbed(lobby)],
+              components: buildLobbyRow(lobby, lobbyId),
+            })
+            .catch(() => {});
+        }
+      }
+      cleared = true;
+    }
+    return cleared;
+  }
+);
 
 function isTeamCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
@@ -179,19 +251,17 @@ function buildLobbyRow(lobby, lobbyId) {
   ];
 }
 
-function releaseLobbyPlayers(lobby) {
-  for (const m of lobby.teamA) playerInDuel.delete(m.id);
-  for (const m of lobby.teamB) playerInDuel.delete(m.id);
-}
-
 async function createTeamLobby({ channel, replyMessage = null, host, hostName }) {
-  if (playerInDuel.has(host.id)) {
+  const hostBusy = buildBusyReplyPayload(host.id);
+  if (hostBusy) {
     return {
       ok: false,
-      error: "⚠️ ใจเย็นเพื่อน มึงยังติดอยู่ในแมตช์หรือห้องอื่นอยู่เลย",
+      error: hostBusy.content,
+      components: hostBusy.components,
     };
   }
 
+  const lobbyId = generateMatchId();
   const lobby = {
     hostId: host.id,
     hostName,
@@ -201,37 +271,41 @@ async function createTeamLobby({ channel, replyMessage = null, host, hostName })
     timer: null,
   };
 
-  const sent = replyMessage
-    ? await replyMessage.reply({ embeds: [buildLobbyEmbed(lobby)] })
-    : await channel.send({ embeds: [buildLobbyEmbed(lobby)] });
+  inFlightCreates.add(host.id);
+  try {
+    const payload = {
+      embeds: [buildLobbyEmbed(lobby)],
+      components: buildLobbyRow(lobby, lobbyId),
+    };
+    const sent = replyMessage
+      ? await replyMessage.reply(payload)
+      : await channel.send(payload);
 
-  const lobbyId = sent.id;
-  lobby.message = sent;
-  await sent.edit({ components: buildLobbyRow(lobby, lobbyId) });
+    lobby.message = sent;
+    lobby.timer = setTimeout(async () => {
+      const expired = teamLobbies.get(lobbyId);
+      if (!expired) return;
+      teamLobbies.delete(lobbyId);
+      try {
+        await sent.edit({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("⌛ ห้องแข่งทีมหมดเวลา")
+              .setDescription("ไม่มีการกดเริ่มแข่งภายใน 2 นาที ปิดห้องให้แล้ว")
+              .setColor(0x95a5a6),
+          ],
+          components: [],
+        });
+      } catch {}
+      notifyTeamEnded(sent.channelId);
+    }, LOBBY_TIMEOUT_MS);
+    lobby.timer.unref?.();
 
-  lobby.timer = setTimeout(async () => {
-    const expired = teamLobbies.get(lobbyId);
-    if (!expired) return;
-    teamLobbies.delete(lobbyId);
-    releaseLobbyPlayers(expired);
-    try {
-      await sent.edit({
-        embeds: [
-          new EmbedBuilder()
-            .setTitle("⌛ ห้องแข่งทีมหมดเวลา")
-            .setDescription("ไม่มีการกดเริ่มแข่งภายใน 2 นาที ปิดห้องให้แล้ว")
-            .setColor(0x95a5a6),
-        ],
-        components: [],
-      });
-    } catch {}
-    notifyTeamEnded(sent.channelId);
-  }, LOBBY_TIMEOUT_MS);
-  lobby.timer.unref?.();
-
-  teamLobbies.set(lobbyId, lobby);
-  playerInDuel.add(host.id);
-  return { ok: true, msg: sent };
+    teamLobbies.set(lobbyId, lobby);
+    return { ok: true, msg: sent };
+  } finally {
+    inFlightCreates.delete(host.id);
+  }
 }
 
 // ===== UI สนามประลองทีม =====
@@ -410,8 +484,6 @@ function endTeamBattle(matchId) {
   const match = activeTeamBattles.get(matchId);
   if (!match) return;
   if (match.turnTimer) clearTimeout(match.turnTimer);
-  for (const p of match.teamA) playerInDuel.delete(p.id);
-  for (const p of match.teamB) playerInDuel.delete(p.id);
   activeTeamBattles.delete(matchId);
 }
 
@@ -662,7 +734,10 @@ async function handleTeamCommand(message) {
   });
 
   if (!result.ok) {
-    return message.reply(result.error);
+    return message.reply({
+      content: result.error,
+      components: result.components || [],
+    });
   }
 }
 
@@ -690,6 +765,7 @@ async function handleTeamInteraction(interaction) {
       content: result.ok
         ? "👥 เปิดห้องแข่งทีมให้แล้ว! ชวนเพื่อนมากดเลือกทีมแดง/น้ำเงินเลย"
         : result.error,
+      components: result.ok ? [] : result.components || [],
       flags: MessageFlags.Ephemeral,
     });
     return true;
@@ -718,11 +794,14 @@ async function handleTeamInteraction(interaction) {
       const inB = lobby.teamB.some((m) => m.id === userId);
       const alreadyInThisLobby = inA || inB;
 
-      if (!alreadyInThisLobby && playerInDuel.has(userId)) {
-        return interaction.reply({
-          content: "มึงยังติดอยู่ในแมตช์อื่นอยู่เลย ไปเคลียร์ก่อน",
-          flags: MessageFlags.Ephemeral,
-        });
+      if (!alreadyInThisLobby) {
+        const busyPayload = buildBusyReplyPayload(userId);
+        if (busyPayload) {
+          return interaction.reply({
+            ...busyPayload,
+            flags: MessageFlags.Ephemeral,
+          });
+        }
       }
 
       if ((targetTeam === "A" && inA) || (targetTeam === "B" && inB)) {
@@ -744,7 +823,6 @@ async function handleTeamInteraction(interaction) {
       lobby.teamA = lobby.teamA.filter((m) => m.id !== userId);
       lobby.teamB = lobby.teamB.filter((m) => m.id !== userId);
       destList.push({ id: userId, name: displayName });
-      playerInDuel.add(userId);
 
       await interaction.update({
         embeds: [buildLobbyEmbed(lobby)],
@@ -772,7 +850,6 @@ async function handleTeamInteraction(interaction) {
 
       lobby.teamA = lobby.teamA.filter((m) => m.id !== userId);
       lobby.teamB = lobby.teamB.filter((m) => m.id !== userId);
-      playerInDuel.delete(userId);
 
       await interaction.update({
         embeds: [buildLobbyEmbed(lobby)],
@@ -791,7 +868,6 @@ async function handleTeamInteraction(interaction) {
 
       if (lobby.timer) clearTimeout(lobby.timer);
       teamLobbies.delete(id);
-      releaseLobbyPlayers(lobby);
 
       await interaction.update({
         embeds: [
@@ -849,16 +925,21 @@ async function handleTeamInteraction(interaction) {
 
       activeTeamBattles.set(id, match);
 
-      await interaction.update({
-        embeds: [
-          buildTeamBattleEmbed(
-            match,
-            `🎲 สุ่มได้ ${getTeamLabel(firstTeamKey)} (<@${firstPlayer.id}>) เปิดฉากก่อน!`
-          ),
-        ],
-        components: buildTeamBattleComponents(match, id),
-      });
-      resetTeamTurnTimeout(id, interaction.message);
+      try {
+        await interaction.update({
+          embeds: [
+            buildTeamBattleEmbed(
+              match,
+              `🎲 สุ่มได้ ${getTeamLabel(firstTeamKey)} (<@${firstPlayer.id}>) เปิดฉากก่อน!`
+            ),
+          ],
+          components: buildTeamBattleComponents(match, id),
+        });
+        resetTeamTurnTimeout(id, interaction.message);
+      } catch (err) {
+        endTeamBattle(id);
+        throw err;
+      }
       return true;
     }
   }
@@ -1158,7 +1239,6 @@ async function cleanupTeamBattlesOnShutdown() {
           .catch(() => {})
       );
     }
-    releaseLobbyPlayers(lobby);
     teamLobbies.delete(lobbyId);
   }
 

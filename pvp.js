@@ -25,8 +25,107 @@ const LOSE_PENALTY = 100; // คนแพ้เสียเงิน 100 G (ห�
 
 const activeDuels = new Map();
 const pendingDuels = new Map();
-const playerInDuel = new Set();
+const inFlightCreates = new Set(); // กันกดเบิ้ลระหว่างรอส่งข้อความ (เคลียร์ใน finally เสมอ)
+const externalBusyCheckers = [];
+const externalCancelWaitingHandlers = [];
 let onPvpActivityEnded = null;
+
+function registerExternalBusyChecker(checker, cancelWaitingHandler) {
+  externalBusyCheckers.push(checker);
+  if (typeof cancelWaitingHandler === "function") {
+    externalCancelWaitingHandlers.push(cancelWaitingHandler);
+  }
+}
+
+function getPlayerBusyInfo(userId) {
+  if (inFlightCreates.has(userId)) {
+    return { type: "creating", label: "กำลังสร้างห้องอยู่ แป๊บนึงเพื่อน", canCancel: false };
+  }
+  for (const [id, duel] of activeDuels.entries()) {
+    if (duel.p1.id === userId || duel.p2.id === userId) {
+      return { type: "duel", id, label: "แมตช์ประลอง 1v1", canCancel: false };
+    }
+  }
+  for (const [id, pending] of pendingDuels.entries()) {
+    if (pending.challengerId === userId) {
+      return {
+        type: "pending",
+        id,
+        label: "คำท้า 1v1 ที่ยังรอคนรับ",
+        canCancel: true,
+      };
+    }
+  }
+  for (const checker of externalBusyCheckers) {
+    const info = checker(userId);
+    if (info) return info;
+  }
+  return null;
+}
+
+function isPlayerBusy(userId) {
+  return Boolean(getPlayerBusyInfo(userId));
+}
+
+function buildBusyReplyPayload(userId, prefix = "⚠️ ใจเย็นเพื่อน") {
+  const info = getPlayerBusyInfo(userId);
+  if (!info) return null;
+
+  const content = `${prefix} มึงยังติดอยู่ใน **${info.label}** อยู่เลย`;
+  if (!info.canCancel) {
+    return { content, components: [] };
+  }
+
+  return {
+    content: `${content}\n*(ถ้าอยากยกเลิกอันเก่าแล้วสร้างใหม่ กดปุ่มด้านล่างได้เลย)*`,
+    components: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId("pvp:force_clear")
+          .setLabel("ยกเลิกคำท้า / ออกจากห้องรอเก่า")
+          .setEmoji("🔓")
+          .setStyle(ButtonStyle.Danger)
+      ),
+    ],
+  };
+}
+
+async function clearWaitingStateForUser(userId) {
+  let cleared = false;
+
+  for (const [duelId, pending] of pendingDuels.entries()) {
+    if (pending.challengerId === userId) {
+      if (pending.timer) clearTimeout(pending.timer);
+      pendingDuels.delete(duelId);
+      if (pending.message) {
+        await pending.message
+          .edit({
+            embeds: [
+              new EmbedBuilder()
+                .setTitle("❌ ยกเลิกคำท้าประลองแล้ว")
+                .setDescription(`ยกเลิกโดย <@${userId}>`)
+                .setColor(0xe74c3c),
+            ],
+            components: [],
+          })
+          .catch(() => {});
+        notifyPvpEnded(pending.message.channelId);
+      }
+      cleared = true;
+    }
+  }
+
+  for (const handler of externalCancelWaitingHandlers) {
+    const didClear = await handler(userId).catch(() => false);
+    if (didClear) cleared = true;
+  }
+
+  return cleared;
+}
+
+function generateMatchId() {
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
 
 function setOnPvpActivityEnded(cb) {
   onPvpActivityEnded = cb;
@@ -586,8 +685,6 @@ function endDuel(duelId) {
   const duel = activeDuels.get(duelId);
   if (!duel) return;
   if (duel.turnTimer) clearTimeout(duel.turnTimer);
-  playerInDuel.delete(duel.p1.id);
-  playerInDuel.delete(duel.p2.id);
   activeDuels.delete(duelId);
 }
 
@@ -707,7 +804,6 @@ function resetPendingTimeout(duelId, msg) {
     const pending = pendingDuels.get(duelId);
     if (!pending) return;
     pendingDuels.delete(duelId);
-    playerInDuel.delete(pending.challengerId);
     try {
       await msg.edit({
         embeds: [
@@ -1089,10 +1185,12 @@ async function createDuelChallenge({
   challengerName,
   target = null,
 }) {
-  if (playerInDuel.has(challenger.id)) {
+  const challengerBusy = buildBusyReplyPayload(challenger.id);
+  if (challengerBusy) {
     return {
       ok: false,
-      error: "⚠️ ใจเย็นเพื่อน มึงยังมีคำท้าหรือติดแมตช์ประลองค้างอยู่เลย",
+      error: challengerBusy.content,
+      components: challengerBusy.components,
     };
   }
   if (target) {
@@ -1102,14 +1200,16 @@ async function createDuelChallenge({
     if (target.id === challenger.id) {
       return { ok: false, error: "⚠️ เหงาขนาดต้องท้าตัวเองตีเลยเหรอเพื่อน" };
     }
-    if (playerInDuel.has(target.id)) {
+    const targetBusy = getPlayerBusyInfo(target.id);
+    if (targetBusy) {
       return {
         ok: false,
-        error: "⚠️ อีกฝ่ายกำลังติดพันอยู่กับแมตช์อื่น รอคิวก่อนนะ",
+        error: `⚠️ อีกฝ่ายกำลังติดอยู่ใน **${targetBusy.label}** รอคิวก่อนนะ`,
       };
     }
   }
 
+  const duelId = generateMatchId();
   const embed = new EmbedBuilder()
     .setTitle("⚔️ คำท้าประลองเวท (1v1)!")
     .setDescription(
@@ -1118,14 +1218,6 @@ async function createDuelChallenge({
         : `<@${challenger.id}> เปิดลานประลองแบบ **ใครก็ได้!** *(ชนะ **+${WIN_REWARD} G** | แพ้ **-${LOSE_PENALTY} G**)*\nกดปุ่มรับคำท้าด้านล่างภายใน **60 วินาที**`
     )
     .setColor(0xf1c40f);
-
-  const msg = replyMessage
-    ? await replyMessage.reply({ embeds: [embed] })
-    : await channel.send({
-        content: target ? `<@${target.id}>` : undefined,
-        embeds: [embed],
-      });
-  const duelId = msg.id;
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -1140,19 +1232,29 @@ async function createDuelChallenge({
       .setStyle(ButtonStyle.Danger)
   );
 
-  await msg.edit({ components: [row] });
+  inFlightCreates.add(challenger.id);
+  try {
+    const msg = replyMessage
+      ? await replyMessage.reply({ embeds: [embed], components: [row] })
+      : await channel.send({
+          content: target ? `<@${target.id}>` : undefined,
+          embeds: [embed],
+          components: [row],
+        });
 
-  const pendingTimer = resetPendingTimeout(duelId, msg);
-  pendingDuels.set(duelId, {
-    challengerId: challenger.id,
-    challengerName,
-    targetId: target ? target.id : null,
-    timer: pendingTimer,
-    message: msg,
-  });
-  playerInDuel.add(challenger.id);
+    const pendingTimer = resetPendingTimeout(duelId, msg);
+    pendingDuels.set(duelId, {
+      challengerId: challenger.id,
+      challengerName,
+      targetId: target ? target.id : null,
+      timer: pendingTimer,
+      message: msg,
+    });
 
-  return { ok: true, msg };
+    return { ok: true, msg };
+  } finally {
+    inFlightCreates.delete(challenger.id);
+  }
 }
 
 // ===== คำสั่ง !duel และ !stats / !stat =====
@@ -1190,12 +1292,27 @@ async function handleDuelCommand(message) {
   });
 
   if (!result.ok) {
-    return message.reply(result.error);
+    return message.reply({
+      content: result.error,
+      components: result.components || [],
+    });
   }
 }
 
 // ===== จัดการปุ่มกด & เมนูเลือกของลานประลองทั้งหมด =====
 async function handleDuelInteraction(interaction) {
+  // ปุ่มปลดล็อก / ยกเลิกคำท้าหรือห้องรอเก่าในคลิกเดียว
+  if (interaction.isButton() && interaction.customId === "pvp:force_clear") {
+    const cleared = await clearWaitingStateForUser(interaction.user.id);
+    await interaction.update({
+      content: cleared
+        ? "✅ ยกเลิกคำท้า / ออกจากห้องรอเก่าให้เรียบร้อยแล้ว! กดเปิดลานใหม่ได้เลย"
+        : "ℹ️ ตอนนี้มึงไม่ได้ติดห้องรอค้างแล้ว กดเปิดลานใหม่ได้เลยเพื่อน",
+      components: [],
+    });
+    return true;
+  }
+
   // ปุ่มบน PvP Panel (pvp:menu:...)
   if (interaction.isButton() && interaction.customId.startsWith("pvp:menu:")) {
     const action = interaction.customId.split(":")[2];
@@ -1215,6 +1332,7 @@ async function handleDuelInteraction(interaction) {
         content: result.ok
           ? "⚔️ เปิดลานท้าประลองให้แล้วเพื่อน รอคนมากดรับคำท้าเลย!"
           : result.error,
+        components: result.ok ? [] : result.components || [],
         flags: MessageFlags.Ephemeral,
       });
       return true;
@@ -1277,7 +1395,7 @@ async function handleDuelInteraction(interaction) {
         content: result.ok
           ? `⚔️ ส่งคำท้าประลองไปหา <@${target.id}> เรียบร้อยแล้ว!`
           : result.error,
-        components: [],
+        components: result.ok ? [] : result.components || [],
       });
       return true;
     }
@@ -1330,16 +1448,16 @@ async function handleDuelInteraction(interaction) {
         flags: MessageFlags.Ephemeral,
       });
     }
-    if (playerInDuel.has(interaction.user.id)) {
+    const acceptorBusy = buildBusyReplyPayload(interaction.user.id);
+    if (acceptorBusy) {
       return interaction.reply({
-        content: "มึงยังติดอยู่ในแมตช์อื่นอยู่เลย ไปเคลียร์ก่อน",
+        ...acceptorBusy,
         flags: MessageFlags.Ephemeral,
       });
     }
 
     if (pending.timer) clearTimeout(pending.timer);
     pendingDuels.delete(duelId);
-    playerInDuel.add(interaction.user.id);
 
     const p2Name =
       interaction.member?.displayName ||
@@ -1364,13 +1482,21 @@ async function handleDuelInteraction(interaction) {
     };
     activeDuels.set(duelId, duel);
 
-    await interaction.update({
-      embeds: [
-        buildDuelEmbed(duel, `🎲 สุ่มได้ <@${firstPlayer.id}> เริ่มเทิร์นแรก!`),
-      ],
-      components: buildDuelComponents(firstPlayer, duelId),
-    });
-    resetTurnTimeout(duelId, interaction.message);
+    try {
+      await interaction.update({
+        embeds: [
+          buildDuelEmbed(
+            duel,
+            `🎲 สุ่มได้ <@${firstPlayer.id}> เริ่มเทิร์นแรก!`
+          ),
+        ],
+        components: buildDuelComponents(firstPlayer, duelId),
+      });
+      resetTurnTimeout(duelId, interaction.message);
+    } catch (err) {
+      endDuel(duelId);
+      throw err;
+    }
     return true;
   }
 
@@ -1395,7 +1521,6 @@ async function handleDuelInteraction(interaction) {
 
     if (pending.timer) clearTimeout(pending.timer);
     pendingDuels.delete(duelId);
-    playerInDuel.delete(pending.challengerId);
 
     await interaction.update({
       embeds: [
@@ -1708,7 +1833,7 @@ async function cleanupActiveDuelsOnShutdown() {
     pendingDuels.delete(duelId);
   }
 
-  playerInDuel.clear();
+  inFlightCreates.clear();
   await Promise.allSettled(tasks);
 }
 
@@ -1718,7 +1843,12 @@ module.exports = {
   LOSE_PENALTY,
   TURN_TIMEOUT_MS,
   MAX_MISSED_TURNS,
-  playerInDuel,
+  inFlightCreates,
+  generateMatchId,
+  registerExternalBusyChecker,
+  getPlayerBusyInfo,
+  isPlayerBusy,
+  buildBusyReplyPayload,
   randInt,
   makeBar,
   drawRandomSpells,
