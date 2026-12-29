@@ -14,7 +14,7 @@ const {
   getMaxStamina,
 } = require("./bank");
 
-const SHOP_COMMANDS = new Set(["!shop", "!bag", "!equip", "!sell"]);
+const SHOP_COMMANDS = new Set(["!shop", "!equip", "!sell"]);
 
 const SHOP_ITEMS = {
   // ===== ไม้กายสิทธิ์ (type: 'wand') =====
@@ -133,9 +133,9 @@ function buildShopPanelPayload({ includeBankButtons = true } = {}) {
       .setEmoji("🛒")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
-      .setCustomId("shop:menu:bag")
-      .setLabel("กระเป๋า / ใส่ไม้ / ขาย")
-      .setEmoji("🎒")
+      .setCustomId("vault:menu:open")
+      .setLabel("คลังเก็บของ")
+      .setEmoji("📦")
       .setStyle(ButtonStyle.Secondary)
   );
 
@@ -329,7 +329,7 @@ function processPurchase(userId, itemKey) {
   if (item.type === "wand" && (user.inventory[itemKey] || 0) > 0) {
     return {
       ok: false,
-      message: `⚠️ มี **${item.name}** อยู่แล้วเพื่อน (ไปกดเลือกสวมใส่ในปุ่ม **🎒 กระเป๋า** ได้เลย)`,
+      message: `⚠️ มี **${item.name}** อยู่แล้วเพื่อน (ไปกดเลือกสวมใส่ในปุ่ม **📦 คลังเก็บของ** ได้เลย)`,
     };
   }
 

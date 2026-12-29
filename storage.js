@@ -152,6 +152,7 @@ function getEconomyUser(economy, userId) {
       lastDaily: 0,
       equippedWand: null,
       inventory: {},
+      customItems: {},
     };
   }
   const u = economy[userId];
@@ -160,6 +161,7 @@ function getEconomyUser(economy, userId) {
   if (typeof u.lastDaily !== "number") u.lastDaily = 0;
   if (u.equippedWand === undefined) u.equippedWand = null;
   if (!u.inventory || typeof u.inventory !== "object") u.inventory = {};
+  if (!u.customItems || typeof u.customItems !== "object") u.customItems = {};
   return u;
 }
 

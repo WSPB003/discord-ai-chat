@@ -1150,7 +1150,7 @@ function buildPvpPanelPayload() {
     )
     .setColor(0x9b59b6);
 
-  const row = new ActionRowBuilder().addComponents(
+  const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("pvp:menu:open")
       .setLabel("เปิดลาน 1v1")
@@ -1170,15 +1170,23 @@ function buildPvpPanelPayload() {
       .setCustomId("team:menu:create:5")
       .setLabel("ศึกใหญ่ 5v5")
       .setEmoji("🔥")
-      .setStyle(ButtonStyle.Danger),
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("vault:menu:open")
+      .setLabel("คลังเก็บของ / สลับไม้")
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("pvp:menu:stats")
-      .setLabel("ดูสถิติ")
+      .setLabel("ดูสถิติ / ส่องเพื่อน")
       .setEmoji("📊")
       .setStyle(ButtonStyle.Secondary)
   );
 
-  return { embeds: [embed], components: [row] };
+  return { embeds: [embed], components: [row1, row2] };
 }
 
 function buildStatsEmbed(targetUserId, targetName) {
