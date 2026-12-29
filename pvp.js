@@ -1099,6 +1099,7 @@ async function createDuelChallenge({
     challengerName,
     targetId: target ? target.id : null,
     timer: pendingTimer,
+    message: msg,
   });
   playerInDuel.add(challenger.id);
 
@@ -1262,6 +1263,7 @@ async function handleDuelInteraction(interaction) {
   if (type === "accept") {
     const pending = pendingDuels.get(duelId);
     if (!pending) {
+      await interaction.message?.edit({ components: [] }).catch(() => {});
       return interaction.reply({
         content: "คำท้านี้หมดเวลาหรือถูกยกเลิกไปแล้วเพื่อน",
         flags: MessageFlags.Ephemeral,
@@ -1326,6 +1328,7 @@ async function handleDuelInteraction(interaction) {
   if (type === "cancel") {
     const pending = pendingDuels.get(duelId);
     if (!pending) {
+      await interaction.message?.edit({ components: [] }).catch(() => {});
       return interaction.reply({
         content: "คำท้านี้หมดเวลาไปแล้วเพื่อน",
         flags: MessageFlags.Ephemeral,
@@ -1362,8 +1365,9 @@ async function handleDuelInteraction(interaction) {
     const itemKey = parts[3];
     const duel = activeDuels.get(duelId);
     if (!duel) {
+      await interaction.message?.edit({ components: [] }).catch(() => {});
       return interaction.reply({
-        content: "แมตช์นี้จบไปแล้วเพื่อน",
+        content: "แมตช์นี้จบไปแล้ว (หรือบอทเพิ่งรีสตาร์ตอัปเดต) กดเปิดลานใหม่ได้เลยเพื่อน",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -1450,8 +1454,9 @@ async function handleDuelInteraction(interaction) {
     const scrollKey = parts[3];
     const duel = activeDuels.get(duelId);
     if (!duel) {
+      await interaction.message?.edit({ components: [] }).catch(() => {});
       return interaction.reply({
-        content: "แมตช์นี้จบไปแล้วเพื่อน",
+        content: "แมตช์นี้จบไปแล้ว (หรือบอทเพิ่งรีสตาร์ตอัปเดต) กดเปิดลานใหม่ได้เลยเพื่อน",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -1524,8 +1529,9 @@ async function handleDuelInteraction(interaction) {
     const action = parts[3];
     const duel = activeDuels.get(duelId);
     if (!duel) {
+      await interaction.message?.edit({ components: [] }).catch(() => {});
       return interaction.reply({
-        content: "แมตช์นี้จบไปแล้วเพื่อน",
+        content: "แมตช์นี้จบไปแล้ว (หรือบอทเพิ่งรีสตาร์ตอัปเดต) กดเปิดลานใหม่ได้เลยเพื่อน",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -1606,9 +1612,60 @@ async function handleDuelInteraction(interaction) {
   return false;
 }
 
+// เคลียร์ปุ่มแมตช์ที่กำลังเล่นค้างอยู่ตอนบอทรีสตาร์ต/อัปเดตบน Railway เพื่อไม่ให้ปุ่มตายค้างในแชต
+async function cleanupActiveDuelsOnShutdown() {
+  const tasks = [];
+
+  for (const [duelId, duel] of activeDuels.entries()) {
+    if (duel.turnTimer) clearTimeout(duel.turnTimer);
+    if (duel.message) {
+      tasks.push(
+        duel.message
+          .edit({
+            embeds: [
+              new EmbedBuilder()
+                .setTitle("🔄 ปิดแมตช์ชั่วคราว (บอทกำลังอัปเดตระบบ)")
+                .setDescription(
+                  `บอทกำลังรีสตาร์ตเพื่ออัปเดตโค้ดใหม่ ปิดแมตช์ค้างระหว่าง **${duel.p1.name}** vs **${duel.p2.name}** ให้แล้ว กดเปิดลานใหม่ได้เลย!`
+                )
+                .setColor(0x95a5a6),
+            ],
+            components: [],
+          })
+          .catch(() => {})
+      );
+    }
+    activeDuels.delete(duelId);
+  }
+
+  for (const [duelId, pending] of pendingDuels.entries()) {
+    if (pending.timer) clearTimeout(pending.timer);
+    if (pending.message) {
+      tasks.push(
+        pending.message
+          .edit({
+            embeds: [
+              new EmbedBuilder()
+                .setTitle("🔄 ยกเลิกคำท้า (บอทกำลังอัปเดตระบบ)")
+                .setDescription("บอทกำลังรีสตาร์ต กดส่งคำท้าใหม่ได้เลย!")
+                .setColor(0x95a5a6),
+            ],
+            components: [],
+          })
+          .catch(() => {})
+      );
+    }
+    pendingDuels.delete(duelId);
+  }
+
+  playerInDuel.clear();
+  await Promise.allSettled(tasks);
+}
+
 module.exports = {
   isDuelCommand,
   buildPvpPanelPayload,
   handleDuelCommand,
   handleDuelInteraction,
+  cleanupActiveDuelsOnShutdown,
 };

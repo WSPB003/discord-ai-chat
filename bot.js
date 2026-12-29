@@ -11,6 +11,7 @@ const {
   buildPvpPanelPayload,
   handleDuelCommand,
   handleDuelInteraction,
+  cleanupActiveDuelsOnShutdown,
 } = require("./pvp");
 const {
   isShopCommand,
@@ -830,10 +831,14 @@ process.on("unhandledRejection", (err) => {
 });
 
 let isShuttingDown = false;
-function shutdown(signal) {
+async function shutdown(signal) {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`ได้รับสัญญาณ ${signal} กำลังปิดบอท doobby...`);
+  await Promise.race([
+    cleanupActiveDuelsOnShutdown().catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 2500)),
+  ]);
   client.destroy();
   process.exit(0);
 }
