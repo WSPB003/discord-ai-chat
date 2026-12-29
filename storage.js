@@ -159,6 +159,8 @@ function getEconomyUser(economy, userId) {
       customItems: {},
       gems: {},
       wandUpgrades: {},
+      stamina: 100,
+      staminaUpdatedAt: Date.now(),
     };
   }
   const u = economy[userId];
@@ -170,6 +172,8 @@ function getEconomyUser(economy, userId) {
   if (!u.customItems || typeof u.customItems !== "object") u.customItems = {};
   if (!u.gems || typeof u.gems !== "object") u.gems = {};
   if (!u.wandUpgrades || typeof u.wandUpgrades !== "object") u.wandUpgrades = {};
+  if (typeof u.stamina !== "number") u.stamina = 100;
+  if (typeof u.staminaUpdatedAt !== "number") u.staminaUpdatedAt = Date.now();
   return u;
 }
 

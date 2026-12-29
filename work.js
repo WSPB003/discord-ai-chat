@@ -18,6 +18,15 @@ const {
 } = require("./storage");
 const { addMoney, removeMoney } = require("./bank");
 const { SHOP_ITEMS } = require("./shop");
+const {
+  REGEN_AMOUNT,
+  PEPPERUP_RESTORE,
+  formatWait,
+  getEnergyState,
+  checkEnergyEnough,
+  consumeEnergy,
+  buildLowEnergyReply,
+} = require("./stamina");
 
 const WORK_COOLDOWN_MS = 10 * 60 * 1000; // คูลดาวน์งานทั่วไป 10 นาที (แยกแต่ละงาน)
 const FOREST_COOLDOWN_MS = 60 * 60 * 1000; // คูลดาวน์ล่าสมบัติป่าต้องห้าม 1 ชั่วโมง
@@ -90,6 +99,7 @@ const JOBS = {
     style: ButtonStyle.Success,
     cooldownMs: WORK_COOLDOWN_MS,
     cooldownLabel: "10 นาที",
+    staminaCost: 10,
     minPay: 60,
     maxPay: 100,
     failMinPay: 55,
@@ -161,6 +171,7 @@ const JOBS = {
     style: ButtonStyle.Primary,
     cooldownMs: WORK_COOLDOWN_MS,
     cooldownLabel: "10 นาที",
+    staminaCost: 10,
     minPay: 100,
     maxPay: 160,
     failMinPay: 45,
@@ -234,6 +245,7 @@ const JOBS = {
     style: ButtonStyle.Primary,
     cooldownMs: WORK_COOLDOWN_MS,
     cooldownLabel: "10 นาที",
+    staminaCost: 15,
     minPay: 160,
     maxPay: 250,
     failMinPay: 0,
@@ -305,6 +317,7 @@ const JOBS = {
     style: ButtonStyle.Danger,
     cooldownMs: FOREST_COOLDOWN_MS,
     cooldownLabel: "1 ชั่วโมง",
+    staminaCost: 25,
     minPay: 500,
     maxPay: 1000,
     failMinPay: 0,
@@ -435,11 +448,12 @@ function buildWorkPanelPayload() {
     .setTitle("🌿 ศูนย์จัดหางานฮอกวอตส์ | Hogwarts Job Center")
     .setDescription(
       "เลือกงานที่ต้องการทำเพื่อรับเหรียญ **Galleons** และลุ้นรับไอเทมเข้า **📦 คลังเก็บของ**!\n\n" +
-        `• 🌿 **ดูแลเรือนกระจก** (\`60–100 G\` • การันตีได้เงิน 100% • คูลดาวน์ \`10 นาที\`)\n` +
-        `• 🦉 **ส่งจดหมายนกฮูก** (\`100–160 G\` • มีลุ้นทิปพิเศษ • คูลดาวน์ \`10 นาที\`)\n` +
-        `• 🧪 **ปรุงยาให้ศาสตราจารย์** (\`160–250 G\` • พลาดเสีย \`40 G\` • คูลดาวน์ \`10 นาที\`)\n` +
-        `• 🐉 **ล่าสมบัติป่าต้องห้าม** (\`500–1,000 G\` • ลุ้นของแรร์ 📦 / มีโอกาสเสีย \`200–500 G\` • คูลดาวน์ \`1 ชม.\`)\n\n` +
-        "⏱️ *คูลดาวน์แยกแต่ละงาน กดทำได้ครบทุกงาน! • ยิ่งขยันทำงาน ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
+        `• 🌿 **ดูแลเรือนกระจก** (\`60–100 G\` • การันตี 100% • \`⚡10\` • คูลดาวน์ \`10 นาที\`)\n` +
+        `• 🦉 **ส่งจดหมายนกฮูก** (\`100–160 G\` • มีลุ้นทิป • \`⚡10\` • คูลดาวน์ \`10 นาที\`)\n` +
+        `• 🧪 **ปรุงยาให้ศาสตราจารย์** (\`160–250 G\` • พลาดเสีย \`40 G\` • \`⚡15\` • คูลดาวน์ \`10 นาที\`)\n` +
+        `• 🐉 **ล่าสมบัติป่าต้องห้าม** (\`500–1,000 G\` • ลุ้นของแรร์ / เสี่ยงเสีย \`200–500 G\` • \`⚡25\` • คูลดาวน์ \`1 ชม.\`)\n\n` +
+        `⚡ *สเตมิน่าเต็ม 100 ฟื้นอัตโนมัติ **+${REGEN_AMOUNT} ⚡/นาที** (หรือดื่ม **🧪 น้ำยาชูกำลัง** ฟื้น **+${PEPPERUP_RESTORE} ⚡** ทันที!)*\n` +
+        "⏱️ *คูลดาวน์แยกแต่ละงาน กดทำได้ครบทุกงาน! • ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
     )
     .setColor(0x8e44ad);
 
@@ -492,12 +506,17 @@ function buildWorkProfileEmbed(userId, displayName) {
 
   const rank = getRankForXp(u.xp);
   const nextRank = getNextRank(rank.level);
+  const energy = getEnergyState(userId);
+  const fullNote =
+    energy.msUntilFull > 0
+      ? ` *(เต็มใน ${formatWait(energy.msUntilFull)})*`
+      : " *(เต็มแล้ว!)*";
 
   const cdLines = Object.values(JOBS).map((job) => {
     const rem = getJobCooldownRemaining(u, job.key);
     return rem > 0
-      ? `• ${job.shortTitle}: ⏳ เหลือ **${formatCooldownRemaining(rem)}**`
-      : `• ${job.shortTitle}: ✅ **พร้อมทำ**`;
+      ? `• ${job.shortTitle} (\`⚡${job.staminaCost}\`): ⏳ เหลือ **${formatCooldownRemaining(rem)}**`
+      : `• ${job.shortTitle} (\`⚡${job.staminaCost}\`): ✅ **พร้อมทำ**`;
   });
 
   const nextText = nextRank
@@ -507,7 +526,8 @@ function buildWorkProfileEmbed(userId, displayName) {
   return new EmbedBuilder()
     .setTitle(`⭐ โปรไฟล์การทำงานของ ${displayName}`)
     .setDescription(
-      `🏅 ระดับอาชีพ: **Lv.${rank.level} ${rank.title}** *(โบนัสค่าแรง +${rank.bonusPct}%)*\n` +
+      `⚡ สเตมิน่า: **${energy.stamina}/${energy.maxStamina}** ${energy.bar}${fullNote}\n` +
+        `🏅 ระดับอาชีพ: **Lv.${rank.level} ${rank.title}** *(โบนัสค่าแรง +${rank.bonusPct}%)*\n` +
         `✨ ประสบการณ์: **${u.xp} XP** — ${nextText}\n` +
         `📋 ทำงานทั้งหมด: **${u.totalWorks}** ครั้ง (สำเร็จ **${u.successes}** ครั้ง)\n\n` +
         `⏱️ **สถานะคูลดาวน์แต่ละงาน:**\n${cdLines.join("\n")}`
@@ -535,10 +555,21 @@ async function handleWorkInteraction(interaction) {
 
   // ดูโปรไฟล์งาน
   if (action === "profile") {
+    const energy = getEnergyState(userId);
     await interaction.reply({
       embeds: [buildWorkProfileEmbed(userId, displayName)],
       components: [
         new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId("stamina:drink_pepperup")
+            .setLabel(
+              `ดื่มน้ำยาชูกำลัง (+${PEPPERUP_RESTORE} ⚡) [มี ${energy.pepperupQty}]`
+            )
+            .setEmoji("🧪")
+            .setStyle(ButtonStyle.Success)
+            .setDisabled(
+              energy.pepperupQty <= 0 || energy.stamina >= energy.maxStamina
+            ),
           new ButtonBuilder()
             .setCustomId("vault:menu:open")
             .setLabel("เปิดคลังเก็บของ")
@@ -548,7 +579,7 @@ async function handleWorkInteraction(interaction) {
             .setCustomId("bank:menu:bal")
             .setLabel("เช็กบัญชีธนาคาร")
             .setEmoji("🏦")
-            .setStyle(ButtonStyle.Success)
+            .setStyle(ButtonStyle.Secondary)
         ),
       ],
       flags: MessageFlags.Ephemeral,
@@ -570,6 +601,13 @@ async function handleWorkInteraction(interaction) {
         content: `⏳ งาน **${job.shortTitle}** ยังติดคูลดาวน์อยู่อีก **${formatCooldownRemaining(remainingMs)}** *(ไปกดทำงานอื่นรอได้เลย!)*`,
         flags: MessageFlags.Ephemeral,
       });
+      return true;
+    }
+
+    // เช็กสเตมิน่าก่อนเริ่มทำงาน
+    const energyCheck = checkEnergyEnough(userId, job.staminaCost);
+    if (!energyCheck.ok) {
+      await interaction.reply(buildLowEnergyReply(energyCheck));
       return true;
     }
 
@@ -599,7 +637,7 @@ async function handleWorkInteraction(interaction) {
       .setTitle(`${job.emoji} [มินิเกม] ${job.shortTitle}`)
       .setDescription(
         `${scenario.prompt}\n\n` +
-          `💰 รางวัล: **${job.minPay.toLocaleString()}–${job.maxPay.toLocaleString()} G**${riskHint}\n` +
+          `💰 รางวัล: **${job.minPay.toLocaleString()}–${job.maxPay.toLocaleString()} G**${riskHint} • ⚡ ใช้สเตมิน่า: **${job.staminaCost}** *(มี ${energyCheck.stamina}/${energyCheck.maxStamina})*\n` +
           `*(เลือกคำตอบที่ถูกต้องด้านล่างเพื่อลุ้นรับรางวัล!)*`
       )
       .setColor(0x9b59b6);
@@ -675,6 +713,19 @@ async function handleWorkInteraction(interaction) {
         content: `⏳ งาน **${job.shortTitle}** ยังติดคูลดาวน์อยู่อีก **${formatCooldownRemaining(remainingMs)}** *(ไปกดทำงานอื่นรอได้เลย!)*`,
         embeds: [],
         components: [],
+        files: [],
+      });
+      return true;
+    }
+
+    // หักสเตมิน่าจริงตอนทำงานเสร็จ (กันเปิดหลายหน้าต่างกดเบิ้ลสเตมิน่า)
+    const energyRes = consumeEnergy(userId, job.staminaCost);
+    if (!energyRes.ok) {
+      const lowReply = buildLowEnergyReply(energyRes);
+      await interaction.update({
+        content: lowReply.content,
+        embeds: [],
+        components: lowReply.components,
         files: [],
       });
       return true;
@@ -765,6 +816,7 @@ async function handleWorkInteraction(interaction) {
         `${outcomeStory}\n\n` +
           `${payText}${dropText}\n` +
           `${xpLine}\n` +
+          `⚡ สเตมิน่าคงเหลือ: **${energyRes.stamina}/${energyRes.maxStamina}** ${energyRes.bar} *(ใช้ไป -${job.staminaCost} ⚡)*\n` +
           `⏱️ คูลดาวน์งานนี้: **${job.cooldownLabel}** *(งานอื่นที่ยังไม่ติดคูลดาวน์กดทำต่อได้เลย!)*`
       )
       .setColor(isSuccess ? 0x2ecc71 : 0xe74c3c);

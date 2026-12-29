@@ -94,6 +94,7 @@ const {
   hasActiveHeistLobbyInChannel,
   cleanupHeistOnShutdown,
 } = require("./heist");
+const { handleStaminaInteraction } = require("./stamina");
 const {
   DATA_DIR,
   START_GALLEONS,
@@ -1641,6 +1642,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     const handledJail = await handleJailInteraction(interaction);
     if (handledJail) return;
+    const handledStamina = await handleStaminaInteraction(interaction);
+    if (handledStamina) return;
     const handledHeist = await handleHeistInteraction(interaction);
     if (handledHeist) return;
     const handledDuel = await handleDuelInteraction(interaction);
