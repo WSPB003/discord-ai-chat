@@ -24,6 +24,7 @@ const { getBalance, addMoney } = require("./bank");
 const MIN_BET = 20;
 const MAX_BET = 5000;
 const QUICK_BETS = [50, 100, 300, 500, 1000];
+const BANKRUPT_CURSE_CHANCE = 0.05; // โอกาส 5% เมื่อเล่นแพ้แล้วโดนคำสาปคาสิโนดูดเงินหมดตัวเหลือ 0 G
 const SPIN_COOLDOWN_MS = 2500;
 const BLACKJACK_TTL_MS = 5 * 60 * 1000;
 const COINFLIP_TTL_MS = 2 * 60 * 1000;
@@ -107,18 +108,38 @@ function checkShortCooldown(userId) {
   return 0;
 }
 
-function validateBet(raw) {
+function validateBet(raw, { allowAllIn = false } = {}) {
   const bet = Math.floor(Number(raw));
   if (Number.isNaN(bet) || bet < MIN_BET) {
     return { ok: false, error: `❌ เดิมพันขั้นต่ำ **${fmt(MIN_BET)} G** นะเพื่อน` };
   }
-  if (bet > MAX_BET) {
+  if (!allowAllIn && bet > MAX_BET) {
     return {
       ok: false,
-      error: `❌ เพดานเดิมพันสูงสุดรอบละ **${fmt(MAX_BET)} G** นะเพื่อน กันเจ๊งทั้งเซิร์ฟ`,
+      error: `❌ เพดานเดิมพันสูงสุดรอบละ **${fmt(MAX_BET)} G** *(หรือกดปุ่ม **🔥 เทหมดหน้าตัก (All-in)** เพื่อทุ่มหมดตัวได้เลย!)*`,
     };
   }
   return { ok: true, bet };
+}
+
+// คำสาปคาสิโน: เวลาแพ้มีโอกาส 5% โดนดูดเงินที่เหลือทั้งหมดจนหมดตัวเหลือ 0 G!
+function maybeTriggerBankruptCurse(userId) {
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+  if (user.galleons <= 0) return { triggered: false, wiped: 0, balance: 0 };
+  if (Math.random() >= BANKRUPT_CURSE_CHANCE) {
+    return { triggered: false, wiped: 0, balance: user.galleons };
+  }
+  const wiped = user.galleons;
+  user.galleons = 0;
+  saveEconomy(eco);
+
+  const stats = loadCasinoStats();
+  const cUser = getCasinoUser(stats, userId);
+  cUser.netProfit -= wiped;
+  saveCasinoStats(stats);
+
+  return { triggered: true, wiped, balance: 0 };
 }
 
 // หักเงินเดิมพันแบบ Atomic (เช็กยอดและหักในรอบเดียว)
@@ -162,7 +183,8 @@ function buildCasinoPanelPayload() {
         "• 🎰 **สล็อตเวทมนตร์** — หมุนลุ้น 3 สัญลักษณ์ *(แจ็กพอตสูงสุด `×25`!)*\n" +
         "• 🎲 **ไฮโลพ่อมด** — แทง `ต่ำ/สูง (×2)` • `11 ไฮโล (×7)` • `ตอง (×25)`\n" +
         "• 🪙 **โยนเหรียญท้าเพื่อน** — วางเดิมพันดวล 1v1 แย่งเงินกันสดๆ ในห้อง!\n\n" +
-        `💵 *เดิมพันได้ตั้งแต่ \`${fmt(MIN_BET)}–${fmt(MAX_BET)} G\` ต่อรอบ • เกมเล่นเดี่ยวขึ้นเฉพาะหน้าจอตัวเอง (ไม่รกห้อง!)*`
+        `💵 *เดิมพันปกติ \`${fmt(MIN_BET)}–${fmt(MAX_BET)} G\` หรือกด **🔥 เทหมดหน้าตัก (All-in)**!*\n` +
+        `💀 *คำเตือน: ทุกครั้งที่เล่นแพ้มีโอกาส **${Math.round(BANKRUPT_CURSE_CHANCE * 100)}%** โดนคำสาปคาสิโนยึดเงินหมดตัวเหลือ **0 G** ทันที!*`
     )
     .setColor(0xd4af37);
 
@@ -272,15 +294,21 @@ function buildBetPickerPayload(gameKey, userId) {
   const customRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`casino:betmodal:${gameKey}`)
-      .setLabel("กรอกยอดเดิมพันเอง...")
+      .setLabel("กรอกยอดเอง...")
       .setEmoji("✏️")
       .setStyle(ButtonStyle.Secondary)
+      .setDisabled(bal.galleons < MIN_BET),
+    new ButtonBuilder()
+      .setCustomId(`casino:allin:${gameKey}`)
+      .setLabel(`เทหมดหน้าตัก (${fmt(bal.galleons)} G)`)
+      .setEmoji("🔥")
+      .setStyle(ButtonStyle.Danger)
       .setDisabled(bal.galleons < MIN_BET),
     ...(gameKey === "bj"
       ? [
           new ButtonBuilder()
             .setCustomId("casino:menu:bj_lobby")
-            .setLabel("เปิดโต๊ะชวนเพื่อน (2–5 คน)")
+            .setLabel("โต๊ะเพื่อน (2–5 คน)")
             .setEmoji("👥")
             .setStyle(ButtonStyle.Primary),
         ]
@@ -289,7 +317,7 @@ function buildBetPickerPayload(gameKey, userId) {
       .setCustomId("casino:exit")
       .setLabel("จบเกม")
       .setEmoji("🚪")
-      .setStyle(ButtonStyle.Danger)
+      .setStyle(ButtonStyle.Secondary)
   );
 
   return { embeds: [embed], components: [chipRow, customRow] };
@@ -380,14 +408,16 @@ function evaluateSlots(reels, bet) {
   };
 }
 
-async function runSlotsRound(interaction, bet, { isUpdate = false } = {}) {
+async function runSlotsRound(
+  interaction,
+  bet,
+  { isUpdate = false, isAllIn = false } = {}
+) {
   const userId = interaction.user.id;
   const cd = checkShortCooldown(userId);
   if (cd > 0) {
     const msg = `⏳ ใจเย็นเพื่อน หมุนไวเกิ๊น รออีก **${cd} วิ**`;
-    return isUpdate
-      ? interaction.reply({ content: msg, flags: MessageFlags.Ephemeral })
-      : interaction.reply({ content: msg, flags: MessageFlags.Ephemeral });
+    return interaction.reply({ content: msg, flags: MessageFlags.Ephemeral });
   }
 
   const debit = tryDebitBet(userId, bet);
@@ -405,6 +435,13 @@ async function runSlotsRound(interaction, bet, { isUpdate = false } = {}) {
   const net = res.payout - bet;
   recordCasinoResult(userId, bet, res.payout, { isJackpot: res.isJackpot });
 
+  // ถ้าแพ้มีโอกาส 5% โดนคำสาปคาสิโนดูดเงินหมดตัวเหลือ 0 G!
+  let curse = { triggered: false, wiped: 0, balance: newBalance };
+  if (res.payout === 0 && newBalance > 0) {
+    curse = maybeTriggerBankruptCurse(userId);
+    newBalance = curse.balance;
+  }
+
   const reelDisplay = `╔═══╦═══╦═══╗\n║ ${reels[0].emoji} ║ ${reels[1].emoji} ║ ${reels[2].emoji} ║\n╚═══╩═══╩═══╝`;
   const quote = res.isJackpot
     ? pickQuote(DOOBBY_JACKPOT_QUOTES)
@@ -415,10 +452,18 @@ async function runSlotsRound(interaction, bet, { isUpdate = false } = {}) {
   const moneyLine =
     res.payout > 0
       ? `💰 รับรางวัล: **+${fmt(res.payout)} G** *(กำไรสุทธิ **+${fmt(net)} G**)*`
-      : `💸 เสียเดิมพัน: **-${fmt(bet)} G**`;
+      : curse.triggered
+        ? `💀 **คำสาปคาสิโนทำงาน!!** เสียเดิมพัน **-${fmt(bet)} G** แถมโดนดูดเงินที่เหลืออีก **-${fmt(curse.wiped)} G** หมดตัวเหลือ **0 G**!!`
+        : isAllIn && newBalance === 0
+          ? `💀 **ALL-IN แตกยับ!!** เสียหมดหน้าตัก **-${fmt(bet)} G** หมดตัวเหลือ **0 G**!!`
+          : `💸 เสียเดิมพัน: **-${fmt(bet)} G**`;
 
   const embed = new EmbedBuilder()
-    .setTitle("🎰 สล็อตเวทมนตร์ | Magic Slots")
+    .setTitle(
+      isAllIn
+        ? "🔥 สล็อตเวทมนตร์ (ALL-IN เทหมดหน้าตัก!)"
+        : "🎰 สล็อตเวทมนตร์ | Magic Slots"
+    )
     .setDescription(
       `\`\`\`\n${reelDisplay}\n\`\`\`\n` +
         `**${res.label}**\n` +
@@ -430,11 +475,11 @@ async function runSlotsRound(interaction, bet, { isUpdate = false } = {}) {
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`casino:bet:slots:${bet}`)
-      .setLabel(`หมุนอีก (${fmt(bet)} G)`)
-      .setEmoji("🎰")
+      .setCustomId(isAllIn ? "casino:allin:slots" : `casino:bet:slots:${bet}`)
+      .setLabel(isAllIn ? `All-in อีก (${fmt(newBalance)} G)` : `หมุนอีก (${fmt(bet)} G)`)
+      .setEmoji(isAllIn ? "🔥" : "🎰")
       .setStyle(ButtonStyle.Success)
-      .setDisabled(newBalance < bet),
+      .setDisabled(isAllIn ? newBalance < MIN_BET : newBalance < bet),
     new ButtonBuilder()
       .setCustomId("casino:menu:slots_switch")
       .setLabel("เปลี่ยนเดิมพัน")
@@ -454,11 +499,25 @@ async function runSlotsRound(interaction, bet, { isUpdate = false } = {}) {
     await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
   }
 
-  // ประกาศอวดทั้งห้องถ้าแตกแจ็กพอตใหญ่ (×15 หรือ ×25)
+  // ประกาศในห้องถ้าแตกแจ็กพอตใหญ่ หรือหมดตัว (All-in แพ้ / คำสาปคาสิโน)
   if (res.isJackpot) {
     await interaction.channel
       ?.send(
         `🎰🌟 **JACKPOT แตก!!** <@${userId}> ปั่นสล็อตออก **${reels[0].emoji}${reels[1].emoji}${reels[2].emoji}** (×${res.mult}) กวาดรางวัลไป **+${fmt(res.payout)} G**!!`
+      )
+      .catch(() => {});
+    if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+  } else if (curse.triggered) {
+    await interaction.channel
+      ?.send(
+        `💀🔥 **คำสาปคาสิโนทำงาน!!** <@${userId}> ปั่นสล็อตแพ้แล้วซวยซ้ำซ้อน โดนดูดเงินหมดกระเป๋า **-${fmt(bet + curse.wiped)} G** เหลือ **0 G**!!`
+      )
+      .catch(() => {});
+    if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+  } else if (isAllIn && newBalance === 0) {
+    await interaction.channel
+      ?.send(
+        `💀💸 **ALL-IN แตกยับ!!** <@${userId}> เทหมดหน้าตักสล็อต **-${fmt(bet)} G** หมดตัวเหลือ **0 G** แล้วเพื่อน!!`
       )
       .catch(() => {});
     if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
@@ -470,10 +529,15 @@ async function runSlotsRound(interaction, bet, { isUpdate = false } = {}) {
 // =========================================================
 const DICE_FACES = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
 
-function buildHiLoChoicePayload(userId, bet) {
+function buildHiLoChoicePayload(userId, bet, { isAllIn = false } = {}) {
   const bal = getBalance(userId);
+  const flag = isAllIn ? ":allin" : "";
   const embed = new EmbedBuilder()
-    .setTitle(`🎲 ไฮโลพ่อมด — เดิมพัน ${fmt(bet)} G`)
+    .setTitle(
+      isAllIn
+        ? `🔥 ไฮโลพ่อมด (ALL-IN) — เดิมพันหมดหน้าตัก ${fmt(bet)} G`
+        : `🎲 ไฮโลพ่อมด — เดิมพัน ${fmt(bet)} G`
+    )
     .setDescription(
       "เลือกหน้าที่จะแทงด้านล่าง (ทอยลูกเต๋าเวทมนตร์ 3 ลูก):\n" +
         "• 🔽 **ต่ำ (แต้มรวม 4–10)** — ชนะจ่าย **`×2`** *(ถ้าออกตองเจ้ากิน)*\n" +
@@ -486,25 +550,25 @@ function buildHiLoChoicePayload(userId, bet) {
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`casino:hilo:low:${bet}`)
+      .setCustomId(`casino:hilo:low:${bet}${flag}`)
       .setLabel("ต่ำ (4–10) ×2")
       .setEmoji("🔽")
       .setStyle(ButtonStyle.Primary)
       .setDisabled(bal.galleons < bet),
     new ButtonBuilder()
-      .setCustomId(`casino:hilo:high:${bet}`)
+      .setCustomId(`casino:hilo:high:${bet}${flag}`)
       .setLabel("สูง (11–17) ×2")
       .setEmoji("🔼")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(bal.galleons < bet),
     new ButtonBuilder()
-      .setCustomId(`casino:hilo:11:${bet}`)
+      .setCustomId(`casino:hilo:11:${bet}${flag}`)
       .setLabel("11 ไฮโล ×7")
       .setEmoji("🎯")
       .setStyle(ButtonStyle.Success)
       .setDisabled(bal.galleons < bet),
     new ButtonBuilder()
-      .setCustomId(`casino:hilo:triple:${bet}`)
+      .setCustomId(`casino:hilo:triple:${bet}${flag}`)
       .setLabel("ตอง ×25")
       .setEmoji("✨")
       .setStyle(ButtonStyle.Secondary)
@@ -527,7 +591,7 @@ function buildHiLoChoicePayload(userId, bet) {
   return { content: "", embeds: [embed], components: [row1, row2] };
 }
 
-async function runHiLoRound(interaction, choice, bet) {
+async function runHiLoRound(interaction, choice, bet, { isAllIn = false } = {}) {
   const userId = interaction.user.id;
   const cd = checkShortCooldown(userId);
   if (cd > 0) {
@@ -575,15 +639,25 @@ async function runHiLoRound(interaction, choice, bet) {
   }
 
   const payout = won ? Math.floor(bet * mult) : 0;
-  const newBalance = payout > 0 ? addMoney(userId, payout) : debit.galleons;
+  let newBalance = payout > 0 ? addMoney(userId, payout) : debit.galleons;
   const net = payout - bet;
   const isJackpot = won && mult >= 25;
   recordCasinoResult(userId, bet, payout, { isJackpot });
 
+  let curse = { triggered: false, wiped: 0, balance: newBalance };
+  if (!won && newBalance > 0) {
+    curse = maybeTriggerBankruptCurse(userId);
+    newBalance = curse.balance;
+  }
+
   const diceLine = `${DICE_FACES[d1]} **${d1}**  •  ${DICE_FACES[d2]} **${d2}**  •  ${DICE_FACES[d3]} **${d3}**  ➜  รวม **${sum}**${isTriple ? " 🔥 *(ตอง!)*" : sum === 11 ? " 🎯 *(11 ไฮโล!)*" : ""}`;
   const outcomeLine = won
     ? `✅ **แทงถูก!** (${choiceLabel}) รับเงิน **+${fmt(payout)} G** *(กำไร **+${fmt(net)} G**)*`
-    : `💥 **เจ้ากินเรียบ!** (แทง ${choiceLabel}) เสีย **-${fmt(bet)} G**`;
+    : curse.triggered
+      ? `💀 **คำสาปคาสิโนทำงาน!!** แพ้ไฮโล **-${fmt(bet)} G** แถมโดนดูดเงินหมดกระเป๋าอีก **-${fmt(curse.wiped)} G** เหลือ **0 G**!!`
+      : isAllIn && newBalance === 0
+        ? `💀 **ALL-IN แตกยับ!!** เทหมดหน้าตักไฮโลเสีย **-${fmt(bet)} G** หมดตัวเหลือ **0 G**!!`
+        : `💥 **เจ้ากินเรียบ!** (แทง ${choiceLabel}) เสีย **-${fmt(bet)} G**`;
   const quote = isJackpot
     ? pickQuote(DOOBBY_JACKPOT_QUOTES)
     : won
@@ -591,7 +665,7 @@ async function runHiLoRound(interaction, choice, bet) {
       : pickQuote(DOOBBY_LOSE_QUOTES);
 
   const embed = new EmbedBuilder()
-    .setTitle("🎲 ไฮโลพ่อมด — ผลทอยลูกเต๋า")
+    .setTitle(isAllIn ? "🔥 ไฮโลพ่อมด (ALL-IN) — ผลทอยลูกเต๋า" : "🎲 ไฮโลพ่อมด — ผลทอยลูกเต๋า")
     .setDescription(
       `${diceLine}\n\n` +
         `${outcomeLine}\n` +
@@ -600,31 +674,32 @@ async function runHiLoRound(interaction, choice, bet) {
     )
     .setColor(isJackpot ? 0xf1c40f : won ? 0x2ecc71 : 0xe74c3c);
 
+  const nextBet = Math.min(bet, MAX_BET);
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`casino:hilo:low:${bet}`)
+      .setCustomId(`casino:hilo:low:${nextBet}`)
       .setLabel("ต่ำ ×2")
       .setEmoji("🔽")
       .setStyle(ButtonStyle.Primary)
-      .setDisabled(newBalance < bet),
+      .setDisabled(newBalance < nextBet),
     new ButtonBuilder()
-      .setCustomId(`casino:hilo:high:${bet}`)
+      .setCustomId(`casino:hilo:high:${nextBet}`)
       .setLabel("สูง ×2")
       .setEmoji("🔼")
       .setStyle(ButtonStyle.Danger)
-      .setDisabled(newBalance < bet),
+      .setDisabled(newBalance < nextBet),
     new ButtonBuilder()
-      .setCustomId(`casino:hilo:11:${bet}`)
+      .setCustomId(`casino:hilo:11:${nextBet}`)
       .setLabel("11 ×7")
       .setEmoji("🎯")
       .setStyle(ButtonStyle.Success)
-      .setDisabled(newBalance < bet),
+      .setDisabled(newBalance < nextBet),
     new ButtonBuilder()
-      .setCustomId(`casino:hilo:triple:${bet}`)
+      .setCustomId(`casino:hilo:triple:${nextBet}`)
       .setLabel("ตอง ×25")
       .setEmoji("✨")
       .setStyle(ButtonStyle.Secondary)
-      .setDisabled(newBalance < bet)
+      .setDisabled(newBalance < nextBet)
   );
 
   const row2 = new ActionRowBuilder().addComponents(
@@ -646,6 +721,20 @@ async function runHiLoRound(interaction, choice, bet) {
     await interaction.channel
       ?.send(
         `🎲🔥 **ตองแตก!!** <@${userId}> แทงไฮโลตองออก **${d1}-${d2}-${d3}** (×25) กวาดเงินไป **+${fmt(payout)} G**!!`
+      )
+      .catch(() => {});
+    if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+  } else if (curse.triggered) {
+    await interaction.channel
+      ?.send(
+        `💀🔥 **คำสาปคาสิโนทำงาน!!** <@${userId}> แทงไฮโลแพ้แล้วซวยซ้ำ โดนดูดเงินหมดกระเป๋า **-${fmt(bet + curse.wiped)} G** เหลือ **0 G**!!`
+      )
+      .catch(() => {});
+    if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+  } else if (isAllIn && newBalance === 0) {
+    await interaction.channel
+      ?.send(
+        `💀💸 **ALL-IN แตกยับ!!** <@${userId}> เทหมดหน้าตักไฮโลเสีย **-${fmt(bet)} G** หมดตัวเหลือ **0 G**!!`
       )
       .catch(() => {});
     if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
@@ -816,18 +905,38 @@ function settleBlackjack(session) {
     resultText = `💥 **เจ้ามือชนะ!** (${dScore} vs ${pScore}) เสีย **-${fmt(session.bet)} G**\n💬 *doobby: "${pickQuote(DOOBBY_LOSE_QUOTES)}"*`;
   }
 
-  const newBalance =
+  let newBalance =
     payout > 0 ? addMoney(session.userId, payout) : getBalance(session.userId).galleons;
   recordCasinoResult(session.userId, session.bet, payout, { isJackpot });
 
-  return buildBlackjackPayload(session, {
+  // ถ้าแพ้แบล็กแจ็กมีโอกาส 5% โดนคำสาปคาสิโนดูดเงินหมดตัว!
+  let bankruptNotice = "";
+  if (payout === 0 && newBalance > 0) {
+    const curse = maybeTriggerBankruptCurse(session.userId);
+    if (curse.triggered) {
+      newBalance = 0;
+      resultText += `\n💀 **คำสาปคาสิโนทำงาน!!** โดนเจ้ามือยึดเงินที่เหลืออีก **-${fmt(curse.wiped)} G** หมดตัวเหลือ **0 G**!!`;
+      bankruptNotice = `💀🔥 **คำสาปคาสิโนทำงาน!!** <@${session.userId}> แพ้แบล็กแจ็กแล้วซวยซ้ำ โดนยึดเงินหมดกระเป๋า **-${fmt(session.bet + curse.wiped)} G** เหลือ **0 G**!!`;
+    }
+  } else if (payout === 0 && session.isAllIn && newBalance === 0) {
+    resultText += `\n💀 **ALL-IN แตกยับ!!** หมดตัวเหลือ **0 G** แล้วเพื่อน!!`;
+    bankruptNotice = `💀💸 **ALL-IN แตกยับ!!** <@${session.userId}> เทหมดหน้าตักแบล็กแจ็ก **-${fmt(session.bet)} G** หมดตัวเหลือ **0 G**!!`;
+  }
+
+  const payload = buildBlackjackPayload(session, {
     finished: true,
     resultText,
     newBalance,
   });
+  payload._bankruptNotice = bankruptNotice;
+  return payload;
 }
 
-async function startBlackjackRound(interaction, bet, { isUpdate = false } = {}) {
+async function startBlackjackRound(
+  interaction,
+  bet,
+  { isUpdate = false, isAllIn = false } = {}
+) {
   const userId = interaction.user.id;
   const existing = activeBlackjack.get(userId);
   if (existing && Date.now() - existing.createdAt < BLACKJACK_TTL_MS) {
@@ -849,7 +958,8 @@ async function startBlackjackRound(interaction, bet, { isUpdate = false } = {}) 
   const session = {
     userId,
     bet,
-    initialBet: bet,
+    initialBet: Math.min(bet, MAX_BET),
+    isAllIn,
     deck,
     player: [deck.pop(), deck.pop()],
     dealer: [deck.pop(), deck.pop()],
@@ -862,8 +972,15 @@ async function startBlackjackRound(interaction, bet, { isUpdate = false } = {}) 
   // ถ้าได้ป๊อก 21 ตั้งแต่แจกไพ่ จบตาทันที
   if (pScore === 21 || dScore === 21) {
     const payload = settleBlackjack(session);
-    if (isUpdate) return interaction.update(payload);
-    return interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    const bankruptNotice = payload._bankruptNotice;
+    delete payload._bankruptNotice;
+    if (isUpdate) await interaction.update(payload);
+    else await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    if (bankruptNotice) {
+      await interaction.channel?.send(bankruptNotice).catch(() => {});
+      if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+    }
+    return;
   }
 
   activeBlackjack.set(userId, session);
@@ -1547,6 +1664,39 @@ async function handleCasinoInteraction(interaction) {
     return true;
   }
 
+  // ===== ปุ่มเทหมดหน้าตัก (All-in) =====
+  if (action === "allin") {
+    const gameKey = parts[2];
+    const bal = getBalance(userId);
+    if (bal.galleons < MIN_BET) {
+      await interaction.reply({
+        content: `❌ เงินไม่พอ All-in เพื่อน! ต้องมีอย่างน้อย **${fmt(MIN_BET)} G** (ตอนนี้มี **${fmt(bal.galleons)} G**)`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    const allBet = bal.galleons;
+    if (gameKey === "slots") {
+      await runSlotsRound(interaction, allBet, { isUpdate: true, isAllIn: true });
+      return true;
+    }
+    if (gameKey === "bj") {
+      await startBlackjackRound(interaction, allBet, {
+        isUpdate: true,
+        isAllIn: true,
+      });
+      return true;
+    }
+    if (gameKey === "hilo") {
+      await interaction.update(
+        buildHiLoChoicePayload(userId, allBet, { isAllIn: true })
+      );
+      return true;
+    }
+    return false;
+  }
+
   // ===== เลือกชิปเดิมพัน (Slots / Blackjack / Hi-Lo) =====
   if (action === "bet") {
     const gameKey = parts[2];
@@ -1577,7 +1727,8 @@ async function handleCasinoInteraction(interaction) {
   // ===== แทงหน้าไฮโล =====
   if (action === "hilo") {
     const choice = parts[2];
-    const check = validateBet(parts[3]);
+    const isAllIn = parts[4] === "allin";
+    const check = validateBet(parts[3], { allowAllIn: isAllIn });
     if (!check.ok) {
       await interaction.reply({
         content: check.error,
@@ -1585,7 +1736,7 @@ async function handleCasinoInteraction(interaction) {
       });
       return true;
     }
-    await runHiLoRound(interaction, choice, check.bet);
+    await runHiLoRound(interaction, choice, check.bet, { isAllIn });
     return true;
   }
 
@@ -1603,6 +1754,16 @@ async function handleCasinoInteraction(interaction) {
       return true;
     }
 
+    const finalizeAndUpdate = async (settled) => {
+      const bankruptNotice = settled._bankruptNotice;
+      delete settled._bankruptNotice;
+      await interaction.update(settled);
+      if (bankruptNotice) {
+        await interaction.channel?.send(bankruptNotice).catch(() => {});
+        if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+      }
+    };
+
     if (move === "hit") {
       session.player.push(session.deck.pop());
       const score = scoreHand(session.player);
@@ -1612,7 +1773,7 @@ async function handleCasinoInteraction(interaction) {
             session.dealer.push(session.deck.pop());
           }
         }
-        await interaction.update(settleBlackjack(session));
+        await finalizeAndUpdate(settleBlackjack(session));
       } else {
         await interaction.update(buildBlackjackPayload(session));
       }
@@ -1623,7 +1784,7 @@ async function handleCasinoInteraction(interaction) {
       while (scoreHand(session.dealer) < 17) {
         session.dealer.push(session.deck.pop());
       }
-      await interaction.update(settleBlackjack(session));
+      await finalizeAndUpdate(settleBlackjack(session));
       return true;
     }
 
@@ -1650,7 +1811,7 @@ async function handleCasinoInteraction(interaction) {
           session.dealer.push(session.deck.pop());
         }
       }
-      await interaction.update(settleBlackjack(session));
+      await finalizeAndUpdate(settleBlackjack(session));
       return true;
     }
     return false;
