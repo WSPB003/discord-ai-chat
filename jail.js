@@ -7,6 +7,7 @@ const {
   ButtonStyle,
   EmbedBuilder,
   MessageFlags,
+  PermissionFlagsBits,
   StringSelectMenuBuilder,
 } = require("discord.js");
 const {
@@ -20,8 +21,10 @@ const {
 
 const ESCAPE_COOLDOWN_MS = 2 * 60 * 1000; // คูลดาวน์แหกคุก 2 นาที
 const ESCAPE_SUCCESS_CHANCE = 0.3; // โอกาสแหกคุกสำเร็จ 30%
-const ESCAPE_FAIL_EXTRA_MIN = 3; // แหกคุกพลาดเพิ่มโทษ +3 นาที
+const ESCAPE_FAIL_EXTRA_MIN = 15; // แหกคุกพลาดเพิ่มโทษ +15 นาที
 const ESCAPE_FAIL_EXTRA_BAIL = 150; // แหกคุกพลาดเพิ่มค่าประกัน +150 G
+
+const ADMIN_JAIL_COMMANDS = new Set(["!unjail", "!ปล่อยคุก", "!free"]);
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 const JAIL_BANNER_FILE = path.join(ASSETS_DIR, "jail-banner.png");
@@ -43,11 +46,23 @@ function fmt(n) {
 
 function formatDuration(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
+  if (hours > 0) {
+    return mins > 0 ? `${hours} ชม. ${mins} นาที` : `${hours} ชม.`;
+  }
   return mins > 0
     ? `${mins} นาที ${secs < 10 ? "0" : ""}${secs} วิ`
     : `${secs} วินาที`;
+}
+
+function formatMinutesLabel(minutes) {
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (hrs > 0 && mins > 0) return `${hrs} ชั่วโมง ${mins} นาที`;
+  if (hrs > 0) return `${hrs} ชั่วโมง`;
+  return `${mins} นาที`;
 }
 
 function buildJailBannerAttachment() {
@@ -68,8 +83,26 @@ function isJailCommand(content = "") {
     cmd === "!bail" ||
     cmd === "!ประกันตัว" ||
     cmd === "!escape" ||
-    cmd === "!แหกคุก"
+    cmd === "!แหกคุก" ||
+    ADMIN_JAIL_COMMANDS.has(cmd)
   );
+}
+
+function isAdminJailCommand(content = "") {
+  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
+  return ADMIN_JAIL_COMMANDS.has(cmd);
+}
+
+function isJailAdmin(message) {
+  if (message.guild?.ownerId === message.author.id) return true;
+  if (message.member?.permissions?.has(PermissionFlagsBits.Administrator)) {
+    return true;
+  }
+  const extraAdmins = (process.env.ADMIN_USER_IDS || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return extraAdmins.includes(message.author.id);
 }
 
 // ===== ตรวจสถานะติดคุก =====
@@ -191,7 +224,7 @@ async function postJailWarrant(client, userIds, { minutes, bailCost, reason }) {
       .setDescription(
         `👤 **นักโทษ:** ${mentions}\n` +
           `📜 **ข้อหา:** ${reason}\n` +
-          `⏳ **จำคุก:** **${minutes} นาที** | 💵 **ค่าประกันตัว:** **${fmt(bailCost)} G**/คน\n\n` +
+          `⏳ **จำคุก:** **${formatMinutesLabel(minutes)}** | 💵 **ค่าประกันตัว:** **${fmt(bailCost)} G**/คน\n\n` +
           "🔒 *ห้ามทำงาน / คาสิโน / ขุดแร่ / PvP จนกว่าจะพ้นโทษ, จ่ายประกันตัว, หรือแหกคุกสำเร็จ!*"
       )
       .setColor(0x2c3e50);
@@ -226,7 +259,7 @@ function buildJailPanelPayload() {
       "สถานกักกันพ่อมดแม่มดผู้ก่อคดีปล้นธนาคารกริงกอตส์หรือขโมยของเพื่อน!\n\n" +
         "• 🔒 **นักโทษที่กำลังติดคุก** จะถูกห้าม **ทำงาน / คาสิโน / ขุดแร่ / ลานประลอง PvP**\n" +
         "• 💵 **ประกันตัว (Bail):** ตัวเองหรือเพื่อนสามารถกดจ่ายเงินประกันตัวออกได้ทันที\n" +
-        "• 🔓 **แหกคุกอัซคาบัน:** วัดดวง **30%** หนีออกฟรีทันที! *(พลาดโดนผู้คุมวิญญาณจับ **เพิ่มโทษ +3 นาที** และค่าประกัน `+150 G` • คูลดาวน์ 2 นาที)*"
+        "• 🔓 **แหกคุกอัซคาบัน:** วัดดวง **30%** หนีออกฟรีทันที! *(พลาดโดนผู้คุมวิญญาณจับ **เพิ่มโทษ +15 นาที** และค่าประกัน `+150 G` • คูลดาวน์ 2 นาที)*"
     )
     .setColor(0x34495e);
 
@@ -429,8 +462,83 @@ async function processBailPayment(interaction, payerId, targetId) {
   };
 }
 
-// ===== คำสั่งพิมพ์ !jail / !คุก =====
+// ===== คำสั่งพิมพ์ !jail / !คุก / !unjail / !ปล่อยคุก (แอดมิน) =====
 async function handleJailCommand(message) {
+  const content = message.content.trim();
+  const args = content.split(/\s+/);
+  const cmd = args[0]?.toLowerCase();
+
+  if (ADMIN_JAIL_COMMANDS.has(cmd)) {
+    if (!isJailAdmin(message)) {
+      return message.reply(
+        "❌ เฉพาะแอดมินเท่านั้นที่ใช้คำสั่งปล่อยตัวนักโทษได้นะเพื่อน"
+      );
+    }
+
+    const arg1 = args[1]?.toLowerCase();
+    if (arg1 === "all" || arg1 === "ทั้งหมด") {
+      const prisoners = getAllActivePrisoners();
+      if (prisoners.length === 0) {
+        return message.reply("✅ ตอนนี้ไม่มีนักโทษค้างอยู่ในคุกเลยเพื่อน");
+      }
+      const stats = loadCrimeStats();
+      for (const p of prisoners) {
+        const u = getCrimeUser(stats, p.userId);
+        u.jailUntil = 0;
+        u.bailCost = 0;
+        u.jailReason = "";
+      }
+      saveCrimeStats(stats);
+
+      const jailChId = getJailChannelId();
+      if (jailChId && message.channelId !== jailChId) {
+        const jCh = await message.client.channels.fetch(jailChId).catch(() => null);
+        await jCh
+          ?.send(
+            `⚖️ แอดมิน <@${message.author.id}> ประกาศนิรโทษกรรมปล่อยนักโทษทั้งหมด **${prisoners.length} คน** ออกจากคุกอัซคาบันแล้ว!`
+          )
+          .catch(() => {});
+        if (onJailPublicEvent && jCh) onJailPublicEvent(jCh.id);
+      }
+      return message.reply(
+        `⚖️ ปล่อยตัวนักโทษทั้งหมด **${prisoners.length} คน** ออกจากคุกอัซคาบันเรียบร้อยแล้ว!`
+      );
+    }
+
+    const target = message.mentions.users.first();
+    if (!target) {
+      return message.reply(
+        "❓ วิธีใช้สำหรับแอดมิน:\n• `!unjail @เพื่อน` หรือ `!ปล่อยคุก @เพื่อน` — ปล่อยตัวนักโทษทันที\n• `!unjail all` — ปล่อยนักโทษทุกคนในคุก"
+      );
+    }
+
+    const st = getJailStatus(target.id);
+    if (!st.jailed) {
+      return message.reply(`✅ <@${target.id}> ไม่ได้ติดคุกอยู่แล้วเพื่อน`);
+    }
+
+    const stats = loadCrimeStats();
+    const u = getCrimeUser(stats, target.id);
+    u.jailUntil = 0;
+    u.bailCost = 0;
+    u.jailReason = "";
+    saveCrimeStats(stats);
+
+    const jailChId = getJailChannelId();
+    if (jailChId && message.channelId !== jailChId) {
+      const jCh = await message.client.channels.fetch(jailChId).catch(() => null);
+      await jCh
+        ?.send(
+          `⚖️ แอดมิน <@${message.author.id}> สั่งอภัยโทษปล่อยตัว <@${target.id}> ออกจากคุกอัซคาบันแล้ว!`
+        )
+        .catch(() => {});
+      if (onJailPublicEvent && jCh) onJailPublicEvent(jCh.id);
+    }
+    return message.reply(
+      `⚖️ ปลดล็อกปล่อยตัว <@${target.id}> ออกจากคุกอัซคาบันเรียบร้อยแล้ว!`
+    );
+  }
+
   return message.reply(buildJailPanelPayload());
 }
 
@@ -621,6 +729,8 @@ async function handleJailInteraction(interaction) {
 module.exports = {
   getJailChannelId,
   isJailCommand,
+  isAdminJailCommand,
+  formatMinutesLabel,
   getJailStatus,
   getAllActivePrisoners,
   formatJailBlockMessage,

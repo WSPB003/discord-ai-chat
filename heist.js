@@ -19,6 +19,7 @@ const {
 } = require("./storage");
 const { removeMoney } = require("./bank");
 const {
+  formatMinutesLabel,
   getJailStatus,
   sendToJail,
   sendGroupToJail,
@@ -104,7 +105,7 @@ const SOLO_HEISTS = {
     minLoot: 300,
     maxLoot: 600,
     fine: 200,
-    jailMinutes: 5,
+    jailMinutes: 60, // จำคุก 1 ชั่วโมง
     bailCost: 300,
     reason: "แอบบุกตู้นิรภัยชั้นตื้นของธนาคารกริงกอตส์",
     plans: [
@@ -120,7 +121,7 @@ const SOLO_HEISTS = {
     minLoot: 800,
     maxLoot: 1500,
     fine: 400,
-    jailMinutes: 10,
+    jailMinutes: 90, // จำคุก 1 ชั่วโมง 30 นาที
     bailCost: 600,
     reason: "เจาะตู้เซฟก็อบลินชั้นลึกของธนาคารกริงกอตส์",
     plans: [
@@ -136,7 +137,7 @@ const DRAGON_HEIST = {
   minLootPerPerson: 1200,
   maxLootPerPerson: 2500,
   finePerPerson: 500,
-  jailMinutes: 12,
+  jailMinutes: 120, // จำคุก 2 ชั่วโมง
   bailCost: 800,
   reason: "ร่วมแก๊งบุกปล้นห้องนิรภัยมังกรกริงกอตส์",
   chanceBySize: { 2: 0.45, 3: 0.55, 4: 0.65 },
@@ -150,10 +151,10 @@ function buildHeistPanelPayload() {
     .setTitle("🏦 แหล่งซ่องสุมแก๊งปล้นกริงกอตส์ | Gringotts Heist")
     .setDescription(
       "อยากรวยทางลัดก็เลือกแผนปล้นด้านล่างได้เลย! *(แต่ถ้าพลาดโดนมือปราบมารรวบส่งเข้า **⛓️ คุกอัซคาบัน** ทันที!)*\n\n" +
-        "• 🔦 **ตู้นิรภัยชั้นตื้น (เดี่ยว)** — โอกาส **65%** • ได้ `300–600 G` *(พลาดปรับ `200 G` + คุก `5 นาที`)*\n" +
-        "• 💣 **เจาะเซฟก็อบลิน (เดี่ยว)** — โอกาส **45%** • ได้ `800–1,500 G` *(พลาดปรับ `400 G` + คุก `10 นาที`)*\n" +
-        "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน)** — โอกาส **45–65%** • รับคนละ `1,200–2,500 G` *(พลาดปรับ `500 G` + คุกยกแก๊ง `12 นาที`!)*\n" +
-        `• 🥷 **ล้วงกระเป๋าเพื่อน** — โอกาส **50%** • ฉก \`10–20%\` สูงสุด \`600 G\` *(พลาดจ่ายเหยื่อ \`250 G\` + คุก \`6 นาที\`)*\n\n` +
+        "• 🔦 **ตู้นิรภัยชั้นตื้น (เดี่ยว)** — โอกาส **65%** • ได้ `300–600 G` *(พลาดปรับ `200 G` + คุก `1 ชม.`)*\n" +
+        "• 💣 **เจาะเซฟก็อบลิน (เดี่ยว)** — โอกาส **45%** • ได้ `800–1,500 G` *(พลาดปรับ `400 G` + คุก `1 ชม. 30 นาที`)*\n" +
+        "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน)** — โอกาส **45–65%** • รับคนละ `1,200–2,500 G` *(พลาดปรับ `500 G` + คุกยกแก๊ง `2 ชม.`!)*\n" +
+        `• 🥷 **ล้วงกระเป๋าเพื่อน** — โอกาส **50%** • ฉก \`10–20%\` สูงสุด \`600 G\` *(พลาดจ่ายเหยื่อ \`250 G\` + คุก \`1 ชม.\`)*\n\n` +
         "⏱️ *คูลดาวน์ปล้นธนาคาร **10 นาที** • คูลดาวน์ล้วงกระเป๋าเพื่อน **15 นาที** (มีโล่กันโดนปล้นซ้ำ 30 นาที)*"
     )
     .setColor(0xc0392b);
@@ -225,7 +226,7 @@ function buildGangLobbyPayload(lobby) {
     .setDescription(
       `💰 **เป้าหมาย:** กวาดทองคนละ **${fmt(DRAGON_HEIST.minLootPerPerson)}–${fmt(DRAGON_HEIST.maxLootPerPerson)} G**\n` +
         `🎯 **โอกาสสำเร็จตอนนี้:** **${count >= 2 ? `${chancePct}%` : "รอสมาชิกอย่างน้อย 2 คน"}** *(2 คน = 45% • 3 คน = 55% • 4 คน = 65%)*\n` +
-        `⛓️ **ถ้าพลาด:** เสียค่าปรับคนละ **${fmt(DRAGON_HEIST.finePerPerson)} G** + เข้าคุกอัซคาบันยกแก๊ง **${DRAGON_HEIST.jailMinutes} นาที**!\n\n` +
+        `⛓️ **ถ้าพลาด:** เสียค่าปรับคนละ **${fmt(DRAGON_HEIST.finePerPerson)} G** + เข้าคุกอัซคาบันยกแก๊ง **${formatMinutesLabel(DRAGON_HEIST.jailMinutes)}**!\n\n` +
         `🎭 **สมาชิกในแก๊ง:**\n${memberLines.join("\n")}\n\n` +
         "⏱️ *Lobby หมดอายุใน 2 นาที*"
     )
@@ -437,7 +438,7 @@ async function handleHeistInteraction(interaction) {
       saveCrimeStats(crimeStats);
 
       await sendToJail(interaction.client, userId, {
-        minutes: 6,
+        minutes: 60,
         bailCost: 350,
         reason: `พยายามล้วงกระเป๋าเพื่อนแล้วโดนจับได้คาหนังคาเขา`,
       });
@@ -450,7 +451,7 @@ async function handleHeistInteraction(interaction) {
             .setDescription(
               `<@${targetUser.id}> รู้ตัวทันและร่ายคาถาจับมัดส่งมือปราบมาร!\n` +
                 `💸 โดนยึดค่าทำขวัญให้เหยื่อ: **-${fmt(paid)} G** *(คงเหลือ **${fmt(thiefEco.galleons)} G**)*\n` +
-                `⛓️ ถูกส่งเข้า **คุกอัซคาบัน 6 นาที** *(ค่าประกันตัว **350 G**)*`
+                `⛓️ ถูกส่งเข้า **คุกอัซคาบัน 1 ชั่วโมง** *(ค่าประกันตัว **350 G**)*`
             )
             .setColor(0xe74c3c),
         ],
@@ -459,7 +460,7 @@ async function handleHeistInteraction(interaction) {
 
       await interaction.channel
         ?.send(
-          `🚨⛓️ <@${userId}> แอบล้วงกระเป๋า <@${targetUser.id}> แต่พลาดโดนจับได้! โดนปรับจ่ายค่าทำขวัญ **${fmt(paid)} G** และโดนส่งเข้าคุกอัซคาบัน **6 นาที**!`
+          `🚨⛓️ <@${userId}> แอบล้วงกระเป๋า <@${targetUser.id}> แต่พลาดโดนจับได้! โดนปรับจ่ายค่าทำขวัญ **${fmt(paid)} G** และโดนส่งเข้าคุกอัซคาบัน **1 ชั่วโมง**!`
         )
         .catch(() => {});
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
@@ -509,7 +510,7 @@ async function handleHeistInteraction(interaction) {
           .setDescription(
             "เลือกเพื่อนที่ต้องการแอบล้วงกระเป๋าด้านล่าง:\n" +
               `• โอกาสสำเร็จ **50%**: ฉกเงิน **10–20%** *(สูงสุด **600 G**)*\n` +
-              `• พลาด **50%**: เสียค่าทำขวัญให้เหยื่อ **250 G** + เข้าคุกอัซคาบัน **6 นาที**\n` +
+              `• พลาด **50%**: เสียค่าทำขวัญให้เหยื่อ **250 G** + เข้าคุกอัซคาบัน **1 ชั่วโมง**\n` +
               `• 🛡️ เป้าหมายต้องมีเงินอย่างน้อย **${fmt(ROB_MIN_TARGET_GOLD)} G** และไม่ได้ติดโล่คุ้มครอง`
           )
           .setColor(0xe67e22),
@@ -547,7 +548,7 @@ async function handleHeistInteraction(interaction) {
       .setTitle(`${heist.title} — เลือกวิธีบุก!`)
       .setDescription(
         `🎯 โอกาสสำเร็จ: **${Math.round(heist.successChance * 100)}%** | 💰 รางวัล: **${fmt(heist.minLoot)}–${fmt(heist.maxLoot)} G**\n` +
-          `⛓️ ถ้าพลาด: ปรับ **${fmt(heist.fine)} G** + เข้าคุกอัซคาบัน **${heist.jailMinutes} นาที** *(ประกันตัว **${fmt(heist.bailCost)} G**)*\n\n` +
+          `⛓️ ถ้าพลาด: ปรับ **${fmt(heist.fine)} G** + เข้าคุกอัซคาบัน **${formatMinutesLabel(heist.jailMinutes)}** *(ประกันตัว **${fmt(heist.bailCost)} G**)*\n\n` +
           "เลือกวิธีบุกเข้าไปในตู้นิรภัยด้านล่าง:"
       )
       .setColor(0xc0392b);
@@ -660,7 +661,7 @@ async function handleHeistInteraction(interaction) {
             .setDescription(
               `สัญญาณเตือนภัยดังลั่นตอนคุณใช้แผน **${plan.label}**! ก็อบลินล้อมจับส่งกระทรวงเวทมนตร์ทันที!\n\n` +
                 `💸 โดนปรับ: **-${fmt(fineRes.removed)} G** *(คงเหลือ **${fmt(fineRes.galleons)} G**)*\n` +
-                `⛓️ โทษจำคุก: **${heist.jailMinutes} นาที** *(ค่าประกันตัว **${fmt(heist.bailCost)} G**)*`
+                `⛓️ โทษจำคุก: **${formatMinutesLabel(heist.jailMinutes)}** *(ค่าประกันตัว **${fmt(heist.bailCost)} G**)*`
             )
             .setColor(0xe74c3c),
         ],
@@ -669,7 +670,7 @@ async function handleHeistInteraction(interaction) {
 
       await interaction.channel
         ?.send(
-          `🚨⛓️ <@${userId}> บุก **${heist.title}** ไม่สำเร็จ! โดนปรับ **${fmt(fineRes.removed)} G** และโดนส่งเข้าคุกอัซคาบัน **${heist.jailMinutes} นาที**!`
+          `🚨⛓️ <@${userId}> บุก **${heist.title}** ไม่สำเร็จ! โดนปรับ **${fmt(fineRes.removed)} G** และโดนส่งเข้าคุกอัซคาบัน **${formatMinutesLabel(heist.jailMinutes)}**!`
         )
         .catch(() => {});
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
@@ -972,7 +973,7 @@ async function handleHeistInteraction(interaction) {
               .setDescription(
                 `มังกรพ่นไฟดักทางหนีจนมือปราบมารบุกจับได้ครบทั้ง ${memberIds.length} คน!\n\n` +
                   `${fineLines.join("\n")}\n\n` +
-                  `⛓️ **ทุกคนถูกส่งเข้าคุกอัซคาบัน ${DRAGON_HEIST.jailMinutes} นาที** *(ค่าประกันตัวคนละ **${fmt(DRAGON_HEIST.bailCost)} G**)*`
+                  `⛓️ **ทุกคนถูกส่งเข้าคุกอัซคาบัน ${formatMinutesLabel(DRAGON_HEIST.jailMinutes)}** *(ค่าประกันตัวคนละ **${fmt(DRAGON_HEIST.bailCost)} G**)*`
               )
               .setColor(0xe74c3c),
           ],

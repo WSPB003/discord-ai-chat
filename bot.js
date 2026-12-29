@@ -68,6 +68,7 @@ const {
 } = require("./mining");
 const {
   isJailCommand,
+  isAdminJailCommand,
   getJailStatus,
   formatJailBlockMessage,
   buildJailPanelPayload,
@@ -1013,9 +1014,10 @@ client.on(Events.MessageCreate, async (message) => {
     }
   };
 
-  // จัดการระบบคุกอัซคาบัน (!jail / !คุก / !bail / !แหกคุก) แยกห้องตาม JAIL_CHANNEL_ID
+  // จัดการระบบคุกอัซคาบัน (!jail / !คุก / !bail / !แหกคุก และคำสั่งแอดมิน !unjail / !ปล่อยคุก ใช้ได้ทุกห้อง)
   if (isJailCommand(message.content)) {
-    if (jailChannelId && message.channelId !== jailChannelId) {
+    const isAdminCmd = isAdminJailCommand(message.content);
+    if (!isAdminCmd && jailChannelId && message.channelId !== jailChannelId) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
       if (
         !targetChannelId ||
