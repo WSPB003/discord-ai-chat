@@ -14,6 +14,7 @@ const {
 } = require("./pvp");
 const {
   isShopCommand,
+  isAdminMoneyCommand,
   buildShopPanelPayload,
   handleShopCommand,
   handleShopInteraction,
@@ -620,8 +621,10 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   // จัดการร้านค้าตรอกไดแอกอน & ธนาคารกริงกอตส์ แยกห้องตาม SHOP_CHANNEL_ID
+  // (คำสั่งแอดมิน !addmoney / !add / !removemoney / !setmoney ใช้ได้ทุกห้อง)
   if (isShopCommand(message.content)) {
-    if (shopChannelId && message.channelId !== shopChannelId) {
+    const isAdminCmd = isAdminMoneyCommand(message.content);
+    if (!isAdminCmd && shopChannelId && message.channelId !== shopChannelId) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
       if (
         !targetChannelId ||

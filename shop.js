@@ -5,6 +5,7 @@ const {
   EmbedBuilder,
   MessageFlags,
   ModalBuilder,
+  PermissionFlagsBits,
   StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -21,6 +22,14 @@ const MAX_LOAN = 1000;
 const DAILY_REWARD = 200;
 const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
+const ADMIN_MONEY_COMMANDS = new Set([
+  "!addmoney",
+  "!add",
+  "!removemoney",
+  "!remove",
+  "!setmoney",
+]);
+
 const SHOP_COMMANDS = new Set([
   "!shop",
   "!bal",
@@ -31,6 +40,7 @@ const SHOP_COMMANDS = new Set([
   "!pay",
   "!loan",
   "!repay",
+  ...ADMIN_MONEY_COMMANDS,
 ]);
 
 const SHOP_ITEMS = {
@@ -122,6 +132,23 @@ const SHOP_ITEMS = {
 function isShopCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
   return SHOP_COMMANDS.has(cmd);
+}
+
+function isAdminMoneyCommand(content = "") {
+  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
+  return ADMIN_MONEY_COMMANDS.has(cmd);
+}
+
+function isMoneyAdmin(message) {
+  if (message.guild?.ownerId === message.author.id) return true;
+  if (message.member?.permissions?.has(PermissionFlagsBits.Administrator)) {
+    return true;
+  }
+  const extraAdmins = (process.env.ADMIN_USER_IDS || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return extraAdmins.includes(message.author.id);
 }
 
 function getMaxStamina(debt = 0) {
@@ -717,6 +744,65 @@ async function handleShopCommand(message) {
     );
   }
 
+  if (cmd === "!addmoney" || cmd === "!add" || cmd === "!removemoney" || cmd === "!remove" || cmd === "!setmoney") {
+    if (!isMoneyAdmin(message)) {
+      return message.reply(
+        "❌ แอดมินเท่านั้นที่ใช้คำสั่งเสกเงินได้นะเพื่อน อย่าเนียน"
+      );
+    }
+
+    const mentionedTarget = message.mentions.users.first();
+    const target = mentionedTarget || message.author;
+    if (target.bot) {
+      return message.reply("❌ เสกเงินให้บอทไม่ได้เพื่อน");
+    }
+
+    const numericArg = content
+      .replace(/<@!?\d+>/g, "")
+      .trim()
+      .split(/\s+/)[1];
+    const amount = parseInt(numericArg, 10);
+
+    if (cmd === "!setmoney") {
+      if (Number.isNaN(amount) || amount < 0) {
+        return message.reply("❓ วิธีใช้: `!setmoney [@เพื่อน] <จำนวนเงิน>` (เช่น `!setmoney @บอย 2000`)");
+      }
+      const data = loadEconomy();
+      const targetUser = getEconomyUser(data, target.id);
+      targetUser.galleons = amount;
+      saveEconomy(data);
+      return message.reply(
+        `👑 ตั้งยอดเงินของ <@${target.id}> เป็น **${targetUser.galleons} G** เรียบร้อย!`
+      );
+    }
+
+    if (Number.isNaN(amount) || amount <= 0) {
+      const usage =
+        cmd === "!removemoney" || cmd === "!remove"
+          ? "`!removemoney [@เพื่อน] <จำนวนเงิน>` (เช่น `!removemoney @บอย 500`)"
+          : "`!addmoney [@เพื่อน] <จำนวนเงิน>` หรือ `!add [@เพื่อน] <จำนวนเงิน>` (เช่น `!add @บอย 1000`)";
+      return message.reply(`❓ วิธีใช้: ${usage}`);
+    }
+
+    const data = loadEconomy();
+    const targetUser = getEconomyUser(data, target.id);
+
+    if (cmd === "!removemoney" || cmd === "!remove") {
+      const removed = Math.min(targetUser.galleons, amount);
+      targetUser.galleons = Math.max(0, targetUser.galleons - amount);
+      saveEconomy(data);
+      return message.reply(
+        `💸 หักเงิน <@${target.id}> ออก **-${removed} G** เรียบร้อย! (คงเหลือ **${targetUser.galleons} G**)`
+      );
+    }
+
+    targetUser.galleons += amount;
+    saveEconomy(data);
+    return message.reply(
+      `👑 เสกเงิน **+${amount} G** ให้ <@${target.id}> เรียบร้อย! (ยอดรวม **${targetUser.galleons} G**)`
+    );
+  }
+
   if (cmd === "!shop") {
     return message.reply(buildShopPanelPayload());
   }
@@ -1027,6 +1113,7 @@ module.exports = {
   MAX_LOAN,
   SHOP_ITEMS,
   isShopCommand,
+  isAdminMoneyCommand,
   buildShopPanelPayload,
   handleShopCommand,
   handleShopInteraction,
