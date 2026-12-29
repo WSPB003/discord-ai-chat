@@ -14,11 +14,17 @@ const {
 } = require("./pvp");
 const {
   isShopCommand,
-  isAdminMoneyCommand,
   buildShopPanelPayload,
   handleShopCommand,
   handleShopInteraction,
 } = require("./shop");
+const {
+  isBankCommand,
+  isAdminMoneyCommand,
+  buildBankPanelPayload,
+  handleBankCommand,
+  handleBankInteraction,
+} = require("./bank");
 const { DATA_DIR, loadPanels, savePanels } = require("./storage");
 
 function loadAIKeys() {
@@ -544,7 +550,8 @@ client.once(Events.ClientReady, async (readyClient) => {
     type: ActivityType.Custom,
   });
 
-  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP และห้อง Shop (ไม่โพสต์ซ้ำซ้อนตอนรีสตาร์ต)
+  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop และ Bank (ถ้าตั้ง BANK_CHANNEL_ID แยกไว้)
+  const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
   await syncPanelMessage(
     readyClient,
     process.env.PVP_CHANNEL_ID?.trim(),
@@ -555,8 +562,16 @@ client.once(Events.ClientReady, async (readyClient) => {
     readyClient,
     getShopChannelId(),
     "shop",
-    buildShopPanelPayload()
+    buildShopPanelPayload({ includeBankButtons: !bankChannelId })
   );
+  if (bankChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      bankChannelId,
+      "bank",
+      buildBankPanelPayload()
+    );
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -565,8 +580,9 @@ client.on(Events.MessageCreate, async (message) => {
   const trimmedLower = message.content.trim().toLowerCase();
   const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
   const shopChannelId = getShopChannelId();
+  const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
 
-  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
+  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop / Bank เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
   if (trimmedLower === "!menu" || trimmedLower === "!panel") {
     if (pvpChannelId && message.channelId === pvpChannelId) {
       await syncPanelMessage(
@@ -583,7 +599,17 @@ client.on(Events.MessageCreate, async (message) => {
         client,
         shopChannelId,
         "shop",
-        buildShopPanelPayload(),
+        buildShopPanelPayload({ includeBankButtons: !bankChannelId }),
+        { forceRepost: true }
+      );
+      return;
+    }
+    if (bankChannelId && message.channelId === bankChannelId) {
+      await syncPanelMessage(
+        client,
+        bankChannelId,
+        "bank",
+        buildBankPanelPayload(),
         { forceRepost: true }
       );
       return;
@@ -597,14 +623,17 @@ client.on(Events.MessageCreate, async (message) => {
     const allowedInThisChannel =
       !pvpChannelId ||
       message.channelId === pvpChannelId ||
-      (isStatsCheck && shopChannelId && message.channelId === shopChannelId);
+      (isStatsCheck &&
+        ((shopChannelId && message.channelId === shopChannelId) ||
+          (bankChannelId && message.channelId === bankChannelId)));
 
     if (!allowedInThisChannel) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
       if (
         !targetChannelId ||
         message.channelId === targetChannelId ||
-        message.channelId === shopChannelId
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId
       ) {
         await message.reply({
           content: `จะตีกันไปห้อง <#${pvpChannelId}> นู่นเพื่อน`,
@@ -620,19 +649,50 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // จัดการร้านค้าตรอกไดแอกอน & ธนาคารกริงกอตส์ แยกห้องตาม SHOP_CHANNEL_ID
-  // (คำสั่งแอดมิน !addmoney / !add / !removemoney / !setmoney ใช้ได้ทุกห้อง)
-  if (isShopCommand(message.content)) {
+  // จัดการระบบเงิน & ธนาคารกริงกอตส์ (bank.js)
+  // ถ้าตั้ง BANK_CHANNEL_ID จะล็อกไว้ห้องธนาคาร ถ้าไม่ตั้งจะใช้ห้อง SHOP_CHANNEL_ID
+  // (คำสั่งแอดมิน !addmoney / !add / !removemoney / !remove / !setmoney ใช้ได้ทุกห้อง)
+  if (isBankCommand(message.content)) {
     const isAdminCmd = isAdminMoneyCommand(message.content);
-    if (!isAdminCmd && shopChannelId && message.channelId !== shopChannelId) {
+    const activeBankChannelId = bankChannelId || shopChannelId;
+    if (
+      !isAdminCmd &&
+      activeBankChannelId &&
+      message.channelId !== activeBankChannelId
+    ) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
       if (
         !targetChannelId ||
         message.channelId === targetChannelId ||
-        message.channelId === pvpChannelId
+        message.channelId === pvpChannelId ||
+        message.channelId === shopChannelId
       ) {
         await message.reply({
-          content: `เรื่องเงินกับร้านค้าไปห้อง <#${shopChannelId}> นู่นเพื่อน`,
+          content: `เรื่องเงินกับธนาคารไปห้อง <#${activeBankChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleBankCommand(message).catch((err) => {
+      console.error("[Bank Command Error]", err);
+    });
+    return;
+  }
+
+  // จัดการร้านค้าตรอกไดแอกอน & กระเป๋า (shop.js) แยกห้องตาม SHOP_CHANNEL_ID
+  if (isShopCommand(message.content)) {
+    if (shopChannelId && message.channelId !== shopChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === bankChannelId
+      ) {
+        await message.reply({
+          content: `จะซื้อของหรือเปิดกระเป๋าไปห้อง <#${shopChannelId}> นู่นเพื่อน`,
           allowedMentions: SAFE_ALLOWED_MENTIONS,
         });
       }
@@ -733,6 +793,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
   try {
     const handledDuel = await handleDuelInteraction(interaction);
     if (handledDuel) return;
+    const handledBank = await handleBankInteraction(interaction);
+    if (handledBank) return;
     await handleShopInteraction(interaction);
   } catch (err) {
     console.error("[Interaction Error]", err);

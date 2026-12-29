@@ -4,44 +4,17 @@ const {
   ButtonStyle,
   EmbedBuilder,
   MessageFlags,
-  ModalBuilder,
-  PermissionFlagsBits,
   StringSelectMenuBuilder,
-  TextInputBuilder,
-  TextInputStyle,
-  UserSelectMenuBuilder,
 } = require("discord.js");
+const { loadEconomy, saveEconomy, getEconomyUser } = require("./storage");
 const {
   START_GALLEONS,
-  loadEconomy,
-  saveEconomy,
-  getEconomyUser,
-} = require("./storage");
+  MAX_LOAN,
+  DAILY_REWARD,
+  getMaxStamina,
+} = require("./bank");
 
-const MAX_LOAN = 1000;
-const DAILY_REWARD = 200;
-const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-
-const ADMIN_MONEY_COMMANDS = new Set([
-  "!addmoney",
-  "!add",
-  "!removemoney",
-  "!remove",
-  "!setmoney",
-]);
-
-const SHOP_COMMANDS = new Set([
-  "!shop",
-  "!bal",
-  "!daily",
-  "!bag",
-  "!equip",
-  "!sell",
-  "!pay",
-  "!loan",
-  "!repay",
-  ...ADMIN_MONEY_COMMANDS,
-]);
+const SHOP_COMMANDS = new Set(["!shop", "!bag", "!equip", "!sell"]);
 
 const SHOP_ITEMS = {
   // ===== ไม้กายสิทธิ์ (type: 'wand') =====
@@ -134,38 +107,21 @@ function isShopCommand(content = "") {
   return SHOP_COMMANDS.has(cmd);
 }
 
-function isAdminMoneyCommand(content = "") {
-  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
-  return ADMIN_MONEY_COMMANDS.has(cmd);
-}
-
-function isMoneyAdmin(message) {
-  if (message.guild?.ownerId === message.author.id) return true;
-  if (message.member?.permissions?.has(PermissionFlagsBits.Administrator)) {
-    return true;
-  }
-  const extraAdmins = (process.env.ADMIN_USER_IDS || "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter(Boolean);
-  return extraAdmins.includes(message.author.id);
-}
-
-function getMaxStamina(debt = 0) {
-  const clampedDebt = Math.max(0, Math.min(MAX_LOAN, Number(debt) || 0));
-  const penalty = (clampedDebt / MAX_LOAN) * 50; // กู้เต็ม 1,000 G -> ลด 50%
-  return Math.round(100 - penalty); // ต่ำสุด 50, สูงสุด 100
-}
-
-// ===== เมนูปุ่มกดประจำห้องร้านค้า & ธนาคารกริงกอตส์ =====
-function buildShopPanelPayload() {
+// ===== เมนูปุ่มกดประจำห้องร้านค้า (ถ้ายังไม่ได้แยกห้องธนาคาร จะมีปุ่มธนาคารติดไว้ด้วยครบ) =====
+function buildShopPanelPayload({ includeBankButtons = true } = {}) {
   const embed = new EmbedBuilder()
-    .setTitle("🦉 ตรอกไดแอกอน & ธนาคารกริงกอตส์")
+    .setTitle(
+      includeBankButtons
+        ? "🦉 ตรอกไดแอกอน & ธนาคารกริงกอตส์"
+        : "🦉 ร้านค้าตรอกไดแอกอน & ตรอกน็อกเทิร์น"
+    )
     .setDescription(
       "กดปุ่มด้านล่างได้เลย ไม่ต้องจำคำสั่ง!\n" +
         `• ทุกคนเริ่มต้นมีเงิน **${START_GALLEONS} G** และกดรับเงินรายวันได้ **+${DAILY_REWARD} G** ทุก 24 ชม.\n` +
         "• ซื้อไม้กายสิทธิ์ (ใส่ถาวร), น้ำยา (กดใช้ฟรีในลานประลอง), และม้วนคาถาต้องห้าม\n" +
-        `• ร้อนเงินกู้กริงกอตส์ได้สูงสุด **${MAX_LOAN} G** *(ยิ่งกู้เยอะ แรงเริ่มประลองยิ่งลด เต็ม 1,000 G เหลือ 50%)*\n\n` +
+        (includeBankButtons
+          ? `• ร้อนเงินกู้กริงกอตส์ได้สูงสุด **${MAX_LOAN} G** *(ยิ่งกู้เยอะ แรงเริ่มประลองยิ่งลด เต็ม 1,000 G เหลือ 50%)*\n\n`
+          : "\n") +
         "*(ถ้าเมนูเลื่อนขึ้นไปไกล พิมพ์ `!menu` เพื่อเรียกเมนูใหม่ด้านล่างได้)*"
     )
     .setColor(0xf1c40f);
@@ -180,9 +136,16 @@ function buildShopPanelPayload() {
       .setCustomId("shop:menu:bag")
       .setLabel("กระเป๋า / ใส่ไม้ / ขาย")
       .setEmoji("🎒")
-      .setStyle(ButtonStyle.Secondary),
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  if (!includeBankButtons) {
+    return { embeds: [embed], components: [row1] };
+  }
+
+  row1.addComponents(
     new ButtonBuilder()
-      .setCustomId("shop:menu:daily")
+      .setCustomId("bank:menu:daily")
       .setLabel(`รับเงินรายวัน (+${DAILY_REWARD} G)`)
       .setEmoji("🎁")
       .setStyle(ButtonStyle.Success)
@@ -190,17 +153,17 @@ function buildShopPanelPayload() {
 
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId("shop:menu:bal")
+      .setCustomId("bank:menu:bal")
       .setLabel("เช็กเงิน & หนี้")
       .setEmoji("💰")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
-      .setCustomId("shop:menu:bank")
+      .setCustomId("bank:menu:loan_panel")
       .setLabel("ธนาคารกู้ / คืนหนี้")
       .setEmoji("🏦")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
-      .setCustomId("shop:menu:pay")
+      .setCustomId("bank:menu:pay")
       .setLabel("โอนเงินให้เพื่อน")
       .setEmoji("🤝")
       .setStyle(ButtonStyle.Primary)
@@ -356,113 +319,6 @@ function buildBagView(userId, displayName, notice = "") {
   return { embeds: [embed], components };
 }
 
-// ===== มุมมองธนาคารกริงกอตส์ กู้/คืนหนี้ แบบปุ่มกด (Ephemeral) =====
-function buildBankView(userId, notice = "") {
-  const data = loadEconomy();
-  const user = getEconomyUser(data, userId);
-  saveEconomy(data);
-
-  const canBorrow = MAX_LOAN - user.debt;
-  const maxSt = getMaxStamina(user.debt);
-  const header = notice ? `${notice}\n\n` : "";
-
-  const embed = new EmbedBuilder()
-    .setTitle("🏦 ธนาคารกริงกอตส์ — กู้เงิน & ชำระหนี้")
-    .setDescription(
-      `${header}💰 เงินที่มีตอนนี้: **${user.galleons} G**\n` +
-        `🏦 หนี้สะสม: **${user.debt}/${MAX_LOAN} G** *(กู้เพิ่มได้อีก **${canBorrow} G**)*\n` +
-        `💧 เพดานแรงในลานประลอง: **${maxSt}/100**\n\n` +
-        "⚠️ *ยิ่งกู้เยอะ แรงเริ่มประลองยิ่งลดลง (กู้เต็ม 1,000 G เหลือ 50/100) คืนหนี้แล้วแรงจะกลับมาเต็มทันที*"
-    )
-    .setColor(0xe67e22);
-
-  const loanRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("shop:loan:200")
-      .setLabel("กู้ +200 G")
-      .setEmoji("💵")
-      .setStyle(ButtonStyle.Danger)
-      .setDisabled(canBorrow < 200),
-    new ButtonBuilder()
-      .setCustomId("shop:loan:500")
-      .setLabel("กู้ +500 G")
-      .setEmoji("💵")
-      .setStyle(ButtonStyle.Danger)
-      .setDisabled(canBorrow < 500),
-    new ButtonBuilder()
-      .setCustomId("shop:loan:max")
-      .setLabel(`กู้เต็มวงเงิน (+${canBorrow} G)`)
-      .setEmoji("🔥")
-      .setStyle(ButtonStyle.Danger)
-      .setDisabled(canBorrow <= 0),
-    new ButtonBuilder()
-      .setCustomId("shop:loan:modal")
-      .setLabel("ระบุยอดกู้เอง...")
-      .setEmoji("✏️")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(canBorrow <= 0)
-  );
-
-  const repayAllAmount = Math.min(user.debt, user.galleons);
-  const repayRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("shop:repay:200")
-      .setLabel("คืน 200 G")
-      .setEmoji("✅")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(user.debt <= 0 || user.galleons < Math.min(200, user.debt)),
-    new ButtonBuilder()
-      .setCustomId("shop:repay:500")
-      .setLabel("คืน 500 G")
-      .setEmoji("✅")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(user.debt <= 0 || user.galleons < Math.min(500, user.debt)),
-    new ButtonBuilder()
-      .setCustomId("shop:repay:all")
-      .setLabel(`คืนทั้งหมด (${repayAllAmount} G)`)
-      .setEmoji("💎")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(repayAllAmount <= 0),
-    new ButtonBuilder()
-      .setCustomId("shop:repay:modal")
-      .setLabel("ระบุยอดคืนเอง...")
-      .setEmoji("✏️")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(user.debt <= 0 || user.galleons <= 0)
-  );
-
-  return { embeds: [embed], components: [loanRow, repayRow] };
-}
-
-// ===== ฟังก์ชันดำเนินการร่วม (ใช้ได้ทั้งปุ่มและคำสั่งพิมพ์) =====
-function processDaily(userId) {
-  const data = loadEconomy();
-  const user = getEconomyUser(data, userId);
-  const diff = Date.now() - user.lastDaily;
-
-  if (diff < DAILY_COOLDOWN_MS) {
-    const remainingMs = DAILY_COOLDOWN_MS - diff;
-    const hoursLeft = Math.floor(remainingMs / (60 * 60 * 1000));
-    const minsLeft = Math.ceil(
-      (remainingMs % (60 * 60 * 1000)) / (60 * 1000)
-    );
-    const timeText =
-      hoursLeft > 0 ? `${hoursLeft} ชม. ${minsLeft} นาที` : `${minsLeft} นาที`;
-    return {
-      ok: false,
-      message: `⏳ รับเงินรายวันไปแล้วเพื่อน อย่ารีบ รออีก **${timeText}**`,
-    };
-  }
-
-  user.galleons += DAILY_REWARD;
-  user.lastDaily = Date.now();
-  saveEconomy(data);
-  return {
-    ok: true,
-    message: `🎁 รับเงินรายวันสำเร็จ! ได้ไป **+${DAILY_REWARD} G** (ยอดรวม **${user.galleons} G**)`,
-  };
-}
-
 function processPurchase(userId, itemKey) {
   const item = SHOP_ITEMS[itemKey];
   if (!item) return { ok: false, message: "❌ ไม่พบสินค้านี้" };
@@ -500,135 +356,11 @@ function processPurchase(userId, itemKey) {
   };
 }
 
-function processLoan(userId, rawAmount) {
-  const data = loadEconomy();
-  const user = getEconomyUser(data, userId);
-  const canBorrow = MAX_LOAN - user.debt;
-
-  if (canBorrow <= 0) {
-    return {
-      ok: false,
-      message: `❌ กู้เต็มวงเงิน **${MAX_LOAN} G** แล้วเพื่อน คืนหนี้ก่อนนะ`,
-    };
-  }
-
-  const amount = rawAmount === "max" ? canBorrow : parseInt(rawAmount, 10);
-  if (Number.isNaN(amount) || amount <= 0) {
-    return { ok: false, message: "❌ กรุณาระบุจำนวนเงินกู้ที่เป็นตัวเลขมากกว่า 0" };
-  }
-  if (amount > canBorrow) {
-    return {
-      ok: false,
-      message: `❌ กู้เกินวงเงินเพื่อน ตอนนี้กู้เพิ่มได้สูงสุด **${canBorrow} G**`,
-    };
-  }
-
-  user.debt += amount;
-  user.galleons += amount;
-  saveEconomy(data);
-
-  const newMaxSt = getMaxStamina(user.debt);
-  return {
-    ok: true,
-    amount,
-    user,
-    newMaxSt,
-    message: `🏦 กู้เงิน **+${amount} G** สำเร็จ! (แรงเริ่มประลองตอนนี้เหลือ **${newMaxSt}/100**)`,
-  };
-}
-
-function processRepay(userId, rawArg) {
-  const data = loadEconomy();
-  const user = getEconomyUser(data, userId);
-
-  if (user.debt <= 0) {
-    return {
-      ok: false,
-      message: "✅ ไม่มีหนี้ค้างกับกริงกอตส์สักแดงเดียว แรงเต็ม **100/100**!",
-    };
-  }
-
-  let amount =
-    rawArg === "all"
-      ? Math.min(user.debt, user.galleons)
-      : parseInt(rawArg, 10);
-
-  if (Number.isNaN(amount) || amount <= 0) {
-    return { ok: false, message: "❌ กรุณาระบุจำนวนเงินคืนที่เป็นตัวเลขมากกว่า 0" };
-  }
-  if (amount > user.debt) amount = user.debt;
-  if (user.galleons < amount) {
-    return {
-      ok: false,
-      message: `❌ เงินไม่พอคืนหนี้เพื่อน ตอนนี้มีอยู่ **${user.galleons} G**`,
-    };
-  }
-
-  user.galleons -= amount;
-  user.debt -= amount;
-  saveEconomy(data);
-
-  const newMaxSt = getMaxStamina(user.debt);
-  return {
-    ok: true,
-    amount,
-    user,
-    newMaxSt,
-    message: `✅ ชำระหนี้ **${amount} G** เรียบร้อย! (แรงเริ่มประลองฟื้นเป็น **${newMaxSt}/100**)`,
-  };
-}
-
-function processTransfer(senderId, targetId, amount) {
-  if (Number.isNaN(amount) || amount <= 0) {
-    return { ok: false, message: "❌ กรุณาใส่จำนวนเงินเป็นตัวเลขมากกว่า 0" };
-  }
-  if (senderId === targetId) {
-    return { ok: false, message: "❌ โอนเงินให้ตัวเองเพื่ออะไรวะเพื่อน" };
-  }
-
-  const data = loadEconomy();
-  const sender = getEconomyUser(data, senderId);
-  if (sender.galleons < amount) {
-    return {
-      ok: false,
-      message: `❌ เงินไม่พอโอนเพื่อน ตอนนี้มีอยู่ **${sender.galleons} G**`,
-    };
-  }
-
-  const receiver = getEconomyUser(data, targetId);
-  sender.galleons -= amount;
-  receiver.galleons += amount;
-  saveEconomy(data);
-
-  return {
-    ok: true,
-    senderGalleons: sender.galleons,
-    message: `🤝 <@${senderId}> โอน **${amount} G** ให้ <@${targetId}> เรียบร้อย!`,
-  };
-}
-
-// ===== คำสั่งพิมพ์ (ยังรองรับครบเหมือนเดิม เผื่อคนถนัดพิมพ์) =====
+// ===== คำสั่งพิมพ์ของร้านค้า (!shop / !bag / !equip / !sell) =====
 async function handleShopCommand(message) {
   const content = message.content.trim();
   const args = content.split(/\s+/);
   const cmd = args[0]?.toLowerCase();
-
-  if (cmd === "!bal") {
-    const data = loadEconomy();
-    const target = message.mentions.users.first() || message.author;
-    const targetUser = getEconomyUser(data, target.id);
-    saveEconomy(data);
-    const maxSt = getMaxStamina(targetUser.debt);
-    return message.reply(
-      `💰 <@${target.id}> มีเงิน **${targetUser.galleons} G**\n` +
-        `🏦 หนี้กริงกอตส์: **${targetUser.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มประลอง: **${maxSt}/100**`
-    );
-  }
-
-  if (cmd === "!daily") {
-    const res = processDaily(message.author.id);
-    return message.reply(res.message);
-  }
 
   if (cmd === "!bag") {
     const displayName =
@@ -697,247 +429,44 @@ async function handleShopCommand(message) {
     );
   }
 
-  if (cmd === "!pay") {
-    const target = message.mentions.users.first();
-    const numericArg = content
-      .replace(/<@!?\d+>/g, "")
-      .trim()
-      .split(/\s+/)[1];
-    const amount = parseInt(numericArg, 10);
-
-    if (!target || target.bot) {
-      return message.reply(
-        "❓ กดปุ่ม **🤝 โอนเงินให้เพื่อน** ด้านบนได้เลย หรือพิมพ์ `!pay @เพื่อน <จำนวนเงิน>`"
-      );
-    }
-    const res = processTransfer(message.author.id, target.id, amount);
-    if (!res.ok) return message.reply(res.message);
-    return message.reply(
-      `${res.message} (คงเหลือ **${res.senderGalleons} G**)`
-    );
-  }
-
-  if (cmd === "!loan") {
-    const res = processLoan(message.author.id, args[1]);
-    if (!res.ok) return message.reply(res.message);
-    return message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle("🏦 กู้เงินจากธนาคารกริงกอตส์สำเร็จ!")
-          .setDescription(
-            `ได้รับเงินเพิ่ม: **+${res.amount} G** (ยอดเงินรวม **${res.user.galleons} G**)\n` +
-              `หนี้สะสมปัจจุบัน: **${res.user.debt}/${MAX_LOAN} G**\n` +
-              `⚠️ **ผลกระทบ:** เพดานแรงใน \`!duel\` ของมึงลดเหลือ **${res.newMaxSt}/100**`
-          )
-          .setColor(0xe67e22),
-      ],
-    });
-  }
-
-  if (cmd === "!repay") {
-    const res = processRepay(message.author.id, args[1]?.toLowerCase());
-    if (!res.ok) return message.reply(res.message);
-    return message.reply(
-      `✅ ชำระหนี้ **${res.amount} G** เรียบร้อย!\n` +
-        `💰 เงินคงเหลือ: **${res.user.galleons} G** | 🏦 หนี้คงเหลือ: **${res.user.debt}/${MAX_LOAN} G**\n` +
-        `💧 เพดานแรงใน \`!duel\` ฟื้นกลับมาเป็น **${res.newMaxSt}/100**!`
-    );
-  }
-
-  if (cmd === "!addmoney" || cmd === "!add" || cmd === "!removemoney" || cmd === "!remove" || cmd === "!setmoney") {
-    if (!isMoneyAdmin(message)) {
-      return message.reply(
-        "❌ แอดมินเท่านั้นที่ใช้คำสั่งเสกเงินได้นะเพื่อน อย่าเนียน"
-      );
-    }
-
-    const mentionedTarget = message.mentions.users.first();
-    const target = mentionedTarget || message.author;
-    if (target.bot) {
-      return message.reply("❌ เสกเงินให้บอทไม่ได้เพื่อน");
-    }
-
-    const numericArg = content
-      .replace(/<@!?\d+>/g, "")
-      .trim()
-      .split(/\s+/)[1];
-    const amount = parseInt(numericArg, 10);
-
-    if (cmd === "!setmoney") {
-      if (Number.isNaN(amount) || amount < 0) {
-        return message.reply("❓ วิธีใช้: `!setmoney [@เพื่อน] <จำนวนเงิน>` (เช่น `!setmoney @บอย 2000`)");
-      }
-      const data = loadEconomy();
-      const targetUser = getEconomyUser(data, target.id);
-      targetUser.galleons = amount;
-      saveEconomy(data);
-      return message.reply(
-        `👑 ตั้งยอดเงินของ <@${target.id}> เป็น **${targetUser.galleons} G** เรียบร้อย!`
-      );
-    }
-
-    if (Number.isNaN(amount) || amount <= 0) {
-      const usage =
-        cmd === "!removemoney" || cmd === "!remove"
-          ? "`!removemoney [@เพื่อน] <จำนวนเงิน>` (เช่น `!removemoney @บอย 500`)"
-          : "`!addmoney [@เพื่อน] <จำนวนเงิน>` หรือ `!add [@เพื่อน] <จำนวนเงิน>` (เช่น `!add @บอย 1000`)";
-      return message.reply(`❓ วิธีใช้: ${usage}`);
-    }
-
-    const data = loadEconomy();
-    const targetUser = getEconomyUser(data, target.id);
-
-    if (cmd === "!removemoney" || cmd === "!remove") {
-      const removed = Math.min(targetUser.galleons, amount);
-      targetUser.galleons = Math.max(0, targetUser.galleons - amount);
-      saveEconomy(data);
-      return message.reply(
-        `💸 หักเงิน <@${target.id}> ออก **-${removed} G** เรียบร้อย! (คงเหลือ **${targetUser.galleons} G**)`
-      );
-    }
-
-    targetUser.galleons += amount;
-    saveEconomy(data);
-    return message.reply(
-      `👑 เสกเงิน **+${amount} G** ให้ <@${target.id}> เรียบร้อย! (ยอดรวม **${targetUser.galleons} G**)`
-    );
-  }
-
   if (cmd === "!shop") {
-    return message.reply(buildShopPanelPayload());
+    const hasDedicatedBank = Boolean(process.env.BANK_CHANNEL_ID?.trim());
+    return message.reply(
+      buildShopPanelPayload({ includeBankButtons: !hasDedicatedBank })
+    );
   }
 }
 
-// ===== จัดการปุ่มกด / เมนูเลือก / ป๊อปอัป (Modal) ทั้งหมดของร้านค้า =====
+// ===== จัดการปุ่มกดและเมนูเลือกของร้านค้า & กระเป๋า =====
 async function handleShopInteraction(interaction) {
-  // 1. ปุ่มกดบน Panel และปุ่มธนาคาร
-  if (interaction.isButton() && interaction.customId.startsWith("shop:")) {
-    const parts = interaction.customId.split(":");
-    const group = parts[1];
-    const action = parts[2];
-
-    if (group === "menu") {
-      if (action === "buy") {
-        await interaction.reply({
-          ...buildPersonalShopView(interaction.user.id),
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-
-      if (action === "bag") {
-        const displayName =
-          interaction.member?.displayName ||
-          interaction.user.displayName ||
-          interaction.user.username;
-        await interaction.reply({
-          ...buildBagView(interaction.user.id, displayName),
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-
-      if (action === "daily") {
-        const res = processDaily(interaction.user.id);
-        await interaction.reply({
-          content: res.message,
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-
-      if (action === "bal") {
-        const data = loadEconomy();
-        const user = getEconomyUser(data, interaction.user.id);
-        saveEconomy(data);
-        const maxSt = getMaxStamina(user.debt);
-        await interaction.reply({
-          content:
-            `💰 เงินของคุณ: **${user.galleons} G**\n` +
-            `🏦 หนี้กริงกอตส์: **${user.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มประลอง: **${maxSt}/100**`,
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-
-      if (action === "bank") {
-        await interaction.reply({
-          ...buildBankView(interaction.user.id),
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-
-      if (action === "pay") {
-        const row = new ActionRowBuilder().addComponents(
-          new UserSelectMenuBuilder()
-            .setCustomId("shop:pay_user")
-            .setPlaceholder("เลือกเพื่อนที่จะโอนเงินให้...")
-            .setMinValues(1)
-            .setMaxValues(1)
-        );
-        await interaction.reply({
-          content: "🤝 เลือกเพื่อนที่ต้องการโอนเงินให้จากเมนูด้านล่างเลย:",
-          components: [row],
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-    }
-
-    // ปุ่มกู้เงิน
-    if (group === "loan") {
-      if (action === "modal") {
-        const modal = new ModalBuilder()
-          .setCustomId("shop:modal:loan")
-          .setTitle("กู้เงินธนาคารกริงกอตส์");
-        const input = new TextInputBuilder()
-          .setCustomId("amount")
-          .setLabel("จำนวนเงินที่ต้องการกู้ (G)")
-          .setPlaceholder("เช่น 300")
-          .setStyle(TextInputStyle.Short)
-          .setRequired(true);
-        modal.addComponents(new ActionRowBuilder().addComponents(input));
-        await interaction.showModal(modal);
-        return true;
-      }
-
-      const res = processLoan(interaction.user.id, action);
-      await interaction.update(buildBankView(interaction.user.id, res.message));
+  if (interaction.isButton()) {
+    if (interaction.customId === "shop:menu:buy") {
+      await interaction.reply({
+        ...buildPersonalShopView(interaction.user.id),
+        flags: MessageFlags.Ephemeral,
+      });
       return true;
     }
 
-    // ปุ่มคืนหนี้
-    if (group === "repay") {
-      if (action === "modal") {
-        const modal = new ModalBuilder()
-          .setCustomId("shop:modal:repay")
-          .setTitle("ชำระหนี้ธนาคารกริงกอตส์");
-        const input = new TextInputBuilder()
-          .setCustomId("amount")
-          .setLabel("จำนวนเงินที่ต้องการคืน (G หรือ all)")
-          .setPlaceholder("เช่น 300 หรือ all")
-          .setStyle(TextInputStyle.Short)
-          .setRequired(true);
-        modal.addComponents(new ActionRowBuilder().addComponents(input));
-        await interaction.showModal(modal);
-        return true;
-      }
-
-      const res = processRepay(interaction.user.id, action);
-      await interaction.update(buildBankView(interaction.user.id, res.message));
+    if (interaction.customId === "shop:menu:bag") {
+      const displayName =
+        interaction.member?.displayName ||
+        interaction.user.displayName ||
+        interaction.user.username;
+      await interaction.reply({
+        ...buildBagView(interaction.user.id, displayName),
+        flags: MessageFlags.Ephemeral,
+      });
       return true;
     }
   }
 
-  // 2. เมนูเลือกสินค้า / ใส่ไม้ / ขายของ
   if (
     interaction.isStringSelectMenu() &&
     interaction.customId.startsWith("shop:")
   ) {
     if (interaction.customId === "shop:panel_buy") {
-      const itemKey = interaction.values[0];
-      const res = processPurchase(interaction.user.id, itemKey);
+      const res = processPurchase(interaction.user.id, interaction.values[0]);
       await interaction.update(
         buildPersonalShopView(interaction.user.id, res.message)
       );
@@ -1022,100 +551,13 @@ async function handleShopInteraction(interaction) {
     }
   }
 
-  // 3. เมนูเลือกเพื่อนที่จะโอนเงิน -> เปิด Modal ใส่จำนวนเงิน
-  if (
-    interaction.isUserSelectMenu() &&
-    interaction.customId === "shop:pay_user"
-  ) {
-    const target = interaction.users.first();
-    if (!target || target.bot || target.id === interaction.user.id) {
-      await interaction.reply({
-        content: "❌ เลือกโอนให้ตัวเองหรือบอทไม่ได้นะเพื่อน เลือกคนอื่นดิ๊",
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
-    }
-
-    const targetName = (
-      interaction.members.first()?.displayName ||
-      target.displayName ||
-      target.username
-    ).slice(0, 22);
-
-    const modal = new ModalBuilder()
-      .setCustomId(`shop:modal:pay:${target.id}`)
-      .setTitle(`โอนเงินให้ ${targetName}`);
-    const input = new TextInputBuilder()
-      .setCustomId("amount")
-      .setLabel("จำนวนเงินที่ต้องการโอน (G)")
-      .setPlaceholder("เช่น 200")
-      .setStyle(TextInputStyle.Short)
-      .setRequired(true);
-    modal.addComponents(new ActionRowBuilder().addComponents(input));
-    await interaction.showModal(modal);
-    return true;
-  }
-
-  // 4. ส่งค่าจาก Modal (กู้เงิน / คืนหนี้ / โอนเงิน)
-  if (
-    interaction.isModalSubmit() &&
-    interaction.customId.startsWith("shop:modal:")
-  ) {
-    const parts = interaction.customId.split(":");
-    const modalType = parts[2];
-    const rawValue = interaction.fields.getTextInputValue("amount").trim();
-
-    if (modalType === "loan") {
-      const res = processLoan(interaction.user.id, rawValue);
-      await interaction.reply({
-        ...buildBankView(interaction.user.id, res.message),
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
-    }
-
-    if (modalType === "repay") {
-      const res = processRepay(interaction.user.id, rawValue.toLowerCase());
-      await interaction.reply({
-        ...buildBankView(interaction.user.id, res.message),
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
-    }
-
-    if (modalType === "pay") {
-      const targetId = parts[3];
-      const amount = parseInt(rawValue, 10);
-      const res = processTransfer(interaction.user.id, targetId, amount);
-      if (!res.ok) {
-        await interaction.reply({
-          content: res.message,
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-
-      // แจ้งโอนสำเร็จในห้องให้เพื่อนเห็น + แจ้งยอดคงเหลือส่วนตัว
-      await interaction.channel?.send(res.message).catch(() => {});
-      await interaction.reply({
-        content: `✅ โอนเรียบร้อย! เงินคงเหลือของคุณ: **${res.senderGalleons} G**`,
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
-    }
-  }
-
   return false;
 }
 
 module.exports = {
-  START_GALLEONS,
-  MAX_LOAN,
   SHOP_ITEMS,
   isShopCommand,
-  isAdminMoneyCommand,
   buildShopPanelPayload,
   handleShopCommand,
   handleShopInteraction,
-  getMaxStamina,
 };

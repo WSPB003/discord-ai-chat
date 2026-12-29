@@ -6,7 +6,8 @@ const {
   MessageFlags,
   UserSelectMenuBuilder,
 } = require("discord.js");
-const { MAX_LOAN, SHOP_ITEMS, getMaxStamina } = require("./shop");
+const { SHOP_ITEMS } = require("./shop");
+const { MAX_LOAN, getMaxStamina, addMoney } = require("./bank");
 const {
   loadPvpStats,
   savePvpStats,
@@ -192,13 +193,10 @@ function recordDuelResult(winnerId, loserId) {
   loserStats.streak = 0;
   savePvpStats(pvpStats);
 
-  const economy = loadEconomy();
-  const winnerEco = getEconomyUser(economy, winnerId);
-  winnerEco.galleons += WIN_REWARD;
-  saveEconomy(economy);
+  const newGalleons = addMoney(winnerId, WIN_REWARD);
 
   return {
-    winner: { ...winnerStats, galleons: winnerEco.galleons },
+    winner: { ...winnerStats, galleons: newGalleons },
     loser: loserStats,
   };
 }
