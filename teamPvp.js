@@ -28,6 +28,7 @@ const {
   drawRandomSpells,
   rollTurnEvent,
   createPlayer,
+  makeBar,
   formatStatuses,
   formatHandGuide,
   formatLogBlock,
@@ -309,7 +310,7 @@ async function createTeamLobby({ channel, replyMessage = null, host, hostName })
   }
 }
 
-// ===== UI สนามประลองทีม (กระชับ อ่านง่าย ตาใครเด่นชัดเจน) =====
+// ===== UI สนามประลองทีม (กระชับ อ่านง่าย ตาใครเด่นชัดเจน พร้อมหลอดเลือด/แรงแบบ 1v1) =====
 function formatTeamField(team, currentTurnId, targetId) {
   return team
     .map((p) => {
@@ -321,7 +322,8 @@ function formatTeamField(team, currentTurnId, targetId) {
       const status = formatStatuses(p);
       return (
         `${marker}**${p.name}**${status}\n` +
-        `❤️ **${p.hp}** | 💧 **${p.stamina}**/${p.maxStamina}`
+        `❤️ **${p.hp}**/100 ${makeBar(p.hp, 100, "🟩")}\n` +
+        `💧 **${p.stamina}**/${p.maxStamina} ${makeBar(p.stamina, p.maxStamina, "🟦")}`
       );
     })
     .join("\n");

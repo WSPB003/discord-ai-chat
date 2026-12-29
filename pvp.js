@@ -333,10 +333,13 @@ function randInt(min, max) {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
-function makeBar(current, max, fillEmoji) {
-  if (max <= 0) return "⬜".repeat(10);
-  const filled = Math.max(0, Math.min(10, Math.round((current / max) * 10)));
-  return fillEmoji.repeat(filled) + "⬜".repeat(10 - filled);
+function makeBar(current, max, fillEmoji, length = 7) {
+  if (max <= 0) return "⬜".repeat(length);
+  const filled = Math.max(
+    0,
+    Math.min(length, Math.round((current / max) * length))
+  );
+  return fillEmoji.repeat(filled) + "⬜".repeat(length - filled);
 }
 
 // สุ่มคาถาขึ้นมือ 3 ใบ (ไม่ซ้ำกันในเทิร์นเดียว)
