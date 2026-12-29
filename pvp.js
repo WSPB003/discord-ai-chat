@@ -21,7 +21,7 @@ const PENDING_TIMEOUT_MS = 60_000;
 const TURN_TIMEOUT_MS = 6_000; // 6 วินาทีถ้าไม่กดระบบจะเลือกคาถาให้เอง
 const MAX_MISSED_TURNS = 2; // ไม่กดครบ 2 ตา ตัดสินให้คนเลือดเยอะกว่าชนะทันที
 const WIN_REWARD = 200;
-const LOSE_PENALTY = 200; // คนแพ้เสียเงิน 200 G (หักไม่ให้ติดลบ)
+const LOSE_PENALTY = 100; // คนแพ้เสียเงิน 100 G (หักไม่ให้ติดลบ)
 
 const activeDuels = new Map();
 const pendingDuels = new Map();
