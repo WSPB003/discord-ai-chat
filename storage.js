@@ -311,6 +311,46 @@ function getCrimeUser(stats, userId) {
   return u;
 }
 
+// ===== Admin Reset Helpers (ไม่ลบ panels.json เพื่อไม่ให้แผงปุ่มกดทุกห้องพัง) =====
+function resetAllPlayerData({ includeStats = true } = {}) {
+  saveEconomy({});
+  if (includeStats) {
+    savePvpStats({});
+    saveWorkStats({});
+    saveCasinoStats({});
+    saveMiningStats({});
+    saveCrimeStats({});
+  }
+}
+
+function resetUserData(userId, { includeStats = true } = {}) {
+  const eco = loadEconomy();
+  delete eco[userId];
+  saveEconomy(eco);
+
+  if (includeStats) {
+    const pvp = loadPvpStats();
+    delete pvp[userId];
+    savePvpStats(pvp);
+
+    const work = loadWorkStats();
+    delete work[userId];
+    saveWorkStats(work);
+
+    const casino = loadCasinoStats();
+    delete casino[userId];
+    saveCasinoStats(casino);
+
+    const mining = loadMiningStats();
+    delete mining[userId];
+    saveMiningStats(mining);
+
+    const crime = loadCrimeStats();
+    delete crime[userId];
+    saveCrimeStats(crime);
+  }
+}
+
 // ===== UI Panels Message IDs (data/panels.json) =====
 function loadPanels() {
   return readJsonSafe(PANELS_FILE);
@@ -348,6 +388,8 @@ module.exports = {
   loadCrimeStats,
   saveCrimeStats,
   getCrimeUser,
+  resetAllPlayerData,
+  resetUserData,
   loadPanels,
   savePanels,
 };

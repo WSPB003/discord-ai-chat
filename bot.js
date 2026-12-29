@@ -1,10 +1,15 @@
 require("dotenv").config();
 const {
+  ActionRowBuilder,
   ActivityType,
+  ButtonBuilder,
+  ButtonStyle,
   Client,
+  EmbedBuilder,
   Events,
   GatewayIntentBits,
   MessageFlags,
+  PermissionFlagsBits,
 } = require("discord.js");
 const {
   isDuelCommand,
@@ -89,7 +94,29 @@ const {
   hasActiveHeistLobbyInChannel,
   cleanupHeistOnShutdown,
 } = require("./heist");
-const { DATA_DIR, loadPanels, savePanels } = require("./storage");
+const {
+  DATA_DIR,
+  START_GALLEONS,
+  loadPanels,
+  savePanels,
+  resetAllPlayerData,
+  resetUserData,
+} = require("./storage");
+
+function isServerAdmin(message) {
+  if (message.guild?.ownerId === message.author.id) return true;
+  if (message.member?.permissions?.has(PermissionFlagsBits.Administrator)) {
+    return true;
+  }
+  const extraAdmins = (process.env.ADMIN_USER_IDS || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return extraAdmins.includes(message.author.id);
+}
+
+const pendingAdminResets = new Map(); // resetId -> { adminId, mode, timeout }
+let adminResetSeq = 1;
 
 function loadAIKeys() {
   const candidates = [
@@ -831,6 +858,101 @@ client.on(Events.MessageCreate, async (message) => {
   const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
   const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
 
+  // ===== คำสั่งแอดมินรีเซ็ตเงิน/ของ/ข้อมูลทั้งหมดก่อนเปิดเซิร์ฟจริง (!resetall / !reseteco / !resetuser) =====
+  const firstWord = trimmedLower.split(/\s+/)[0];
+  if (
+    firstWord === "!resetall" ||
+    firstWord === "!reseteco" ||
+    firstWord === "!resetuser"
+  ) {
+    if (!isServerAdmin(message)) {
+      await message.reply({
+        content: "❌ เฉพาะแอดมินเท่านั้นที่ใช้คำสั่งรีเซ็ตข้อมูลได้นะเพื่อน",
+        allowedMentions: SAFE_ALLOWED_MENTIONS,
+      });
+      return;
+    }
+
+    if (firstWord === "!resetuser") {
+      const target = message.mentions.users.first();
+      if (!target || target.bot) {
+        await message.reply({
+          content: "❓ วิธีใช้: `!resetuser @เพื่อน` — รีเซ็ตเงิน ของในคลัง ที่ขุด และสถิติของคนนั้นกลับเป็นค่าเริ่มต้น",
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+        return;
+      }
+      resetUserData(target.id, { includeStats: true });
+      await message.reply({
+        content: `🧹 รีเซ็ตข้อมูลของ <@${target.id}> เรียบร้อยแล้ว! *(เงินกลับเป็น **${START_GALLEONS} G**, คลัง/อัญมณี/ตีบวก/ที่ขุด/สถิติ/คุก เคลียร์ใหม่หมด)*`,
+        allowedMentions: SAFE_ALLOWED_MENTIONS,
+      });
+      return;
+    }
+
+    const mode = firstWord === "!reseteco" ? "eco" : "all";
+    const resetId = `${Date.now()}_${adminResetSeq++}`;
+    const desc =
+      mode === "all"
+        ? "⚠️ **ยืนยันการรีเซ็ตข้อมูลผู้เล่นทุกคนทั้งเซิร์ฟเวอร์?**\n\n" +
+          `• 💰 เงินทุกคนจะกลับเป็น **${START_GALLEONS} G** และล้างหนี้ทั้งหมด\n` +
+          "• 📦 ล้างไม้กายสิทธิ์, น้ำยา, ม้วนคาถา, ของพิเศษ, อัญมณี, ระดับตีบวก, และที่ขุดแร่\n" +
+          "• 📊 ล้างสถิติ PvP / ทำงาน / คาสิโน / เหมือง / อาชญากร และปล่อยคุกทั้งหมด\n" +
+          "• ✅ *(แผงปุ่มกดทุกห้องยังคงอยู่เหมือนเดิม ไม่หาย)*\n\n" +
+          "⏱️ *ปุ่มยืนยันหมดอายุใน 30 วินาที*"
+        : "⚠️ **ยืนยันการรีเซ็ตเฉพาะเงินและของในคลังของทุกคนทั้งเซิร์ฟเวอร์?**\n\n" +
+          `• 💰 เงินทุกคนจะกลับเป็น **${START_GALLEONS} G** และล้างหนี้ทั้งหมด\n` +
+          "• 📦 ล้างไม้กายสิทธิ์, น้ำยา, ม้วนคาถา, ของพิเศษ, อัญมณี และระดับตีบวก\n" +
+          "• ✅ *(สถิติ PvP / เลเวลงาน / คาสิโน ยังคงเก็บไว้เหมือนเดิม)*\n\n" +
+          "⏱️ *ปุ่มยืนยันหมดอายุใน 30 วินาที*";
+
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`admin:reset:confirm:${resetId}`)
+        .setLabel(mode === "all" ? "ยืนยันรีเซ็ตทั้งหมดทั้งเซิร์ฟ!" : "ยืนยันรีเซ็ตเงินและของทั้งหมด!")
+        .setEmoji("⚠️")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId(`admin:reset:cancel:${resetId}`)
+        .setLabel("ยกเลิก")
+        .setEmoji("❌")
+        .setStyle(ButtonStyle.Secondary)
+    );
+
+    const sent = await message.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setTitle("🧹 ยืนยันการรีเซ็ตข้อมูล (Admin)")
+          .setDescription(desc)
+          .setColor(0xe74c3c),
+      ],
+      components: [row],
+      allowedMentions: SAFE_ALLOWED_MENTIONS,
+    });
+
+    const timeout = setTimeout(async () => {
+      if (!pendingAdminResets.delete(resetId)) return;
+      await sent
+        .edit({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("⌛ ยกเลิกการรีเซ็ตอัตโนมัติ (หมดเวลา 30 วินาที)")
+              .setColor(0x95a5a6),
+          ],
+          components: [],
+        })
+        .catch(() => {});
+    }, 30_000);
+    timeout.unref?.();
+
+    pendingAdminResets.set(resetId, {
+      adminId: message.author.id,
+      mode,
+      timeout,
+    });
+    return;
+  }
+
   // พิมพ์ !menu หรือ !panel ในห้องต่างๆ เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
   if (trimmedLower === "!menu" || trimmedLower === "!panel") {
     if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -1424,6 +1546,67 @@ client.on(Events.MessageCreate, async (message) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
+    // จัดการปุ่มยืนยันรีเซ็ตข้อมูลของแอดมิน (admin:reset:confirm / cancel)
+    if (
+      interaction.isButton() &&
+      interaction.customId.startsWith("admin:reset:")
+    ) {
+      const parts = interaction.customId.split(":");
+      const action = parts[2];
+      const resetId = parts[3];
+      const pending = pendingAdminResets.get(resetId);
+
+      if (!pending) {
+        await interaction.reply({
+          content: "⌛ คำสั่งรีเซ็ตนี้หมดเวลาหรือถูกดำเนินการไปแล้ว",
+          flags: MessageFlags.Ephemeral,
+        });
+        return;
+      }
+      if (interaction.user.id !== pending.adminId) {
+        await interaction.reply({
+          content: "❌ เฉพาะแอดมินคนที่พิมพ์คำสั่งเท่านั้นที่กดยืนยันได้",
+          flags: MessageFlags.Ephemeral,
+        });
+        return;
+      }
+
+      clearTimeout(pending.timeout);
+      pendingAdminResets.delete(resetId);
+
+      if (action === "cancel") {
+        await interaction.update({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("❌ ยกเลิกการรีเซ็ตข้อมูลแล้ว")
+              .setDescription("ไม่มีข้อมูลใดถูกเปลี่ยนแปลง")
+              .setColor(0x95a5a6),
+          ],
+          components: [],
+        });
+        return;
+      }
+
+      if (action === "confirm") {
+        const includeStats = pending.mode === "all";
+        resetAllPlayerData({ includeStats });
+        await interaction.update({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("✅ รีเซ็ตข้อมูลทั้งเซิร์ฟเวอร์เรียบร้อยแล้ว!")
+              .setDescription(
+                includeStats
+                  ? `🧹 ล้าง **เงิน, ของในคลัง, อัญมณี, ตีบวกไม้, ที่ขุดแร่, คุก และสถิติทั้งหมด** เรียบร้อย!\nทุกคนเริ่มต้นใหม่ที่ **${START_GALLEONS} G** พร้อมเปิดใช้งานจริงแล้ว!`
+                  : `🧹 ล้าง **เงิน, หนี้, ของในคลัง, อัญมณี และระดับตีบวกไม้** ของทุกคนเรียบร้อย!\nทุกคนเริ่มต้นใหม่ที่ **${START_GALLEONS} G**`
+              )
+              .setColor(0x2ecc71),
+          ],
+          components: [],
+        });
+        return;
+      }
+    }
+
     // ล็อกปุ่มมินิเกมต่างๆ หากผู้ใช้กำลังติดคุกอัซคาบัน (ยังอนุญาตให้เช็กสถิติ, ธนาคาร, คลัง, และจัดการในคุกได้)
     const cid = interaction.customId || "";
     const isReadOnlyAllowedInJail =
