@@ -257,7 +257,12 @@ function buildBetPickerPayload(gameKey, userId) {
       .setLabel("กรอกยอดเดิมพันเอง...")
       .setEmoji("✏️")
       .setStyle(ButtonStyle.Secondary)
-      .setDisabled(bal.galleons < MIN_BET)
+      .setDisabled(bal.galleons < MIN_BET),
+    new ButtonBuilder()
+      .setCustomId("casino:exit")
+      .setLabel("จบเกม")
+      .setEmoji("🚪")
+      .setStyle(ButtonStyle.Danger)
   );
 
   return { embeds: [embed], components: [chipRow, customRow] };
@@ -406,7 +411,12 @@ async function runSlotsRound(interaction, bet, { isUpdate = false } = {}) {
       .setCustomId("casino:menu:slots_switch")
       .setLabel("เปลี่ยนเดิมพัน")
       .setEmoji("💵")
-      .setStyle(ButtonStyle.Secondary)
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("casino:exit")
+      .setLabel("จบเกม")
+      .setEmoji("🚪")
+      .setStyle(ButtonStyle.Danger)
   );
 
   const payload = { content: "", embeds: [embed], components: [row] };
@@ -478,7 +488,12 @@ function buildHiLoChoicePayload(userId, bet) {
       .setCustomId("casino:menu:hilo_switch")
       .setLabel("เปลี่ยนยอดเดิมพัน")
       .setEmoji("💵")
-      .setStyle(ButtonStyle.Secondary)
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("casino:exit")
+      .setLabel("จบเกม")
+      .setEmoji("🚪")
+      .setStyle(ButtonStyle.Danger)
   );
 
   return { content: "", embeds: [embed], components: [row1, row2] };
@@ -589,7 +604,12 @@ async function runHiLoRound(interaction, choice, bet) {
       .setCustomId("casino:menu:hilo_switch")
       .setLabel("เปลี่ยนยอดเดิมพัน")
       .setEmoji("💵")
-      .setStyle(ButtonStyle.Secondary)
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("casino:exit")
+      .setLabel("จบเกม")
+      .setEmoji("🚪")
+      .setStyle(ButtonStyle.Danger)
   );
 
   await interaction.update({ content: "", embeds: [embed], components: [row1, row2] });
@@ -717,7 +737,12 @@ function buildBlackjackPayload(session, { finished = false, resultText = "", new
       .setCustomId("casino:menu:bj_switch")
       .setLabel("เปลี่ยนเดิมพัน")
       .setEmoji("💵")
-      .setStyle(ButtonStyle.Secondary)
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("casino:exit")
+      .setLabel("จบเกม")
+      .setEmoji("🚪")
+      .setStyle(ButtonStyle.Danger)
   );
   return { content: "", embeds: [embed], components: [row] };
 }
@@ -1098,6 +1123,17 @@ async function handleCasinoInteraction(interaction) {
       return true;
     }
     return false;
+  }
+
+  // ===== ปุ่มจบเกม / ลุกจากโต๊ะ =====
+  if (action === "exit") {
+    const bal = getBalance(userId);
+    await interaction.update({
+      content: `🚪 จบเกมลุกจากโต๊ะเรียบร้อย! *(ยอดเงินคงเหลือตอนนี้: **${fmt(bal.galleons)} G**)*`,
+      embeds: [],
+      components: [],
+    });
+    return true;
   }
 
   // ===== สถิติ & อันดับ =====
