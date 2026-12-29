@@ -19,7 +19,7 @@ const {
 const { addMoney, removeMoney } = require("./bank");
 const { SHOP_ITEMS } = require("./shop");
 
-const WORK_COOLDOWN_MS = 15 * 60 * 1000; // คูลดาวน์ 15 นาที
+const WORK_COOLDOWN_MS = 10 * 60 * 1000; // คูลดาวน์ 10 นาที
 const SESSION_TTL_MS = 2 * 60 * 1000; // มินิเกมหมดอายุใน 2 นาทีถ้าไม่กด
 
 const ASSETS_DIR = path.join(__dirname, "assets");
@@ -411,7 +411,7 @@ function buildWorkPanelPayload() {
         `• 🦉 **ส่งจดหมายนกฮูก** (\`100–160 G\` • มีลุ้นทิปพิเศษ)\n` +
         `• 🧪 **ปรุงยาให้ศาสตราจารย์** (\`160–250 G\` • วัดดวง / พลาดเสีย \`40 G\`)\n` +
         `• 🐉 **ล่าสมบัติป่าต้องห้าม** (\`180–300 G\` • ลุ้นไอเทมแรร์ 📦 / พลาดเสีย \`60 G\`)\n\n` +
-        "⏱️ *คูลดาวน์ 15 นาที/รอบ • ยิ่งขยันทำงาน ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
+        "⏱️ *คูลดาวน์ 10 นาที/รอบ • ยิ่งขยันทำงาน ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
     )
     .setColor(0x8e44ad);
 
@@ -711,7 +711,7 @@ async function handleWorkInteraction(interaction) {
         `${picked.correct ? scenario.successText : scenario.failText}\n\n` +
           `${payText}${dropText}\n` +
           `${xpLine}\n` +
-          `⏱️ คูลดาวน์: **15 นาที**`
+          `⏱️ คูลดาวน์: **10 นาที**`
       )
       .setColor(picked.correct ? 0x2ecc71 : 0xe74c3c);
 
