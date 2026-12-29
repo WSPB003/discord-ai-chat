@@ -9,6 +9,7 @@ const DATA_DIR =
 const PVP_STATS_FILE = path.join(DATA_DIR, "pvp-stats.json");
 const ECONOMY_FILE = path.join(DATA_DIR, "economy.json");
 const WORK_STATS_FILE = path.join(DATA_DIR, "work-stats.json");
+const CASINO_STATS_FILE = path.join(DATA_DIR, "casino-stats.json");
 const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
 function ensureDataDir() {
@@ -196,6 +197,38 @@ function getWorkUser(stats, userId) {
   return u;
 }
 
+// ===== Casino Stats (data/casino-stats.json) =====
+function loadCasinoStats() {
+  return readJsonSafe(CASINO_STATS_FILE);
+}
+
+function saveCasinoStats(stats) {
+  writeJsonAtomic(CASINO_STATS_FILE, stats);
+}
+
+function getCasinoUser(stats, userId) {
+  if (!stats[userId] || typeof stats[userId] !== "object") {
+    stats[userId] = {
+      games: 0,
+      wins: 0,
+      losses: 0,
+      wagered: 0,
+      netProfit: 0,
+      biggestWin: 0,
+      jackpots: 0,
+    };
+  }
+  const u = stats[userId];
+  if (typeof u.games !== "number") u.games = 0;
+  if (typeof u.wins !== "number") u.wins = 0;
+  if (typeof u.losses !== "number") u.losses = 0;
+  if (typeof u.wagered !== "number") u.wagered = 0;
+  if (typeof u.netProfit !== "number") u.netProfit = 0;
+  if (typeof u.biggestWin !== "number") u.biggestWin = 0;
+  if (typeof u.jackpots !== "number") u.jackpots = 0;
+  return u;
+}
+
 // ===== UI Panels Message IDs (data/panels.json) =====
 function loadPanels() {
   return readJsonSafe(PANELS_FILE);
@@ -210,6 +243,7 @@ module.exports = {
   PVP_STATS_FILE,
   ECONOMY_FILE,
   WORK_STATS_FILE,
+  CASINO_STATS_FILE,
   PANELS_FILE,
   START_GALLEONS,
   loadPvpStats,
@@ -221,6 +255,9 @@ module.exports = {
   loadWorkStats,
   saveWorkStats,
   getWorkUser,
+  loadCasinoStats,
+  saveCasinoStats,
+  getCasinoUser,
   loadPanels,
   savePanels,
 };

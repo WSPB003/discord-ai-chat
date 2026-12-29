@@ -1,0 +1,1381 @@
+const fs = require("fs");
+const path = require("path");
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  MessageFlags,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+} = require("discord.js");
+const {
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+  loadCasinoStats,
+  saveCasinoStats,
+  getCasinoUser,
+} = require("./storage");
+const { getBalance, addMoney } = require("./bank");
+
+const MIN_BET = 20;
+const MAX_BET = 5000;
+const QUICK_BETS = [50, 100, 300, 500, 1000];
+const SPIN_COOLDOWN_MS = 2500;
+const BLACKJACK_TTL_MS = 5 * 60 * 1000;
+const COINFLIP_TTL_MS = 2 * 60 * 1000;
+
+const ASSETS_DIR = path.join(__dirname, "assets");
+const CASINO_BANNER_FILE = path.join(ASSETS_DIR, "casino-banner.png");
+const CASINO_BANNER_NAME = "casino-banner.png";
+
+const activeBlackjack = new Map(); // userId -> session
+const pendingCoinflips = new Map(); // flipId -> { id, creatorId, creatorName, bet, creatorSide, channelId, messageId, timeout }
+const actionCooldowns = new Map(); // userId -> timestampMs
+let flipSeq = 1;
+let onCasinoPublicEvent = null;
+
+function setOnCasinoPublicEvent(cb) {
+  onCasinoPublicEvent = typeof cb === "function" ? cb : null;
+}
+
+const DOOBBY_WIN_QUOTES = [
+  "เออ วันนี้ดวงดีว่ะเพื่อน อย่าเพิ่งเหลิงล่ะ",
+  "โห มือขึ้นเฉย ขอแบ่งสักร้อยดิ๊",
+  "เจ้ามือแอบเหงื่อตกแล้วนะเพื่อน กดอีกตามั้ยล่ะ",
+  "ดวงพ่อมดระดับตำนาน เดี๋ยวรอบหน้ากูเอาคืน",
+];
+
+const DOOBBY_LOSE_QUOTES = [
+  "เรียบร้อย เหรียญเข้ากระเป๋ากูสบายใจเฉิบ 555",
+  "ไม่เป็นไรเพื่อน ไปถอนแมนเดรกหาทุนใหม่นะ",
+  "ทรงนี้ต้องกู้กริงกอตส์แล้วมั้งเพื่อน",
+  "ใจเย็นนะเพื่อน แพ้แค่ตาเดียว (หรือหลายตาแล้ววะ)",
+];
+
+const DOOBBY_JACKPOT_QUOTES = [
+  "เห้ย!! แตกยับเลยว่ะ เจ้ามือจะเจ๊งแล้วโว้ย!!",
+  "โอ้โห น้ำยาโชคดีหมดขวดแน่ๆ รอบนี้!!",
+];
+
+function pickQuote(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+function fmt(n) {
+  return Math.floor(Number(n) || 0).toLocaleString();
+}
+
+function buildBannerAttachment() {
+  if (!fs.existsSync(CASINO_BANNER_FILE)) return null;
+  return {
+    attachment: new AttachmentBuilder(CASINO_BANNER_FILE, {
+      name: CASINO_BANNER_NAME,
+    }),
+    url: `attachment://${CASINO_BANNER_NAME}`,
+  };
+}
+
+function isCasinoCommand(content = "") {
+  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
+  return cmd === "!casino" || cmd === "!คาสิโน" || cmd === "!gamble";
+}
+
+function checkShortCooldown(userId) {
+  const now = Date.now();
+  const prev = actionCooldowns.get(userId) || 0;
+  if (now - prev < SPIN_COOLDOWN_MS) {
+    return Math.ceil((SPIN_COOLDOWN_MS - (now - prev)) / 1000);
+  }
+  actionCooldowns.set(userId, now);
+  return 0;
+}
+
+function validateBet(raw) {
+  const bet = Math.floor(Number(raw));
+  if (Number.isNaN(bet) || bet < MIN_BET) {
+    return { ok: false, error: `❌ เดิมพันขั้นต่ำ **${fmt(MIN_BET)} G** นะเพื่อน` };
+  }
+  if (bet > MAX_BET) {
+    return {
+      ok: false,
+      error: `❌ เพดานเดิมพันสูงสุดรอบละ **${fmt(MAX_BET)} G** นะเพื่อน กันเจ๊งทั้งเซิร์ฟ`,
+    };
+  }
+  return { ok: true, bet };
+}
+
+// หักเงินเดิมพันแบบ Atomic (เช็กยอดและหักในรอบเดียว)
+function tryDebitBet(userId, bet) {
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+  if (user.galleons < bet) {
+    return { ok: false, galleons: user.galleons };
+  }
+  user.galleons -= bet;
+  saveEconomy(eco);
+  return { ok: true, galleons: user.galleons };
+}
+
+function recordCasinoResult(userId, wagered, payout, { isJackpot = false } = {}) {
+  const stats = loadCasinoStats();
+  const u = getCasinoUser(stats, userId);
+  const net = payout - wagered;
+  u.games += 1;
+  u.wagered += wagered;
+  u.netProfit += net;
+  if (net > 0) {
+    u.wins += 1;
+    if (net > u.biggestWin) u.biggestWin = net;
+  } else if (net < 0) {
+    u.losses += 1;
+  }
+  if (isJackpot) u.jackpots += 1;
+  saveCasinoStats(stats);
+}
+
+// ===== แผงหลักคาสิโน (Sticky Panel ใน #คาสิโน) =====
+function buildCasinoPanelPayload() {
+  const banner = buildBannerAttachment();
+
+  const embed = new EmbedBuilder()
+    .setTitle("🎰 คาสิโนพ่อมดฮอกวอตส์ | Wizarding Casino")
+    .setDescription(
+      "ยินดีต้อนรับสู่บ่อนลับหลังโรงเรียน! ใช้เหรียญ **Galleons** จากธนาคารกริงกอตส์วัดดวงได้เลย\n\n" +
+        "• 🃏 **แบล็กแจ็ก 21** — ดวลไพ่กับเจ้ามือ `doobby` *(ชนะ `×2` • ป๊อก 21 `×2.5`)*\n" +
+        "• 🎰 **สล็อตเวทมนตร์** — หมุนลุ้น 3 สัญลักษณ์ *(แจ็กพอตสูงสุด `×25`!)*\n" +
+        "• 🎲 **ไฮโลพ่อมด** — แทง `ต่ำ/สูง (×2)` • `11 ไฮโล (×7)` • `ตอง (×25)`\n" +
+        "• 🪙 **โยนเหรียญท้าเพื่อน** — วางเดิมพันดวล 1v1 แย่งเงินกันสดๆ ในห้อง!\n\n" +
+        `💵 *เดิมพันได้ตั้งแต่ \`${fmt(MIN_BET)}–${fmt(MAX_BET)} G\` ต่อรอบ • เกมเล่นเดี่ยวขึ้นเฉพาะหน้าจอตัวเอง (ไม่รกห้อง!)*`
+    )
+    .setColor(0xd4af37);
+
+  if (banner) {
+    embed.setImage(banner.url);
+  }
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("casino:menu:bj")
+      .setLabel("แบล็กแจ็ก 21")
+      .setEmoji("🃏")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("casino:menu:slots")
+      .setLabel("สล็อตเวทมนตร์")
+      .setEmoji("🎰")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId("casino:menu:hilo")
+      .setLabel("ไฮโลพ่อมด")
+      .setEmoji("🎲")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("casino:menu:cf")
+      .setLabel("โยนเหรียญท้าเพื่อน")
+      .setEmoji("🪙")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("casino:stats")
+      .setLabel("สถิติคาสิโน")
+      .setEmoji("📊")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("casino:leaderboard")
+      .setLabel("อันดับสายปั่น")
+      .setEmoji("🏆")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("bank:menu:bal")
+      .setLabel("เช็กบัญชีธนาคาร")
+      .setEmoji("🏦")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return {
+    embeds: [embed],
+    components: [row1, row2],
+    files: banner ? [banner.attachment] : [],
+  };
+}
+
+// ===== หน้าต่างเลือกยอดเดิมพัน (ใช้ร่วมกันทั้ง Blackjack / Slots / Hi-Lo) =====
+function buildBetPickerPayload(gameKey, userId) {
+  const bal = getBalance(userId);
+  const meta = {
+    bj: {
+      title: "🃏 แบล็กแจ็ก 21 — เลือกยอดเดิมพัน",
+      desc: "ชนะรับ `×2` • ป๊อก 21 รับ `×2.5` • เสมอคืนทุน (มีปุ่มเบิ้ล ×2 ระหว่างเล่น)",
+      color: 0x3498db,
+    },
+    slots: {
+      title: "🎰 สล็อตเวทมนตร์ — เลือกยอดเดิมพัน",
+      desc:
+        "👑👑👑 `×25` | 💎💎💎 `×15` | ⚡⚡⚡ `×10` | 🧪🧪🧪 `×6` | 🦉🦉🦉 `×4` | 🧹🧹🧹 `×3`\n" +
+        "ออกคู่พรีเมียม (`⚡/💎/👑`) `×2` | ออกคู่ทั่วไป (`🧹/🦉/🧪`) `×1.4`",
+      color: 0x2ecc71,
+    },
+    hilo: {
+      title: "🎲 ไฮโลพ่อมด — เลือกยอดเดิมพัน",
+      desc: "ทอยเต๋า 3 ลูก: `ต่ำ (4–10) ×2` | `สูง (11–17) ×2` | `11 ไฮโล ×7` | `ตอง ×25` *(ออกตอง ต่ำ/สูงแพ้)*",
+      color: 0xe74c3c,
+    },
+  }[gameKey];
+
+  const embed = new EmbedBuilder()
+    .setTitle(meta.title)
+    .setDescription(
+      `${meta.desc}\n\n` +
+        `💰 เงินในกระเป๋าตอนนี้: **${fmt(bal.galleons)} G**\n` +
+        `เลือกชิปเดิมพันด้านล่าง หรือกด **✏️ กรอกยอดเอง** (\`${fmt(MIN_BET)}–${fmt(MAX_BET)} G\`)`
+    )
+    .setColor(meta.color);
+
+  const chipRow = new ActionRowBuilder().addComponents(
+    ...QUICK_BETS.map((amt) =>
+      new ButtonBuilder()
+        .setCustomId(`casino:bet:${gameKey}:${amt}`)
+        .setLabel(`${fmt(amt)} G`)
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(bal.galleons < amt)
+    )
+  );
+
+  const customRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:betmodal:${gameKey}`)
+      .setLabel("กรอกยอดเดิมพันเอง...")
+      .setEmoji("✏️")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(bal.galleons < MIN_BET)
+  );
+
+  return { embeds: [embed], components: [chipRow, customRow] };
+}
+
+function buildCustomBetModal(gameKey) {
+  const titles = {
+    bj: "🃏 กรอกยอดเดิมพัน แบล็กแจ็ก 21",
+    slots: "🎰 กรอกยอดเดิมพัน สล็อตเวทมนตร์",
+    hilo: "🎲 กรอกยอดเดิมพัน ไฮโลพ่อมด",
+    cf_heads: "🪙 โยนเหรียญท้าเพื่อน (เลือกฝั่ง หัว 🐉)",
+    cf_tails: "🪙 โยนเหรียญท้าเพื่อน (เลือกฝั่ง ก้อย 🏰)",
+  };
+
+  const modal = new ModalBuilder()
+    .setCustomId(`casino:modal:${gameKey}`)
+    .setTitle(titles[gameKey] || "กรอกยอดเดิมพัน");
+
+  const input = new TextInputBuilder()
+    .setCustomId("bet_amount")
+    .setLabel(`จำนวนเงินเดิมพัน (${MIN_BET} - ${MAX_BET} G)`)
+    .setStyle(TextInputStyle.Short)
+    .setPlaceholder("เช่น 250")
+    .setRequired(true);
+
+  modal.addComponents(new ActionRowBuilder().addComponents(input));
+  return modal;
+}
+
+// =========================================================
+// 1. เกมสล็อตเวทมนตร์ (Magic Slots)
+// =========================================================
+const SLOT_SYMBOLS = [
+  { emoji: "🧹", name: "ไม้กวาด", weight: 30, tripleMult: 3, premium: false },
+  { emoji: "🦉", name: "นกฮูก", weight: 24, tripleMult: 4, premium: false },
+  { emoji: "🧪", name: "น้ำยา", weight: 18, tripleMult: 6, premium: false },
+  { emoji: "⚡", name: "สายฟ้า", weight: 13, tripleMult: 10, premium: true },
+  { emoji: "💎", name: "ศิลาอาถรรพ์", weight: 9, tripleMult: 15, premium: true },
+  { emoji: "👑", name: "มงกุฎเรเวนคลอ", weight: 6, tripleMult: 25, premium: true },
+];
+
+function spinOneReel() {
+  const total = SLOT_SYMBOLS.reduce((s, sym) => s + sym.weight, 0);
+  let r = Math.random() * total;
+  for (const sym of SLOT_SYMBOLS) {
+    r -= sym.weight;
+    if (r <= 0) return sym;
+  }
+  return SLOT_SYMBOLS[0];
+}
+
+function evaluateSlots(reels, bet) {
+  const [a, b, c] = reels;
+  if (a.emoji === b.emoji && b.emoji === c.emoji) {
+    const payout = Math.floor(bet * a.tripleMult);
+    const isJackpot = a.tripleMult >= 15;
+    return {
+      payout,
+      mult: a.tripleMult,
+      isJackpot,
+      label: isJackpot
+        ? `🌟 แจ็กพอตแตก!! ตอง ${a.name} (×${a.tripleMult})`
+        : `🎉 เรียง 3 ช่อง! ตอง ${a.name} (×${a.tripleMult})`,
+    };
+  }
+
+  let pairSym = null;
+  if (a.emoji === b.emoji || a.emoji === c.emoji) pairSym = a;
+  else if (b.emoji === c.emoji) pairSym = b;
+
+  if (pairSym) {
+    const mult = pairSym.premium ? 2 : 1.4;
+    const payout = Math.floor(bet * mult);
+    return {
+      payout,
+      mult,
+      isJackpot: false,
+      label: `✨ ออกคู่ ${pairSym.name} (×${mult})`,
+    };
+  }
+
+  return {
+    payout: 0,
+    mult: 0,
+    isJackpot: false,
+    label: "💨 เกลือสนิท! ไม่ตรงกันเลย",
+  };
+}
+
+async function runSlotsRound(interaction, bet, { isUpdate = false } = {}) {
+  const userId = interaction.user.id;
+  const cd = checkShortCooldown(userId);
+  if (cd > 0) {
+    const msg = `⏳ ใจเย็นเพื่อน หมุนไวเกิ๊น รออีก **${cd} วิ**`;
+    return isUpdate
+      ? interaction.reply({ content: msg, flags: MessageFlags.Ephemeral })
+      : interaction.reply({ content: msg, flags: MessageFlags.Ephemeral });
+  }
+
+  const debit = tryDebitBet(userId, bet);
+  if (!debit.ok) {
+    const msg = `❌ เงินไม่พอหมุนเพื่อน! ต้องการ **${fmt(bet)} G** (ตอนนี้มี **${fmt(debit.galleons)} G**)`;
+    return interaction.reply({ content: msg, flags: MessageFlags.Ephemeral });
+  }
+
+  const reels = [spinOneReel(), spinOneReel(), spinOneReel()];
+  const res = evaluateSlots(reels, bet);
+  let newBalance = debit.galleons;
+  if (res.payout > 0) {
+    newBalance = addMoney(userId, res.payout);
+  }
+  const net = res.payout - bet;
+  recordCasinoResult(userId, bet, res.payout, { isJackpot: res.isJackpot });
+
+  const reelDisplay = `╔═══╦═══╦═══╗\n║ ${reels[0].emoji} ║ ${reels[1].emoji} ║ ${reels[2].emoji} ║\n╚═══╩═══╩═══╝`;
+  const quote = res.isJackpot
+    ? pickQuote(DOOBBY_JACKPOT_QUOTES)
+    : net > 0
+      ? pickQuote(DOOBBY_WIN_QUOTES)
+      : pickQuote(DOOBBY_LOSE_QUOTES);
+
+  const moneyLine =
+    res.payout > 0
+      ? `💰 รับรางวัล: **+${fmt(res.payout)} G** *(กำไรสุทธิ **+${fmt(net)} G**)*`
+      : `💸 เสียเดิมพัน: **-${fmt(bet)} G**`;
+
+  const embed = new EmbedBuilder()
+    .setTitle("🎰 สล็อตเวทมนตร์ | Magic Slots")
+    .setDescription(
+      `\`\`\`\n${reelDisplay}\n\`\`\`\n` +
+        `**${res.label}**\n` +
+        `${moneyLine}\n` +
+        `🏦 ยอดเงินคงเหลือ: **${fmt(newBalance)} G**\n\n` +
+        `💬 *doobby: "${quote}"*`
+    )
+    .setColor(res.isJackpot ? 0xf1c40f : res.payout > 0 ? 0x2ecc71 : 0xe74c3c);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:bet:slots:${bet}`)
+      .setLabel(`หมุนอีก (${fmt(bet)} G)`)
+      .setEmoji("🎰")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(newBalance < bet),
+    new ButtonBuilder()
+      .setCustomId("casino:menu:slots_switch")
+      .setLabel("เปลี่ยนเดิมพัน")
+      .setEmoji("💵")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  const payload = { content: "", embeds: [embed], components: [row] };
+  if (isUpdate) {
+    await interaction.update(payload);
+  } else {
+    await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+  }
+
+  // ประกาศอวดทั้งห้องถ้าแตกแจ็กพอตใหญ่ (×15 หรือ ×25)
+  if (res.isJackpot) {
+    await interaction.channel
+      ?.send(
+        `🎰🌟 **JACKPOT แตก!!** <@${userId}> ปั่นสล็อตออก **${reels[0].emoji}${reels[1].emoji}${reels[2].emoji}** (×${res.mult}) กวาดรางวัลไป **+${fmt(res.payout)} G**!!`
+      )
+      .catch(() => {});
+    if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+  }
+}
+
+// =========================================================
+// 2. เกมไฮโลพ่อมด (Wizarding Hi-Lo / 3 เต๋า)
+// =========================================================
+const DICE_FACES = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+
+function buildHiLoChoicePayload(userId, bet) {
+  const bal = getBalance(userId);
+  const embed = new EmbedBuilder()
+    .setTitle(`🎲 ไฮโลพ่อมด — เดิมพัน ${fmt(bet)} G`)
+    .setDescription(
+      "เลือกหน้าที่จะแทงด้านล่าง (ทอยลูกเต๋าเวทมนตร์ 3 ลูก):\n" +
+        "• 🔽 **ต่ำ (แต้มรวม 4–10)** — ชนะจ่าย **`×2`** *(ถ้าออกตองเจ้ากิน)*\n" +
+        "• 🔼 **สูง (แต้มรวม 11–17)** — ชนะจ่าย **`×2`** *(ถ้าออกตองเจ้ากิน)*\n" +
+        "• 🎯 **11 ไฮโล (แต้มรวม 11 เป๊ะ)** — ชนะจ่าย **`×7`**\n" +
+        "• ✨ **ตอง (หน้าเหมือนกันทั้ง 3 ลูก)** — ชนะจ่าย **`×25`**!\n\n" +
+        `💰 เงินในกระเป๋า: **${fmt(bal.galleons)} G**`
+    )
+    .setColor(0xe74c3c);
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:hilo:low:${bet}`)
+      .setLabel("ต่ำ (4–10) ×2")
+      .setEmoji("🔽")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(bal.galleons < bet),
+    new ButtonBuilder()
+      .setCustomId(`casino:hilo:high:${bet}`)
+      .setLabel("สูง (11–17) ×2")
+      .setEmoji("🔼")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(bal.galleons < bet),
+    new ButtonBuilder()
+      .setCustomId(`casino:hilo:11:${bet}`)
+      .setLabel("11 ไฮโล ×7")
+      .setEmoji("🎯")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(bal.galleons < bet),
+    new ButtonBuilder()
+      .setCustomId(`casino:hilo:triple:${bet}`)
+      .setLabel("ตอง ×25")
+      .setEmoji("✨")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(bal.galleons < bet)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("casino:menu:hilo_switch")
+      .setLabel("เปลี่ยนยอดเดิมพัน")
+      .setEmoji("💵")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { content: "", embeds: [embed], components: [row1, row2] };
+}
+
+async function runHiLoRound(interaction, choice, bet) {
+  const userId = interaction.user.id;
+  const cd = checkShortCooldown(userId);
+  if (cd > 0) {
+    return interaction.reply({
+      content: `⏳ ใจเย็นเพื่อน เขย่าเต๋าไวเกิ๊น รออีก **${cd} วิ**`,
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const debit = tryDebitBet(userId, bet);
+  if (!debit.ok) {
+    return interaction.reply({
+      content: `❌ เงินไม่พอแทงเพื่อน! ต้องการ **${fmt(bet)} G** (ตอนนี้มี **${fmt(debit.galleons)} G**)`,
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const d1 = Math.floor(Math.random() * 6) + 1;
+  const d2 = Math.floor(Math.random() * 6) + 1;
+  const d3 = Math.floor(Math.random() * 6) + 1;
+  const sum = d1 + d2 + d3;
+  const isTriple = d1 === d2 && d2 === d3;
+
+  let won = false;
+  let mult = 0;
+  const choiceLabel = {
+    low: "🔽 ต่ำ (4–10)",
+    high: "🔼 สูง (11–17)",
+    11: "🎯 11 ไฮโล",
+    triple: "✨ ตอง",
+  }[choice];
+
+  if (choice === "low" && !isTriple && sum >= 4 && sum <= 10) {
+    won = true;
+    mult = 2;
+  } else if (choice === "high" && !isTriple && sum >= 11 && sum <= 17) {
+    won = true;
+    mult = 2;
+  } else if (choice === "11" && sum === 11) {
+    won = true;
+    mult = 7;
+  } else if (choice === "triple" && isTriple) {
+    won = true;
+    mult = 25;
+  }
+
+  const payout = won ? Math.floor(bet * mult) : 0;
+  const newBalance = payout > 0 ? addMoney(userId, payout) : debit.galleons;
+  const net = payout - bet;
+  const isJackpot = won && mult >= 25;
+  recordCasinoResult(userId, bet, payout, { isJackpot });
+
+  const diceLine = `${DICE_FACES[d1]} **${d1}**  •  ${DICE_FACES[d2]} **${d2}**  •  ${DICE_FACES[d3]} **${d3}**  ➜  รวม **${sum}**${isTriple ? " 🔥 *(ตอง!)*" : sum === 11 ? " 🎯 *(11 ไฮโล!)*" : ""}`;
+  const outcomeLine = won
+    ? `✅ **แทงถูก!** (${choiceLabel}) รับเงิน **+${fmt(payout)} G** *(กำไร **+${fmt(net)} G**)*`
+    : `💥 **เจ้ากินเรียบ!** (แทง ${choiceLabel}) เสีย **-${fmt(bet)} G**`;
+  const quote = isJackpot
+    ? pickQuote(DOOBBY_JACKPOT_QUOTES)
+    : won
+      ? pickQuote(DOOBBY_WIN_QUOTES)
+      : pickQuote(DOOBBY_LOSE_QUOTES);
+
+  const embed = new EmbedBuilder()
+    .setTitle("🎲 ไฮโลพ่อมด — ผลทอยลูกเต๋า")
+    .setDescription(
+      `${diceLine}\n\n` +
+        `${outcomeLine}\n` +
+        `🏦 ยอดเงินคงเหลือ: **${fmt(newBalance)} G**\n\n` +
+        `💬 *doobby: "${quote}"*`
+    )
+    .setColor(isJackpot ? 0xf1c40f : won ? 0x2ecc71 : 0xe74c3c);
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:hilo:low:${bet}`)
+      .setLabel("ต่ำ ×2")
+      .setEmoji("🔽")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(newBalance < bet),
+    new ButtonBuilder()
+      .setCustomId(`casino:hilo:high:${bet}`)
+      .setLabel("สูง ×2")
+      .setEmoji("🔼")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(newBalance < bet),
+    new ButtonBuilder()
+      .setCustomId(`casino:hilo:11:${bet}`)
+      .setLabel("11 ×7")
+      .setEmoji("🎯")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(newBalance < bet),
+    new ButtonBuilder()
+      .setCustomId(`casino:hilo:triple:${bet}`)
+      .setLabel("ตอง ×25")
+      .setEmoji("✨")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(newBalance < bet)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("casino:menu:hilo_switch")
+      .setLabel("เปลี่ยนยอดเดิมพัน")
+      .setEmoji("💵")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  await interaction.update({ content: "", embeds: [embed], components: [row1, row2] });
+
+  if (isJackpot) {
+    await interaction.channel
+      ?.send(
+        `🎲🔥 **ตองแตก!!** <@${userId}> แทงไฮโลตองออก **${d1}-${d2}-${d3}** (×25) กวาดเงินไป **+${fmt(payout)} G**!!`
+      )
+      .catch(() => {});
+    if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+  }
+}
+
+// =========================================================
+// 3. เกมแบล็กแจ็ก 21 (Blackjack vs doobby)
+// =========================================================
+const SUITS = ["♠️", "♥️", "♦️", "♣️"];
+const RANKS = [
+  { label: "A", val: 11 },
+  { label: "2", val: 2 },
+  { label: "3", val: 3 },
+  { label: "4", val: 4 },
+  { label: "5", val: 5 },
+  { label: "6", val: 6 },
+  { label: "7", val: 7 },
+  { label: "8", val: 8 },
+  { label: "9", val: 9 },
+  { label: "10", val: 10 },
+  { label: "J", val: 10 },
+  { label: "Q", val: 10 },
+  { label: "K", val: 10 },
+];
+
+function createShuffledDeck() {
+  const deck = [];
+  for (const s of SUITS) {
+    for (const r of RANKS) {
+      deck.push({ label: `${r.label}${s}`, val: r.val, isAce: r.label === "A" });
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+
+function scoreHand(cards) {
+  let total = 0;
+  let aces = 0;
+  for (const c of cards) {
+    total += c.val;
+    if (c.isAce) aces += 1;
+  }
+  while (total > 21 && aces > 0) {
+    total -= 10;
+    aces -= 1;
+  }
+  return total;
+}
+
+function formatHand(cards, hideSecond = false) {
+  if (hideSecond && cards.length >= 2) {
+    return `\`${cards[0].label}\` \`🂠 ?\``;
+  }
+  return cards.map((c) => `\`${c.label}\``).join(" ");
+}
+
+function buildBlackjackPayload(session, { finished = false, resultText = "", newBalance = null } = {}) {
+  const pScore = scoreHand(session.player);
+  const dScore = scoreHand(session.dealer);
+  const balNow = newBalance !== null ? newBalance : getBalance(session.userId).galleons;
+
+  const dealerText = finished
+    ? `${formatHand(session.dealer)} *(แต้ม: **${dScore}**)*`
+    : `${formatHand(session.dealer, true)} *(แต้มที่เห็น: **${session.dealer[0].val}**)*`;
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🃏 แบล็กแจ็ก 21 — เดิมพัน ${fmt(session.bet)} G`)
+    .setDescription(
+      `🎩 **เจ้ามือ doobby:** ${dealerText}\n` +
+        `🧙 **ไพ่ของคุณ:** ${formatHand(session.player)} *(แต้ม: **${pScore}**)*\n\n` +
+        (finished
+          ? `${resultText}\n🏦 ยอดเงินคงเหลือ: **${fmt(balNow)} G**`
+          : "เลือกจั่วไพ่เพิ่ม, อยู่, หรือเบิ้ลเดิมพัน ×2 ด้านล่าง!")
+    )
+    .setColor(finished ? session.endColor || 0x3498db : 0x3498db);
+
+  if (!finished) {
+    const canDouble = session.player.length === 2 && balNow >= session.bet;
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("casino:bj:hit")
+        .setLabel("จั่วเพิ่ม (Hit)")
+        .setEmoji("🃏")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId("casino:bj:stand")
+        .setLabel("อยู่ (Stand)")
+        .setEmoji("✋")
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId("casino:bj:double")
+        .setLabel(`เบิ้ล ×2 (+${fmt(session.bet)} G)`)
+        .setEmoji("💰")
+        .setStyle(ButtonStyle.Danger)
+        .setDisabled(!canDouble)
+    );
+    return { content: "", embeds: [embed], components: [row] };
+  }
+
+  const baseBet = session.initialBet || session.bet;
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:bet:bj:${baseBet}`)
+      .setLabel(`เล่นต่อ (${fmt(baseBet)} G)`)
+      .setEmoji("🔁")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(balNow < baseBet),
+    new ButtonBuilder()
+      .setCustomId("casino:menu:bj_switch")
+      .setLabel("เปลี่ยนเดิมพัน")
+      .setEmoji("💵")
+      .setStyle(ButtonStyle.Secondary)
+  );
+  return { content: "", embeds: [embed], components: [row] };
+}
+
+function settleBlackjack(session) {
+  activeBlackjack.delete(session.userId);
+  const pScore = scoreHand(session.player);
+  const dScore = scoreHand(session.dealer);
+  const pNatural = session.player.length === 2 && pScore === 21;
+  const dNatural = session.dealer.length === 2 && dScore === 21;
+
+  let payout = 0;
+  let resultText = "";
+  let isJackpot = false;
+
+  if (pScore > 21) {
+    payout = 0;
+    session.endColor = 0xe74c3c;
+    resultText = `💥 **แต้มทะลุ 21 (Bust)!** เสีย **-${fmt(session.bet)} G**\n💬 *doobby: "${pickQuote(DOOBBY_LOSE_QUOTES)}"*`;
+  } else if (pNatural && !dNatural) {
+    payout = Math.floor(session.bet * 2.5);
+    isJackpot = session.bet >= 1000;
+    session.endColor = 0xf1c40f;
+    resultText = `🌟 **BLACKJACK ป๊อก 21!!** ชนะรับ **+${fmt(payout)} G** *(กำไร **+${fmt(payout - session.bet)} G**)*\n💬 *doobby: "${pickQuote(DOOBBY_WIN_QUOTES)}"*`;
+  } else if (dNatural && !pNatural) {
+    payout = 0;
+    session.endColor = 0xe74c3c;
+    resultText = `😈 **เจ้ามือ doobby ป๊อก 21!** เสีย **-${fmt(session.bet)} G**\n💬 *doobby: "${pickQuote(DOOBBY_LOSE_QUOTES)}"*`;
+  } else if (dScore > 21 || pScore > dScore) {
+    payout = session.bet * 2;
+    session.endColor = 0x2ecc71;
+    resultText =
+      dScore > 21
+        ? `🎉 **เจ้ามือแต้มทะลุ!** คุณชนะรับ **+${fmt(payout)} G** *(กำไร **+${fmt(session.bet)} G**)*\n💬 *doobby: "${pickQuote(DOOBBY_WIN_QUOTES)}"*`
+        : `✅ **คุณชนะ!** (${pScore} vs ${dScore}) รับ **+${fmt(payout)} G** *(กำไร **+${fmt(session.bet)} G**)*\n💬 *doobby: "${pickQuote(DOOBBY_WIN_QUOTES)}"*`;
+  } else if (pScore === dScore) {
+    payout = session.bet;
+    session.endColor = 0x95a5a6;
+    resultText = `🤝 **เสมอ (${pScore} เท่ากัน)!** คืนเงินเดิมพัน **${fmt(session.bet)} G**`;
+  } else {
+    payout = 0;
+    session.endColor = 0xe74c3c;
+    resultText = `💥 **เจ้ามือชนะ!** (${dScore} vs ${pScore}) เสีย **-${fmt(session.bet)} G**\n💬 *doobby: "${pickQuote(DOOBBY_LOSE_QUOTES)}"*`;
+  }
+
+  const newBalance =
+    payout > 0 ? addMoney(session.userId, payout) : getBalance(session.userId).galleons;
+  recordCasinoResult(session.userId, session.bet, payout, { isJackpot });
+
+  return buildBlackjackPayload(session, {
+    finished: true,
+    resultText,
+    newBalance,
+  });
+}
+
+async function startBlackjackRound(interaction, bet, { isUpdate = false } = {}) {
+  const userId = interaction.user.id;
+  const existing = activeBlackjack.get(userId);
+  if (existing && Date.now() - existing.createdAt < BLACKJACK_TTL_MS) {
+    const payload = buildBlackjackPayload(existing);
+    if (isUpdate) return interaction.update(payload);
+    return interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+  }
+  activeBlackjack.delete(userId);
+
+  const debit = tryDebitBet(userId, bet);
+  if (!debit.ok) {
+    return interaction.reply({
+      content: `❌ เงินไม่พอลงโต๊ะเพื่อน! ต้องการ **${fmt(bet)} G** (ตอนนี้มี **${fmt(debit.galleons)} G**)`,
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const deck = createShuffledDeck();
+  const session = {
+    userId,
+    bet,
+    initialBet: bet,
+    deck,
+    player: [deck.pop(), deck.pop()],
+    dealer: [deck.pop(), deck.pop()],
+    createdAt: Date.now(),
+  };
+
+  const pScore = scoreHand(session.player);
+  const dScore = scoreHand(session.dealer);
+
+  // ถ้าได้ป๊อก 21 ตั้งแต่แจกไพ่ จบตาทันที
+  if (pScore === 21 || dScore === 21) {
+    const payload = settleBlackjack(session);
+    if (isUpdate) return interaction.update(payload);
+    return interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+  }
+
+  activeBlackjack.set(userId, session);
+  const payload = buildBlackjackPayload(session, { newBalance: debit.galleons });
+  if (isUpdate) return interaction.update(payload);
+  return interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+}
+
+// =========================================================
+// 4. โยนเหรียญท้าเพื่อน (PvP Coinflip 1v1 ในห้อง #คาสิโน)
+// =========================================================
+function buildCoinflipSidePicker(userId) {
+  const bal = getBalance(userId);
+  const embed = new EmbedBuilder()
+    .setTitle("🪙 โยนเหรียญท้าเพื่อน 1v1 (PvP Coinflip)")
+    .setDescription(
+      "เลือกฝั่งเหรียญที่คุณต้องการ จากนั้นกรอกยอดเดิมพันเพื่อเปิดโต๊ะท้าเพื่อนในห้อง!\n" +
+        "• ผู้ชนะกวาดเงินกองกลางทั้งหมด (**×2** เต็มจำนวน ไม่มีหักภาษี!)\n" +
+        `• 💰 เงินในกระเป๋าตอนนี้: **${fmt(bal.galleons)} G** *(เดิมพันได้ \`${fmt(MIN_BET)}–${fmt(MAX_BET)} G\`)*`
+    )
+    .setColor(0xf1c40f);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("casino:cf:pick:heads")
+      .setLabel("เลือกฝั่ง หัว (มังกร)")
+      .setEmoji("🐉")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(bal.galleons < MIN_BET),
+    new ButtonBuilder()
+      .setCustomId("casino:cf:pick:tails")
+      .setLabel("เลือกฝั่ง ก้อย (ตราฮอกวอตส์)")
+      .setEmoji("🏰")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(bal.galleons < MIN_BET)
+  );
+
+  return { embeds: [embed], components: [row] };
+}
+
+async function createCoinflipChallenge(interaction, side, bet) {
+  const userId = interaction.user.id;
+  const displayName =
+    interaction.member?.displayName ||
+    interaction.user.displayName ||
+    interaction.user.username;
+
+  // เช็กว่ามีคำท้าเดิมค้างอยู่ไหม
+  for (const flip of pendingCoinflips.values()) {
+    if (flip.creatorId === userId) {
+      return interaction.reply({
+        content: "⚠️ มึงเปิดโต๊ะโยนเหรียญค้างไว้อยู่แล้วเพื่อน รอคนรับหรือกดยกเลิกโต๊ะเดิมก่อนนะ",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+  }
+
+  const bal = getBalance(userId);
+  if (bal.galleons < bet) {
+    return interaction.reply({
+      content: `❌ เงินไม่พอวางเดิมพันเพื่อน! ต้องการ **${fmt(bet)} G** (ตอนนี้มี **${fmt(bal.galleons)} G**)`,
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const flipId = `${Date.now()}_${flipSeq++}`;
+  const creatorSideText = side === "heads" ? "🐉 หัว (มังกร)" : "🏰 ก้อย (ตราฮอกวอตส์)";
+  const oppSideText = side === "heads" ? "🏰 ก้อย (ตราฮอกวอตส์)" : "🐉 หัว (มังกร)";
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🪙 เปิดโต๊ะโยนเหรียญ 1v1 — เดิมพัน ${fmt(bet)} G!`)
+    .setDescription(
+      `🧙 **เจ้าโต๊ะ:** <@${userId}> เลือกฝั่ง **${creatorSideText}**\n` +
+        `⚔️ **ผู้ท้าชิง:** จะได้ฝั่ง **${oppSideText}**\n` +
+        `💰 **เงินรางวัลกองกลาง:** **${fmt(bet * 2)} G** *(ผู้ชนะกินเรียบ!)*\n\n` +
+        "⏱️ *คำท้าหมดอายุอัตโนมัติใน 2 นาที*"
+    )
+    .setColor(0xf1c40f);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:cf:accept:${flipId}`)
+      .setLabel(`รับคำท้า! (วาง ${fmt(bet)} G)`)
+      .setEmoji("🤝")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`casino:cf:cancel:${flipId}`)
+      .setLabel("ยกเลิกโต๊ะ")
+      .setEmoji("❌")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  await interaction.reply({
+    content: "✅ เปิดโต๊ะโยนเหรียญในห้องแล้ว!",
+    flags: MessageFlags.Ephemeral,
+  });
+
+  const sent = await interaction.channel?.send({
+    embeds: [embed],
+    components: [row],
+  });
+  if (!sent) return;
+
+  const timeout = setTimeout(async () => {
+    const f = pendingCoinflips.get(flipId);
+    if (!f) return;
+    pendingCoinflips.delete(flipId);
+    await sent
+      .edit({
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("⌛ โต๊ะโยนเหรียญหมดเวลา")
+            .setDescription(`ไม่มีใครกล้ารับคำท้า **${fmt(bet)} G** ของ <@${userId}>`)
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      })
+      .catch(() => {});
+    if (onCasinoPublicEvent) onCasinoPublicEvent(sent.channelId);
+  }, COINFLIP_TTL_MS);
+  timeout.unref?.();
+
+  pendingCoinflips.set(flipId, {
+    id: flipId,
+    creatorId: userId,
+    creatorName: displayName,
+    bet,
+    creatorSide: side,
+    channelId: sent.channelId,
+    message: sent,
+    timeout,
+  });
+
+  if (onCasinoPublicEvent) onCasinoPublicEvent(sent.channelId);
+}
+
+// =========================================================
+// สถิติ & อันดับสายปั่น
+// =========================================================
+function buildCasinoStatsEmbed(userId, displayName) {
+  const stats = loadCasinoStats();
+  const u = getCasinoUser(stats, userId);
+  const bal = getBalance(userId);
+  const winRate = u.games > 0 ? Math.round((u.wins / u.games) * 100) : 0;
+  const netStr =
+    u.netProfit > 0
+      ? `+${fmt(u.netProfit)} G 📈`
+      : u.netProfit < 0
+        ? `-${fmt(Math.abs(u.netProfit))} G 📉`
+        : "0 G";
+
+  return new EmbedBuilder()
+    .setTitle(`📊 สถิติคาสิโนของ ${displayName}`)
+    .setDescription(
+      `💰 เงินในกระเป๋าตอนนี้: **${fmt(bal.galleons)} G**\n` +
+        `🎲 เล่นทั้งหมด: **${fmt(u.games)}** ตา (ชนะ **${fmt(u.wins)}** | แพ้ **${fmt(u.losses)}** | Win Rate **${winRate}%**)\n` +
+        `💵 ยอดหมุนเวียนเดิมพันรวม: **${fmt(u.wagered)} G**\n` +
+        `💎 กำไร/ขาดทุนสุทธิ: **${netStr}**\n` +
+        `🌟 กำไรสูงสุดต่อตา: **+${fmt(u.biggestWin)} G** | แจ็กพอตแตก: **${u.jackpots}** ครั้ง`
+    )
+    .setColor(0xd4af37);
+}
+
+function buildCasinoLeaderboardEmbed() {
+  const stats = loadCasinoStats();
+  const entries = Object.entries(stats)
+    .filter(([, u]) => u && u.games > 0)
+    .sort((a, b) => (b[1].netProfit || 0) - (a[1].netProfit || 0));
+
+  if (entries.length === 0) {
+    return new EmbedBuilder()
+      .setTitle("🏆 อันดับสายปั่นประจำคาสิโน")
+      .setDescription("ยังไม่มีใครกล้าลงเดิมพันเลยเพื่อน ลองประเดิมตาแรกดูมั้ยล่ะ!")
+      .setColor(0xd4af37);
+  }
+
+  const medals = ["🥇", "🥈", "🥉"];
+  const topLines = entries.slice(0, 10).map(([uid, u], idx) => {
+    const rankIcon = medals[idx] || `**${idx + 1}.**`;
+    const netText =
+      u.netProfit >= 0
+        ? `+${fmt(u.netProfit)} G`
+        : `-${fmt(Math.abs(u.netProfit))} G`;
+    return `${rankIcon} <@${uid}> — สุทธิ **${netText}** *(เล่น ${u.games} ตา • แจ็กพอต ${u.jackpots})*`;
+  });
+
+  return new EmbedBuilder()
+    .setTitle("🏆 อันดับสายปั่นประจำคาสิโน (Top 10 กำไรสุทธิ)")
+    .setDescription(topLines.join("\n"))
+    .setColor(0xf1c40f);
+}
+
+// =========================================================
+// Command & Interaction Handlers
+// =========================================================
+async function handleCasinoCommand(message) {
+  return message.reply(buildCasinoPanelPayload());
+}
+
+async function handleCasinoInteraction(interaction) {
+  if (!interaction.customId?.startsWith("casino:")) return false;
+
+  const userId = interaction.user.id;
+  const displayName =
+    interaction.member?.displayName ||
+    interaction.user.displayName ||
+    interaction.user.username;
+
+  // ===== Modal Submit (กรอกยอดเดิมพันเอง / โยนเหรียญท้าเพื่อน) =====
+  if (interaction.isModalSubmit()) {
+    const parts = interaction.customId.split(":");
+    const target = parts[2]; // bj, slots, hilo, cf_heads, cf_tails
+    const rawVal = interaction.fields.getTextInputValue("bet_amount")?.trim();
+    const check = validateBet(rawVal);
+    if (!check.ok) {
+      await interaction.reply({
+        content: check.error,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (target === "slots") {
+      await runSlotsRound(interaction, check.bet, { isUpdate: false });
+      return true;
+    }
+    if (target === "bj") {
+      await startBlackjackRound(interaction, check.bet, { isUpdate: false });
+      return true;
+    }
+    if (target === "hilo") {
+      await interaction.reply({
+        ...buildHiLoChoicePayload(userId, check.bet),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+    if (target === "cf_heads" || target === "cf_tails") {
+      const side = target === "cf_heads" ? "heads" : "tails";
+      await createCoinflipChallenge(interaction, side, check.bet);
+      return true;
+    }
+    return false;
+  }
+
+  if (!interaction.isButton()) return false;
+
+  const parts = interaction.customId.split(":");
+  const action = parts[1];
+
+  // ===== เมนูหลักบนแผงคาสิโน =====
+  if (action === "menu") {
+    const sub = parts[2];
+    if (sub === "bj" || sub === "slots" || sub === "hilo") {
+      // ถ้าแบล็กแจ็กมีตาค้างอยู่ ให้เปิดตาค้างขึ้นมาเล่นต่อเลย
+      if (sub === "bj") {
+        const existing = activeBlackjack.get(userId);
+        if (existing && Date.now() - existing.createdAt < BLACKJACK_TTL_MS) {
+          await interaction.reply({
+            ...buildBlackjackPayload(existing),
+            flags: MessageFlags.Ephemeral,
+          });
+          return true;
+        }
+      }
+      await interaction.reply({
+        ...buildBetPickerPayload(sub, userId),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+    if (sub === "bj_switch" || sub === "slots_switch" || sub === "hilo_switch") {
+      const gameKey = sub.replace("_switch", "");
+      await interaction.update({
+        content: "",
+        ...buildBetPickerPayload(gameKey, userId),
+      });
+      return true;
+    }
+    if (sub === "cf") {
+      await interaction.reply({
+        ...buildCoinflipSidePicker(userId),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+    return false;
+  }
+
+  // ===== สถิติ & อันดับ =====
+  if (action === "stats") {
+    await interaction.reply({
+      embeds: [buildCasinoStatsEmbed(userId, displayName)],
+      flags: MessageFlags.Ephemeral,
+    });
+    return true;
+  }
+
+  if (action === "leaderboard") {
+    await interaction.reply({
+      embeds: [buildCasinoLeaderboardEmbed()],
+      flags: MessageFlags.Ephemeral,
+    });
+    return true;
+  }
+
+  // ===== เปิด Modal กรอกยอดเดิมพันเอง =====
+  if (action === "betmodal") {
+    const gameKey = parts[2];
+    await interaction.showModal(buildCustomBetModal(gameKey));
+    return true;
+  }
+
+  // ===== เลือกชิปเดิมพัน (Slots / Blackjack / Hi-Lo) =====
+  if (action === "bet") {
+    const gameKey = parts[2];
+    const check = validateBet(parts[3]);
+    if (!check.ok) {
+      await interaction.reply({
+        content: check.error,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (gameKey === "slots") {
+      await runSlotsRound(interaction, check.bet, { isUpdate: true });
+      return true;
+    }
+    if (gameKey === "bj") {
+      await startBlackjackRound(interaction, check.bet, { isUpdate: true });
+      return true;
+    }
+    if (gameKey === "hilo") {
+      await interaction.update(buildHiLoChoicePayload(userId, check.bet));
+      return true;
+    }
+    return false;
+  }
+
+  // ===== แทงหน้าไฮโล =====
+  if (action === "hilo") {
+    const choice = parts[2];
+    const check = validateBet(parts[3]);
+    if (!check.ok) {
+      await interaction.reply({
+        content: check.error,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+    await runHiLoRound(interaction, choice, check.bet);
+    return true;
+  }
+
+  // ===== ปุ่มเล่นแบล็กแจ็ก (Hit / Stand / Double) =====
+  if (action === "bj") {
+    const move = parts[2];
+    const session = activeBlackjack.get(userId);
+    if (!session || Date.now() - session.createdAt > BLACKJACK_TTL_MS) {
+      activeBlackjack.delete(userId);
+      await interaction.update({
+        content: "⌛ ตาแบล็กแจ็กหมดเวลาแล้วเพื่อน กดเลือกเดิมพันใหม่ได้เลย",
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    if (move === "hit") {
+      session.player.push(session.deck.pop());
+      const score = scoreHand(session.player);
+      if (score >= 21) {
+        if (score === 21) {
+          while (scoreHand(session.dealer) < 17) {
+            session.dealer.push(session.deck.pop());
+          }
+        }
+        await interaction.update(settleBlackjack(session));
+      } else {
+        await interaction.update(buildBlackjackPayload(session));
+      }
+      return true;
+    }
+
+    if (move === "stand") {
+      while (scoreHand(session.dealer) < 17) {
+        session.dealer.push(session.deck.pop());
+      }
+      await interaction.update(settleBlackjack(session));
+      return true;
+    }
+
+    if (move === "double") {
+      if (session.player.length !== 2) {
+        await interaction.reply({
+          content: "❌ เบิ้ล ×2 ได้เฉพาะตอนมีไพ่ 2 ใบแรกเท่านั้นเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      const extraDebit = tryDebitBet(userId, session.bet);
+      if (!extraDebit.ok) {
+        await interaction.reply({
+          content: `❌ เงินไม่พอเบิ้ล ×2 เพื่อน (ต้องการอีก **${fmt(session.bet)} G** ตอนนี้มี **${fmt(extraDebit.galleons)} G**)`,
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      session.bet *= 2;
+      session.player.push(session.deck.pop());
+      if (scoreHand(session.player) <= 21) {
+        while (scoreHand(session.dealer) < 17) {
+          session.dealer.push(session.deck.pop());
+        }
+      }
+      await interaction.update(settleBlackjack(session));
+      return true;
+    }
+    return false;
+  }
+
+  // ===== โยนเหรียญท้าเพื่อน (เลือกฝั่ง / รับคำท้า / ยกเลิก) =====
+  if (action === "cf") {
+    const sub = parts[2];
+    if (sub === "pick") {
+      const side = parts[3]; // heads | tails
+      await interaction.showModal(buildCustomBetModal(`cf_${side}`));
+      return true;
+    }
+
+    const flipId = parts[3];
+    const flip = pendingCoinflips.get(flipId);
+    if (!flip) {
+      await interaction.reply({
+        content: "⌛ โต๊ะโยนเหรียญนี้จบไปแล้วหรือหมดเวลาแล้วเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (sub === "cancel") {
+      if (flip.creatorId !== userId) {
+        await interaction.reply({
+          content: "❌ เฉพาะเจ้าของโต๊ะเท่านั้นที่กดยกเลิกได้นะเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      clearTimeout(flip.timeout);
+      pendingCoinflips.delete(flipId);
+      await interaction.update({
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("❌ ยกเลิกโต๊ะโยนเหรียญแล้ว")
+            .setDescription(`ยกเลิกโดย <@${userId}>`)
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      });
+      if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+      return true;
+    }
+
+    if (sub === "accept") {
+      if (flip.creatorId === userId) {
+        await interaction.reply({
+          content: "❌ จะโยนเหรียญกินเงินตัวเองเพื่ออะไรวะเพื่อน รอคนอื่นมากดรับดิ๊",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+
+      // เช็กเงินทั้ง 2 ฝ่ายพร้อมกันแบบ Atomic ก่อนปิดโต๊ะ
+      const eco = loadEconomy();
+      const creatorEco = getEconomyUser(eco, flip.creatorId);
+      const challengerEco = getEconomyUser(eco, userId);
+
+      if (challengerEco.galleons < flip.bet) {
+        await interaction.reply({
+          content: `❌ เงินไม่พอรับคำท้าเพื่อน! ต้องการ **${fmt(flip.bet)} G** (ตอนนี้มี **${fmt(challengerEco.galleons)} G**)`,
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (creatorEco.galleons < flip.bet) {
+        clearTimeout(flip.timeout);
+        pendingCoinflips.delete(flipId);
+        await interaction.update({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("❌ ยกเลิกโต๊ะโยนเหรียญอัตโนมัติ")
+              .setDescription(
+                `เจ้าโต๊ะ <@${flip.creatorId}> เงินไม่พอวางเดิมพัน **${fmt(flip.bet)} G** แล้ว!`
+              )
+              .setColor(0xe74c3c),
+          ],
+          components: [],
+        });
+        if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+        return true;
+      }
+
+      // ปิดโต๊ะก่อนโอนเงิน (กันกดรับพร้อมกัน 2 คน)
+      clearTimeout(flip.timeout);
+      pendingCoinflips.delete(flipId);
+
+      const landed = Math.random() < 0.5 ? "heads" : "tails";
+      const creatorWon = landed === flip.creatorSide;
+      const winnerId = creatorWon ? flip.creatorId : userId;
+      const loserId = creatorWon ? userId : flip.creatorId;
+
+      creatorEco.galleons -= flip.bet;
+      challengerEco.galleons -= flip.bet;
+      const pot = flip.bet * 2;
+      if (creatorWon) creatorEco.galleons += pot;
+      else challengerEco.galleons += pot;
+      saveEconomy(eco);
+
+      recordCasinoResult(winnerId, flip.bet, pot);
+      recordCasinoResult(loserId, flip.bet, 0);
+
+      const landedText =
+        landed === "heads" ? "🐉 หัว (มังกร)" : "🏰 ก้อย (ตราฮอกวอตส์)";
+
+      const resultEmbed = new EmbedBuilder()
+        .setTitle(`🪙 ผลโยนเหรียญ 1v1 — ออก ${landedText}!`)
+        .setDescription(
+          `🏆 **ผู้ชนะ:** <@${winnerId}> กวาดกองกลาง **+${fmt(pot)} G** *(กำไรสุทธิ **+${fmt(flip.bet)} G**)*\n` +
+            `💸 **ผู้แพ้:** <@${loserId}> เสียเดิมพัน **-${fmt(flip.bet)} G**\n\n` +
+            `💬 *doobby: "${pickQuote(DOOBBY_WIN_QUOTES)}"*`
+        )
+        .setColor(0x2ecc71);
+
+      await interaction.update({
+        embeds: [resultEmbed],
+        components: [],
+      });
+      if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function cleanupCasinoOnShutdown() {
+  for (const flip of pendingCoinflips.values()) {
+    clearTimeout(flip.timeout);
+    await flip.message
+      ?.edit({
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("🔄 ปิดโต๊ะโยนเหรียญชั่วคราว")
+            .setDescription("บอทกำลังรีสตาร์ทอัปเดตระบบ เปิดโต๊ะใหม่ได้เลยหลังบอทออนไลน์!")
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      })
+      .catch(() => {});
+  }
+  pendingCoinflips.clear();
+  activeBlackjack.clear();
+}
+
+module.exports = {
+  MIN_BET,
+  MAX_BET,
+  isCasinoCommand,
+  buildCasinoPanelPayload,
+  handleCasinoCommand,
+  handleCasinoInteraction,
+  setOnCasinoPublicEvent,
+  cleanupCasinoOnShutdown,
+};

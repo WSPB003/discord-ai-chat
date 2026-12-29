@@ -50,6 +50,14 @@ const {
   handleWorkInteraction,
   setOnWorkPublicAnnouncement,
 } = require("./work");
+const {
+  isCasinoCommand,
+  buildCasinoPanelPayload,
+  handleCasinoCommand,
+  handleCasinoInteraction,
+  setOnCasinoPublicEvent,
+  cleanupCasinoOnShutdown,
+} = require("./casino");
 const { DATA_DIR, loadPanels, savePanels } = require("./storage");
 
 function loadAIKeys() {
@@ -630,6 +638,17 @@ setOnWorkPublicAnnouncement((channelId) => {
     1800
   );
 });
+setOnCasinoPublicEvent((channelId) => {
+  const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
+  if (!casinoChannelId) return;
+  if (channelId && channelId !== casinoChannelId) return;
+  scheduleStickyPanel(
+    "casino",
+    casinoChannelId,
+    () => buildCasinoPanelPayload(),
+    1800
+  );
+});
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
@@ -639,10 +658,11 @@ client.once(Events.ClientReady, async (readyClient) => {
     type: ActivityType.Custom,
   });
 
-  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank, Vault และ Work (ถ้าตั้งไว้)
+  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank, Vault, Work และ Casino (ถ้าตั้งไว้)
   const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
   const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
   const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
+  const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
   await syncPanelMessage(
     readyClient,
     process.env.PVP_CHANNEL_ID?.trim(),
@@ -679,6 +699,14 @@ client.once(Events.ClientReady, async (readyClient) => {
       buildWorkPanelPayload()
     );
   }
+  if (casinoChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      casinoChannelId,
+      "casino",
+      buildCasinoPanelPayload()
+    );
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -690,8 +718,9 @@ client.on(Events.MessageCreate, async (message) => {
   const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
   const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
   const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
+  const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
 
-  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop / Bank / Vault / Work เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
+  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop / Bank / Vault / Work / Casino เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
   if (trimmedLower === "!menu" || trimmedLower === "!panel") {
     if (pvpChannelId && message.channelId === pvpChannelId) {
       await syncPanelMessage(
@@ -739,6 +768,16 @@ client.on(Events.MessageCreate, async (message) => {
         workChannelId,
         "work",
         buildWorkPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
+    if (casinoChannelId && message.channelId === casinoChannelId) {
+      await syncPanelMessage(
+        client,
+        casinoChannelId,
+        "casino",
+        buildCasinoPanelPayload(),
         { forceRepost: true }
       );
       return;
@@ -802,7 +841,7 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ถ้ามีคนพิมพ์ข้อความในห้อง Shop, Bank, Vault หรือ Work ให้ดึงแผงปุ่มกดไหลลงมาล่างสุดอัตโนมัติ
+  // ถ้ามีคนพิมพ์ข้อความในห้อง Shop, Bank, Vault, Work หรือ Casino ให้ดึงแผงปุ่มกดไหลลงมาล่างสุดอัตโนมัติ
   const maybeStickyShopOrBank = () => {
     if (shopChannelId && message.channelId === shopChannelId) {
       scheduleStickyPanel(
@@ -817,8 +856,43 @@ client.on(Events.MessageCreate, async (message) => {
       scheduleStickyPanel("vault", vaultChannelId, () => buildVaultPanelPayload(), 1800);
     } else if (workChannelId && message.channelId === workChannelId) {
       scheduleStickyPanel("work", workChannelId, () => buildWorkPanelPayload(), 1800);
+    } else if (casinoChannelId && message.channelId === casinoChannelId) {
+      scheduleStickyPanel(
+        "casino",
+        casinoChannelId,
+        () => buildCasinoPanelPayload(),
+        1800
+      );
     }
   };
+
+  // จัดการคาสิโนพ่อมด (!casino / !คาสิโน / !gamble) แยกห้องตาม CASINO_CHANNEL_ID
+  if (isCasinoCommand(message.content)) {
+    if (casinoChannelId && message.channelId !== casinoChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId ||
+        message.channelId === vaultChannelId ||
+        message.channelId === workChannelId
+      ) {
+        await message.reply({
+          content: `จะเข้าบ่อนวัดดวงไปห้อง <#${casinoChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleCasinoCommand(message).catch((err) => {
+      console.error("[Casino Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการระบบทำงานฮอกวอตส์ (!work / !ทำงาน / !job) แยกห้องตาม WORK_CHANNEL_ID
   if (isWorkCommand(message.content)) {
@@ -931,12 +1005,13 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ถ้ามีคนพิมพ์คุยปกติในห้อง Shop/Bank/Vault/Work หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
+  // ถ้ามีคนพิมพ์คุยปกติในห้อง Shop/Bank/Vault/Work/Casino หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
   if (
     (shopChannelId && message.channelId === shopChannelId) ||
     (bankChannelId && message.channelId === bankChannelId) ||
     (vaultChannelId && message.channelId === vaultChannelId) ||
-    (workChannelId && message.channelId === workChannelId)
+    (workChannelId && message.channelId === workChannelId) ||
+    (casinoChannelId && message.channelId === casinoChannelId)
   ) {
     maybeStickyShopOrBank();
   } else if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -1035,6 +1110,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (handledTeam) return;
     const handledWork = await handleWorkInteraction(interaction);
     if (handledWork) return;
+    const handledCasino = await handleCasinoInteraction(interaction);
+    if (handledCasino) return;
     const handledVault = await handleVaultInteraction(interaction);
     if (handledVault) return;
     const handledBank = await handleBankInteraction(interaction);
@@ -1082,6 +1159,7 @@ async function shutdown(signal) {
     Promise.allSettled([
       cleanupActiveDuelsOnShutdown(),
       cleanupTeamBattlesOnShutdown(),
+      cleanupCasinoOnShutdown(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
