@@ -18,7 +18,7 @@ const {
 } = require("./storage");
 
 const PENDING_TIMEOUT_MS = 60_000;
-const TURN_TIMEOUT_MS = 6_000; // 6 วินาทีถ้าไม่กดระบบจะเลือกคาถาให้เอง
+const TURN_TIMEOUT_MS = 8_000; // 8 วินาทีถ้าไม่กดระบบจะเลือกคาถาให้เอง
 const MAX_MISSED_TURNS = 2; // ไม่กดครบ 2 ตา ตัดสินให้คนเลือดเยอะกว่าชนะทันที
 const WIN_REWARD = 200;
 const LOSE_PENALTY = 100; // คนแพ้เสียเงิน 100 G (หักไม่ให้ติดลบ)
@@ -147,12 +147,12 @@ function notifyPvpEnded(channelId) {
   }
 }
 
-// เพิ่ม weight (ค่ายิ่งมากยิ่งสุ่มออกบ่อย) พร้อมชื่อและคำอธิบายภาษาไทย
+// เพิ่ม weight (ค่ายิ่งมากยิ่งสุ่มออกบ่อย) พร้อมชื่อและคำอธิบายสั้นกระชับภาษาไทย
 const SPELLS = {
   // โจมตี
   expelliarmus: {
     name: "ปลดอาวุธ",
-    desc: "โจมตี 12-18 ดาเมจ • โอกาส 35% ทำอีกฝ่ายอ่อนแรง (-30% ดาเมจ)",
+    desc: "12-18 ดาเมจ • อ่อนแรง 35%",
     cost: 15,
     minDmg: 12,
     maxDmg: 18,
@@ -162,7 +162,7 @@ const SPELLS = {
   },
   diffindo: {
     name: "เฉือนคมมีด",
-    desc: "โจมตี 16-22 ดาเมจ • เจาะเกราะได้บางส่วน",
+    desc: "16-22 ดาเมจ • เจาะเกราะ",
     cost: 20,
     minDmg: 16,
     maxDmg: 22,
@@ -172,7 +172,7 @@ const SPELLS = {
   },
   incendio: {
     name: "เพลิงผลาญ",
-    desc: "โจมตี 10-15 ดาเมจ • ติดไฟไหม้ -7 เลือด/เทิร์น (2 เทิร์น)",
+    desc: "10-15 ดาเมจ • เผา -7/เทิร์น (2 เทิร์น)",
     cost: 25,
     minDmg: 10,
     maxDmg: 15,
@@ -182,7 +182,7 @@ const SPELLS = {
   },
   stupefy: {
     name: "สะกดนิ่ง",
-    desc: "โจมตีแรง 24-32 ดาเมจ",
+    desc: "24-32 ดาเมจ",
     cost: 30,
     minDmg: 24,
     maxDmg: 32,
@@ -192,7 +192,7 @@ const SPELLS = {
   },
   bombarda: {
     name: "ระเบิดกัมปนาท",
-    desc: "ระเบิดใส่แรงมาก 34-44 ดาเมจ",
+    desc: "34-44 ดาเมจ",
     cost: 45,
     minDmg: 34,
     maxDmg: 44,
@@ -204,14 +204,14 @@ const SPELLS = {
   // ป้องกัน / ฟื้นฟู (protego การันตีขึ้นมือทุกเทิร์น ไม่ใส่ในกองสุ่ม)
   protego: {
     name: "เกราะเวท",
-    desc: "กางเกราะลดดาเมจ 50% ครั้งถัดไป + ฟื้นแรง +25",
+    desc: "ลดดาเมจ 50% + แรง +25",
     cost: -25,
     emoji: "🛡️",
     style: ButtonStyle.Success,
   },
   episkey: {
     name: "ฟื้นฟูบาดแผล",
-    desc: "ฮีลเลือดตัวเอง +18 ถึง +25 (ใช้ได้ 2 ครั้ง/แมตช์)",
+    desc: "ฮีลเลือด +18-25",
     cost: 20,
     emoji: "💚",
     style: ButtonStyle.Success,
@@ -220,7 +220,7 @@ const SPELLS = {
   },
   patronum: {
     name: "คาถาผู้พิทักษ์",
-    desc: "ล้างสถานะผิดปกติทั้งหมด + ฮีล +10 เลือด + ฟื้นแรง +15",
+    desc: "ล้างดีบัฟ + ฮีล 10 + แรง +15",
     cost: -15,
     emoji: "🦌",
     style: ButtonStyle.Success,
@@ -230,7 +230,7 @@ const SPELLS = {
   // ป่วน / ดีบัฟ
   petrificus: {
     name: "แช่แข็งตัว",
-    desc: "โจมตี 8-12 ดาเมจ • โอกาส 45% แช่แข็งข้ามเทิร์นอีกฝ่าย",
+    desc: "8-12 ดาเมจ • แช่แข็ง 45%",
     cost: 40,
     minDmg: 8,
     maxDmg: 12,
@@ -240,7 +240,7 @@ const SPELLS = {
   },
   confundo: {
     name: "คาถางงงวย",
-    desc: "ทำอีกฝ่ายสับสน เทิร์นหน้ามีโอกาส 50% ร่ายพลาดโดนตัวเอง",
+    desc: "สับสน 50% ตีตัวเอง",
     cost: 25,
     emoji: "🌀",
     style: ButtonStyle.Secondary,
@@ -250,7 +250,7 @@ const SPELLS = {
   // ศาสตร์มืด / คาถาต้องห้าม (เรทออกน้อยกว่า)
   sectumsempra: {
     name: "คมดาบโลหิต",
-    desc: "ศาสตร์มืด! โจมตี 32-42 ดาเมจ + เลือดออก -10 เลือด/เทิร์น (2 เทิร์น)",
+    desc: "32-42 ดาเมจ • เลือดออก -10/เทิร์น",
     cost: 55,
     minDmg: 32,
     maxDmg: 42,
@@ -261,7 +261,7 @@ const SPELLS = {
   },
   crucio: {
     name: "คำสาปกรีดแทง",
-    desc: "คำสาปต้องห้าม! โจมตี 42-52 ดาเมจ ทะลุเกราะ 100%",
+    desc: "42-52 ดาเมจ • ทะลุเกราะ",
     cost: 65,
     minDmg: 42,
     maxDmg: 52,
@@ -272,7 +272,7 @@ const SPELLS = {
   },
   imperio: {
     name: "คำสาปสะกดใจ",
-    desc: "คำสาปต้องห้าม! บังคับอีกฝ่ายโจมตีตัวเอง 20-28 ดาเมจ",
+    desc: "บังคับตีตัวเอง 20-28",
     cost: 60,
     minDmg: 20,
     maxDmg: 28,
@@ -283,7 +283,7 @@ const SPELLS = {
   },
   avada: {
     name: "คำสาปพิฆาต",
-    desc: "คำสาปต้องห้าม! ปิดฉาก 75-95 ดาเมจ ทะลุเกราะ (ถ้าอีกฝ่ายเลือด >50 มีโอกาสพลาด 25%)",
+    desc: "75-95 ทะลุเกราะ (พลาด 25% ถ้าเลือด >50)",
     cost: 95,
     minDmg: 75,
     maxDmg: 95,
@@ -447,56 +447,72 @@ function formatStatuses(p) {
 function formatHandGuide(player) {
   const lines = player.hand.map((key) => {
     const spell = SPELLS[key];
-    const costText =
-      spell.cost < 0 ? `+${Math.abs(spell.cost)} แรง` : `-${spell.cost} แรง`;
-    const notEnough =
-      spell.cost > 0 && player.stamina < spell.cost ? " *(แรงไม่พอ)*" : "";
-    return `${spell.emoji} **${spell.name} (${costText})**${notEnough} — ${spell.desc}`;
+    const notEnough = spell.cost > 0 && player.stamina < spell.cost;
+    const title = notEnough
+      ? `~~${spell.name}~~ *(แรงไม่พอ)*`
+      : `**${spell.name}**`;
+    return `${spell.emoji} ${title} — ${spell.desc}`;
   });
 
   lines.push(
-    `${SPELLS.protego.emoji} **${SPELLS.protego.name} (+25 แรง)** — ${SPELLS.protego.desc}`
+    `${SPELLS.protego.emoji} **${SPELLS.protego.name}** — ${SPELLS.protego.desc}`
   );
 
   if (player.wandDmg > 0 || player.wandCrit > 0) {
     const bonuses = [];
     if (player.wandDmg > 0) bonuses.push(`ดาเมจ +${player.wandDmg}`);
     if (player.wandCrit > 0) {
-      bonuses.push(`คริติคอล +${Math.round(player.wandCrit * 100)}%`);
+      bonuses.push(`คริ +${Math.round(player.wandCrit * 100)}%`);
     }
-    lines.push(`🪄 *โบนัสจาก${player.wandName}: ${bonuses.join(" | ")}*`);
+    lines.push(`🪄 *โบนัสไม้: ${bonuses.join(" | ")}*`);
   }
 
   return lines.join("\n");
 }
 
+function formatLogBlock(lastLog) {
+  if (!lastLog) return "";
+  return lastLog
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => `> ${line}`)
+    .join("\n");
+}
+
 function buildDuelEmbed(duel, lastLog = "เริ่มการประลอง!") {
   const { p1, p2, turn, round } = duel;
   const current = turn === p1.id ? p1 : p2;
+  const p1Turn = turn === p1.id ? "👉 " : "";
+  const p2Turn = turn === p2.id ? "👉 " : "";
 
   return new EmbedBuilder()
-    .setTitle(`⚡ ลานประลองเวท — เทิร์นที่ ${round}`)
+    .setTitle(`⚡ ลานประลอง 1v1 — เทิร์นที่ ${round}`)
     .setDescription(
-      `**ตาของ:** <@${current.id}> • ⏱️ มีเวลาเลือก **${TURN_TIMEOUT_MS / 1000} วินาที** *(ไม่กดสุ่มออกท่าให้ / ไม่กด ${MAX_MISSED_TURNS} ตาติด ตัดสินจากเลือดทันที)*\n\n${lastLog}`
+      `## 👉 ตาของ: <@${current.id}>\n${formatLogBlock(lastLog)}`
     )
     .addFields(
       {
-        name: `${p1.name} • 🪄 ${p1.wandName}${formatStatuses(p1)}`,
+        name: `${p1Turn}${p1.name}${formatStatuses(p1)}`,
         value:
-          `❤️ เลือด: ${makeBar(p1.hp, 100, "🟩")} **${p1.hp}/100**\n` +
-          `💧 แรง: ${makeBar(p1.stamina, p1.maxStamina, "🟦")} **${p1.stamina}/${p1.maxStamina}**`,
+          `❤️ **${p1.hp}**/100 ${makeBar(p1.hp, 100, "🟩")}\n` +
+          `💧 **${p1.stamina}**/${p1.maxStamina} ${makeBar(p1.stamina, p1.maxStamina, "🟦")}`,
+        inline: true,
       },
       {
-        name: `${p2.name} • 🪄 ${p2.wandName}${formatStatuses(p2)}`,
+        name: `${p2Turn}${p2.name}${formatStatuses(p2)}`,
         value:
-          `❤️ เลือด: ${makeBar(p2.hp, 100, "🟩")} **${p2.hp}/100**\n` +
-          `💧 แรง: ${makeBar(p2.stamina, p2.maxStamina, "🟦")} **${p2.stamina}/${p2.maxStamina}**`,
+          `❤️ **${p2.hp}**/100 ${makeBar(p2.hp, 100, "🟩")}\n` +
+          `💧 **${p2.stamina}**/${p2.maxStamina} ${makeBar(p2.stamina, p2.maxStamina, "🟦")}`,
+        inline: true,
       },
       {
-        name: `🃏 คาถาในมือของ ${current.name} รอบนี้`,
+        name: `🃏 คาถาของ ${current.name}`,
         value: formatHandGuide(current),
       }
     )
+    .setFooter({
+      text: `⏱️ เวลาเลือก ${TURN_TIMEOUT_MS / 1000} วิ • ไม่กดสุ่มท่าให้ • ไม่กด ${MAX_MISSED_TURNS} ตาติดตัดสินจากเลือด`,
+    })
     .setColor(0x9b59b6);
 }
 
@@ -774,9 +790,7 @@ function resetTurnTimeout(duelId, msg) {
       // ถ้าหมดเวลา 6 วิ (ยังไม่ครบ 2 ตา) -> ระบบสุ่มเลือกคาถาที่ร่ายได้ให้แทนอัตโนมัติ
       const autoKey = pickAutoSpell(attacker);
       const autoSpell = SPELLS[autoKey];
-      const autoNotice =
-        `⏱️ **หมดเวลา ${TURN_TIMEOUT_MS / 1000} วิ!** ระบบสุ่มเลือก **${autoSpell.name}** แทน <@${attacker.id}> ` +
-        `*(ไม่กด ${attacker.missedTurns}/${MAX_MISSED_TURNS} ตา — พลาดอีกครั้งตัดสินแพ้ชนะจากเลือดทันที!)*`;
+      const autoNotice = `⏱️ หมดเวลา! สุ่มใช้ **${autoSpell.name}** แทน <@${attacker.id}> *(ไม่กด ${attacker.missedTurns}/${MAX_MISSED_TURNS})*`;
 
       await resolveSpellTurn(
         (payload) => msg.edit(payload),
@@ -1856,6 +1870,7 @@ module.exports = {
   createPlayer,
   formatStatuses,
   formatHandGuide,
+  formatLogBlock,
   applyDotOnTurnStart,
   pickAutoSpell,
   executeSpellEffect,

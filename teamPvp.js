@@ -30,6 +30,7 @@ const {
   createPlayer,
   formatStatuses,
   formatHandGuide,
+  formatLogBlock,
   applyDotOnTurnStart,
   pickAutoSpell,
   executeSpellEffect,
@@ -308,18 +309,19 @@ async function createTeamLobby({ channel, replyMessage = null, host, hostName })
   }
 }
 
-// ===== UI สนามประลองทีม =====
+// ===== UI สนามประลองทีม (กระชับ อ่านง่าย ตาใครเด่นชัดเจน) =====
 function formatTeamField(team, currentTurnId, targetId) {
   return team
     .map((p) => {
       if (p.hp <= 0) {
-        return `💀 ~~${p.name}~~ *(หมดสติ)*`;
+        return `💀 ~~${p.name}~~`;
       }
       const marker =
-        p.id === currentTurnId ? "▶ " : p.id === targetId ? "🎯 " : "• ";
+        p.id === currentTurnId ? "👉 " : p.id === targetId ? "🎯 " : "• ";
+      const status = formatStatuses(p);
       return (
-        `${marker}**${p.name}** • 🪄 ${p.wandName}${formatStatuses(p)}\n` +
-        `   ❤️ ${p.hp}/100 | 💧 ${p.stamina}/${p.maxStamina}`
+        `${marker}**${p.name}**${status}\n` +
+        `❤️ **${p.hp}** | 💧 **${p.stamina}**/${p.maxStamina}`
       );
     })
     .join("\n");
@@ -335,23 +337,29 @@ function buildTeamBattleEmbed(match, lastLog) {
   return new EmbedBuilder()
     .setTitle(`👥 ลานประลองทีม — เทิร์นที่ ${match.round}`)
     .setDescription(
-      `**ตาของ:** ${teamTag} <@${current.id}> • 🎯 เป้าหมาย: **${target?.name || "-"}**\n` +
-        `⏱️ มีเวลาเลือก **${TURN_TIMEOUT_MS / 1000} วินาที** *(ไม่กดสุ่มออกท่าให้ / ไม่กด ${MAX_MISSED_TURNS} ตาติด ตัดสินจากผลรวมเลือดทีม!)*\n\n${lastLog}`
+      `## 👉 ${teamTag} ตาของ: <@${current.id}>\n` +
+        `🎯 เป้าหมาย: **${target?.name || "-"}**\n\n` +
+        `${formatLogBlock(lastLog)}`
     )
     .addFields(
       {
-        name: `🔴 ทีมแดง (รวมเลือด ${totalHpA})`,
+        name: `🔴 ทีมแดง (รวม ${totalHpA})`,
         value: formatTeamField(match.teamA, match.turnPlayerId, match.targetId),
+        inline: true,
       },
       {
-        name: `🔵 ทีมน้ำเงิน (รวมเลือด ${totalHpB})`,
+        name: `🔵 ทีมน้ำเงิน (รวม ${totalHpB})`,
         value: formatTeamField(match.teamB, match.turnPlayerId, match.targetId),
+        inline: true,
       },
       {
-        name: `🃏 คาถาในมือของ ${current.name} รอบนี้`,
+        name: `🃏 คาถาของ ${current.name}`,
         value: formatHandGuide(current),
       }
     )
+    .setFooter({
+      text: `⏱️ เวลาเลือก ${TURN_TIMEOUT_MS / 1000} วิ • ไม่กดสุ่มท่าให้ • ไม่กด ${MAX_MISSED_TURNS} ตาติดตัดสินจากผลรวมเลือดทีม`,
+    })
     .setColor(match.activeTeamKey === "A" ? 0xe74c3c : 0x3498db);
 }
 
@@ -601,9 +609,7 @@ function resetTeamTurnTimeout(matchId, msg) {
 
       const autoKey = pickAutoSpell(attacker);
       const autoSpell = SPELLS[autoKey];
-      const autoNotice =
-        `⏱️ **หมดเวลา ${TURN_TIMEOUT_MS / 1000} วิ!** ระบบสุ่มเลือก **${autoSpell.name}** แทน <@${attacker.id}> ` +
-        `*(ไม่กด ${attacker.missedTurns}/${MAX_MISSED_TURNS} ตา — พลาดอีกครั้งตัดสินจากผลรวมเลือดทั้งทีมทันที!)*`;
+      const autoNotice = `⏱️ หมดเวลา! สุ่มใช้ **${autoSpell.name}** แทน <@${attacker.id}> *(ไม่กด ${attacker.missedTurns}/${MAX_MISSED_TURNS})*`;
 
       await resolveTeamTurn(
         (payload) => msg.edit(payload),
