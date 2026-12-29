@@ -43,6 +43,13 @@ const {
   handleVaultCommand,
   handleVaultInteraction,
 } = require("./vault");
+const {
+  isWorkCommand,
+  buildWorkPanelPayload,
+  handleWorkCommand,
+  handleWorkInteraction,
+  setOnWorkPublicAnnouncement,
+} = require("./work");
 const { DATA_DIR, loadPanels, savePanels } = require("./storage");
 
 function loadAIKeys() {
@@ -559,7 +566,11 @@ async function syncPanelMessage(
             .catch(() => null);
           if (existing) {
             if (!forceRepost && latestMsgId === existing.id) {
-              await existing.edit(payload);
+              const editPayload =
+                payload.files && payload.files.length > 0
+                  ? { ...payload, attachments: [] }
+                  : payload;
+              await existing.edit(editPayload);
               return;
             }
             // ถ้าแผงเก่าโดนข้อความใหม่ดันขึ้นไปข้างบนแล้ว ให้ลบอันเก่าแล้วส่งลงล่างสุดแทน
@@ -608,6 +619,17 @@ function handlePvpRoomIdle(channelId) {
 
 setOnPvpActivityEnded(handlePvpRoomIdle);
 setOnTeamActivityEnded(handlePvpRoomIdle);
+setOnWorkPublicAnnouncement((channelId) => {
+  const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
+  if (!workChannelId) return;
+  if (channelId && channelId !== workChannelId) return;
+  scheduleStickyPanel(
+    "work",
+    workChannelId,
+    () => buildWorkPanelPayload(),
+    1800
+  );
+});
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
@@ -617,9 +639,10 @@ client.once(Events.ClientReady, async (readyClient) => {
     type: ActivityType.Custom,
   });
 
-  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank และ Vault (ถ้าตั้งไว้)
+  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank, Vault และ Work (ถ้าตั้งไว้)
   const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
   const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
+  const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
   await syncPanelMessage(
     readyClient,
     process.env.PVP_CHANNEL_ID?.trim(),
@@ -648,6 +671,14 @@ client.once(Events.ClientReady, async (readyClient) => {
       buildVaultPanelPayload()
     );
   }
+  if (workChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      workChannelId,
+      "work",
+      buildWorkPanelPayload()
+    );
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -658,8 +689,9 @@ client.on(Events.MessageCreate, async (message) => {
   const shopChannelId = getShopChannelId();
   const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
   const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
+  const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
 
-  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop / Bank / Vault เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
+  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop / Bank / Vault / Work เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
   if (trimmedLower === "!menu" || trimmedLower === "!panel") {
     if (pvpChannelId && message.channelId === pvpChannelId) {
       await syncPanelMessage(
@@ -697,6 +729,16 @@ client.on(Events.MessageCreate, async (message) => {
         vaultChannelId,
         "vault",
         buildVaultPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
+    if (workChannelId && message.channelId === workChannelId) {
+      await syncPanelMessage(
+        client,
+        workChannelId,
+        "work",
+        buildWorkPanelPayload(),
         { forceRepost: true }
       );
       return;
@@ -760,7 +802,7 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ถ้ามีคนพิมพ์ข้อความในห้อง Shop, Bank หรือ Vault ให้ดึงแผงปุ่มกดไหลลงมาล่างสุดอัตโนมัติ
+  // ถ้ามีคนพิมพ์ข้อความในห้อง Shop, Bank, Vault หรือ Work ให้ดึงแผงปุ่มกดไหลลงมาล่างสุดอัตโนมัติ
   const maybeStickyShopOrBank = () => {
     if (shopChannelId && message.channelId === shopChannelId) {
       scheduleStickyPanel(
@@ -773,8 +815,37 @@ client.on(Events.MessageCreate, async (message) => {
       scheduleStickyPanel("bank", bankChannelId, () => buildBankPanelPayload(), 1800);
     } else if (vaultChannelId && message.channelId === vaultChannelId) {
       scheduleStickyPanel("vault", vaultChannelId, () => buildVaultPanelPayload(), 1800);
+    } else if (workChannelId && message.channelId === workChannelId) {
+      scheduleStickyPanel("work", workChannelId, () => buildWorkPanelPayload(), 1800);
     }
   };
+
+  // จัดการระบบทำงานฮอกวอตส์ (!work / !ทำงาน / !job) แยกห้องตาม WORK_CHANNEL_ID
+  if (isWorkCommand(message.content)) {
+    if (workChannelId && message.channelId !== workChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId ||
+        message.channelId === vaultChannelId
+      ) {
+        await message.reply({
+          content: `จะไปทำงานหาเงินไปห้อง <#${workChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleWorkCommand(message).catch((err) => {
+      console.error("[Work Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการคลังเก็บของส่วนตัว (!vault / !คลัง / !bag / !additem / !removeitem)
   if (isVaultCommand(message.content)) {
@@ -784,7 +855,8 @@ client.on(Events.MessageCreate, async (message) => {
       !vaultChannelId ||
       message.channelId === vaultChannelId ||
       message.channelId === shopChannelId ||
-      message.channelId === pvpChannelId;
+      message.channelId === pvpChannelId ||
+      message.channelId === workChannelId;
 
     if (!allowedInChannel) {
       await message.reply({
@@ -859,11 +931,12 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ถ้ามีคนพิมพ์คุยปกติในห้อง Shop/Bank/Vault หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
+  // ถ้ามีคนพิมพ์คุยปกติในห้อง Shop/Bank/Vault/Work หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
   if (
     (shopChannelId && message.channelId === shopChannelId) ||
     (bankChannelId && message.channelId === bankChannelId) ||
-    (vaultChannelId && message.channelId === vaultChannelId)
+    (vaultChannelId && message.channelId === vaultChannelId) ||
+    (workChannelId && message.channelId === workChannelId)
   ) {
     maybeStickyShopOrBank();
   } else if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -960,6 +1033,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (handledDuel) return;
     const handledTeam = await handleTeamInteraction(interaction);
     if (handledTeam) return;
+    const handledWork = await handleWorkInteraction(interaction);
+    if (handledWork) return;
     const handledVault = await handleVaultInteraction(interaction);
     if (handledVault) return;
     const handledBank = await handleBankInteraction(interaction);

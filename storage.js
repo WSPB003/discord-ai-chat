@@ -8,6 +8,7 @@ const DATA_DIR =
   process.env.DATA_DIR?.trim() || path.join(__dirname, "data");
 const PVP_STATS_FILE = path.join(DATA_DIR, "pvp-stats.json");
 const ECONOMY_FILE = path.join(DATA_DIR, "economy.json");
+const WORK_STATS_FILE = path.join(DATA_DIR, "work-stats.json");
 const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
 function ensureDataDir() {
@@ -165,6 +166,34 @@ function getEconomyUser(economy, userId) {
   return u;
 }
 
+// ===== Work / Career Stats (data/work-stats.json) =====
+function loadWorkStats() {
+  return readJsonSafe(WORK_STATS_FILE);
+}
+
+function saveWorkStats(stats) {
+  writeJsonAtomic(WORK_STATS_FILE, stats);
+}
+
+function getWorkUser(stats, userId) {
+  if (!stats[userId] || typeof stats[userId] !== "object") {
+    stats[userId] = {
+      xp: 0,
+      level: 1,
+      totalWorks: 0,
+      successes: 0,
+      lastWork: 0,
+    };
+  }
+  const u = stats[userId];
+  if (typeof u.xp !== "number") u.xp = 0;
+  if (typeof u.level !== "number" || u.level < 1) u.level = 1;
+  if (typeof u.totalWorks !== "number") u.totalWorks = 0;
+  if (typeof u.successes !== "number") u.successes = 0;
+  if (typeof u.lastWork !== "number") u.lastWork = 0;
+  return u;
+}
+
 // ===== UI Panels Message IDs (data/panels.json) =====
 function loadPanels() {
   return readJsonSafe(PANELS_FILE);
@@ -178,6 +207,7 @@ module.exports = {
   DATA_DIR,
   PVP_STATS_FILE,
   ECONOMY_FILE,
+  WORK_STATS_FILE,
   PANELS_FILE,
   START_GALLEONS,
   loadPvpStats,
@@ -186,6 +216,9 @@ module.exports = {
   loadEconomy,
   saveEconomy,
   getEconomyUser,
+  loadWorkStats,
+  saveWorkStats,
+  getWorkUser,
   loadPanels,
   savePanels,
 };
