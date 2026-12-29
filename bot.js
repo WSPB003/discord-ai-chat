@@ -66,6 +66,24 @@ const {
   handleMineInteraction,
   setOnMiningPublicEvent,
 } = require("./mining");
+const {
+  isJailCommand,
+  getJailStatus,
+  formatJailBlockMessage,
+  buildJailPanelPayload,
+  handleJailCommand,
+  handleJailInteraction,
+  setOnJailPublicEvent,
+} = require("./jail");
+const {
+  isHeistCommand,
+  buildHeistPanelPayload,
+  handleHeistCommand,
+  handleHeistInteraction,
+  setOnHeistPublicEvent,
+  hasActiveHeistLobbyInChannel,
+  cleanupHeistOnShutdown,
+} = require("./heist");
 const { DATA_DIR, loadPanels, savePanels } = require("./storage");
 
 function loadAIKeys() {
@@ -622,6 +640,9 @@ function scheduleStickyPanel(panelKey, channelId, payloadFn, delayMs = 1500) {
     if (panelKey === "casino" && hasActiveCasinoTableInChannel(channelId)) {
       return;
     }
+    if (panelKey === "heist" && hasActiveHeistLobbyInChannel(channelId)) {
+      return;
+    }
     await syncPanelMessage(client, channelId, panelKey, payloadFn());
   }, delayMs);
   timer.unref?.();
@@ -666,6 +687,23 @@ setOnMiningPublicEvent((channelId) => {
   if (channelId && channelId !== mineChannelId) return;
   scheduleStickyPanel("mine", mineChannelId, () => buildMinePanelPayload(), 1800);
 });
+setOnJailPublicEvent((channelId) => {
+  const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
+  if (!jailChannelId) return;
+  if (channelId && channelId !== jailChannelId) return;
+  scheduleStickyPanel("jail", jailChannelId, () => buildJailPanelPayload(), 1800);
+});
+setOnHeistPublicEvent((channelId) => {
+  const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
+  if (!heistChannelId) return;
+  if (channelId && channelId !== heistChannelId) return;
+  scheduleStickyPanel(
+    "heist",
+    heistChannelId,
+    () => buildHeistPanelPayload(),
+    1800
+  );
+});
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
@@ -675,12 +713,14 @@ client.once(Events.ClientReady, async (readyClient) => {
     type: ActivityType.Custom,
   });
 
-  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank, Vault, Work, Casino และ Mine (ถ้าตั้งไว้)
+  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank, Vault, Work, Casino, Mine, Heist และ Jail (ถ้าตั้งไว้)
   const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
   const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
   const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
   const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
   const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
+  const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
+  const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
   await syncPanelMessage(
     readyClient,
     process.env.PVP_CHANNEL_ID?.trim(),
@@ -733,6 +773,22 @@ client.once(Events.ClientReady, async (readyClient) => {
       buildMinePanelPayload()
     );
   }
+  if (heistChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      heistChannelId,
+      "heist",
+      buildHeistPanelPayload()
+    );
+  }
+  if (jailChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      jailChannelId,
+      "jail",
+      buildJailPanelPayload()
+    );
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -746,8 +802,10 @@ client.on(Events.MessageCreate, async (message) => {
   const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
   const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
   const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
+  const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
+  const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
 
-  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop / Bank / Vault / Work / Casino / Mine เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
+  // พิมพ์ !menu หรือ !panel ในห้องต่างๆ เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
   if (trimmedLower === "!menu" || trimmedLower === "!panel") {
     if (pvpChannelId && message.channelId === pvpChannelId) {
       await syncPanelMessage(
@@ -817,6 +875,47 @@ client.on(Events.MessageCreate, async (message) => {
         buildMinePanelPayload(),
         { forceRepost: true }
       );
+      return;
+    }
+    if (heistChannelId && message.channelId === heistChannelId) {
+      await syncPanelMessage(
+        client,
+        heistChannelId,
+        "heist",
+        buildHeistPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
+    if (jailChannelId && message.channelId === jailChannelId) {
+      await syncPanelMessage(
+        client,
+        jailChannelId,
+        "jail",
+        buildJailPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
+  }
+
+  // ล็อกคำสั่งมินิเกมทั้งหมดหากผู้ใช้กำลังติดคุกอัซคาบัน
+  const firstCmdWord = trimmedLower.split(/\s+/)[0];
+  const isStatsWord = firstCmdWord === "!stats" || firstCmdWord === "!stat";
+  if (
+    !isStatsWord &&
+    (isTeamCommand(message.content) ||
+      isDuelCommand(message.content) ||
+      isWorkCommand(message.content) ||
+      isCasinoCommand(message.content) ||
+      isMineCommand(message.content) ||
+      isHeistCommand(message.content))
+  ) {
+    if (getJailStatus(message.author.id).jailed) {
+      await message.reply({
+        content: formatJailBlockMessage(message.author.id),
+        allowedMentions: SAFE_ALLOWED_MENTIONS,
+      });
       return;
     }
   }
@@ -902,8 +1001,79 @@ client.on(Events.MessageCreate, async (message) => {
       );
     } else if (mineChannelId && message.channelId === mineChannelId) {
       scheduleStickyPanel("mine", mineChannelId, () => buildMinePanelPayload(), 1800);
+    } else if (heistChannelId && message.channelId === heistChannelId) {
+      scheduleStickyPanel(
+        "heist",
+        heistChannelId,
+        () => buildHeistPanelPayload(),
+        1800
+      );
+    } else if (jailChannelId && message.channelId === jailChannelId) {
+      scheduleStickyPanel("jail", jailChannelId, () => buildJailPanelPayload(), 1800);
     }
   };
+
+  // จัดการระบบคุกอัซคาบัน (!jail / !คุก / !bail / !แหกคุก) แยกห้องตาม JAIL_CHANNEL_ID
+  if (isJailCommand(message.content)) {
+    if (jailChannelId && message.channelId !== jailChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId ||
+        message.channelId === vaultChannelId ||
+        message.channelId === workChannelId ||
+        message.channelId === casinoChannelId ||
+        message.channelId === mineChannelId ||
+        message.channelId === heistChannelId
+      ) {
+        await message.reply({
+          content: `เรื่องคุก ประกันตัว หรือแหกคุก ไปห้อง <#${jailChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleJailCommand(message).catch((err) => {
+      console.error("[Jail Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
+
+  // จัดการระบบปล้นธนาคาร & ล้วงกระเป๋าเพื่อน (!heist / !ปล้น / !rob) แยกห้องตาม HEIST_CHANNEL_ID
+  if (isHeistCommand(message.content)) {
+    if (heistChannelId && message.channelId !== heistChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId ||
+        message.channelId === vaultChannelId ||
+        message.channelId === workChannelId ||
+        message.channelId === casinoChannelId ||
+        message.channelId === mineChannelId ||
+        message.channelId === jailChannelId
+      ) {
+        await message.reply({
+          content: `จะรวมแก๊งปล้นไปห้อง <#${heistChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleHeistCommand(message).catch((err) => {
+      console.error("[Heist Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการระบบเหมืองขุดแร่ & ตีบวกไม้กายสิทธิ์ (!mine / !ขุดแร่ / !ตีบวก) แยกห้องตาม MINE_CHANNEL_ID
   if (isMineCommand(message.content)) {
@@ -1073,14 +1243,16 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ถ้ามีคนพิมพ์คุยปกติในห้อง Shop/Bank/Vault/Work/Casino/Mine หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
+  // ถ้ามีคนพิมพ์คุยปกติในห้องเกมต่างๆ หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
   if (
     (shopChannelId && message.channelId === shopChannelId) ||
     (bankChannelId && message.channelId === bankChannelId) ||
     (vaultChannelId && message.channelId === vaultChannelId) ||
     (workChannelId && message.channelId === workChannelId) ||
     (casinoChannelId && message.channelId === casinoChannelId) ||
-    (mineChannelId && message.channelId === mineChannelId)
+    (mineChannelId && message.channelId === mineChannelId) ||
+    (heistChannelId && message.channelId === heistChannelId) ||
+    (jailChannelId && message.channelId === jailChannelId)
   ) {
     maybeStickyShopOrBank();
   } else if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -1173,6 +1345,42 @@ client.on(Events.MessageCreate, async (message) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
+    // ล็อกปุ่มมินิเกมต่างๆ หากผู้ใช้กำลังติดคุกอัซคาบัน (ยังอนุญาตให้เช็กสถิติ, ธนาคาร, คลัง, และจัดการในคุกได้)
+    const cid = interaction.customId || "";
+    const isReadOnlyAllowedInJail =
+      cid === "work:profile" ||
+      cid === "casino:stats" ||
+      cid === "casino:leaderboard" ||
+      cid === "casino:exit" ||
+      cid === "pvp:menu:stats" ||
+      cid === "mine:bag" ||
+      cid === "heist:stats" ||
+      cid === "heist:leaderboard";
+
+    const isBlockedActivityPrefix =
+      cid.startsWith("pvp:") ||
+      cid.startsWith("team:") ||
+      cid.startsWith("work:") ||
+      cid.startsWith("casino:") ||
+      cid.startsWith("mine:") ||
+      cid.startsWith("heist:");
+
+    if (
+      isBlockedActivityPrefix &&
+      !isReadOnlyAllowedInJail &&
+      getJailStatus(interaction.user.id).jailed
+    ) {
+      await interaction.reply({
+        content: formatJailBlockMessage(interaction.user.id),
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    const handledJail = await handleJailInteraction(interaction);
+    if (handledJail) return;
+    const handledHeist = await handleHeistInteraction(interaction);
+    if (handledHeist) return;
     const handledDuel = await handleDuelInteraction(interaction);
     if (handledDuel) return;
     const handledTeam = await handleTeamInteraction(interaction);
@@ -1231,6 +1439,7 @@ async function shutdown(signal) {
       cleanupActiveDuelsOnShutdown(),
       cleanupTeamBattlesOnShutdown(),
       cleanupCasinoOnShutdown(),
+      cleanupHeistOnShutdown(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);

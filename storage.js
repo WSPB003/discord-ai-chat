@@ -11,6 +11,7 @@ const ECONOMY_FILE = path.join(DATA_DIR, "economy.json");
 const WORK_STATS_FILE = path.join(DATA_DIR, "work-stats.json");
 const CASINO_STATS_FILE = path.join(DATA_DIR, "casino-stats.json");
 const MINING_STATS_FILE = path.join(DATA_DIR, "mining-stats.json");
+const CRIME_STATS_FILE = path.join(DATA_DIR, "crime-stats.json");
 const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
 function ensureDataDir() {
@@ -264,6 +265,52 @@ function getMiningUser(stats, userId) {
   return u;
 }
 
+// ===== Crime & Jail Stats (data/crime-stats.json) =====
+function loadCrimeStats() {
+  return readJsonSafe(CRIME_STATS_FILE);
+}
+
+function saveCrimeStats(stats) {
+  writeJsonAtomic(CRIME_STATS_FILE, stats);
+}
+
+function getCrimeUser(stats, userId) {
+  if (!stats[userId] || typeof stats[userId] !== "object") {
+    stats[userId] = {
+      jailUntil: 0,
+      jailReason: "",
+      bailCost: 0,
+      lastEscapeAttempt: 0,
+      lastHeist: 0,
+      lastRob: 0,
+      robShieldUntil: 0,
+      heistsTotal: 0,
+      heistsWon: 0,
+      robsTotal: 0,
+      robsWon: 0,
+      timesJailed: 0,
+      escapesWon: 0,
+      totalStolen: 0,
+    };
+  }
+  const u = stats[userId];
+  if (typeof u.jailUntil !== "number") u.jailUntil = 0;
+  if (typeof u.jailReason !== "string") u.jailReason = "";
+  if (typeof u.bailCost !== "number") u.bailCost = 0;
+  if (typeof u.lastEscapeAttempt !== "number") u.lastEscapeAttempt = 0;
+  if (typeof u.lastHeist !== "number") u.lastHeist = 0;
+  if (typeof u.lastRob !== "number") u.lastRob = 0;
+  if (typeof u.robShieldUntil !== "number") u.robShieldUntil = 0;
+  if (typeof u.heistsTotal !== "number") u.heistsTotal = 0;
+  if (typeof u.heistsWon !== "number") u.heistsWon = 0;
+  if (typeof u.robsTotal !== "number") u.robsTotal = 0;
+  if (typeof u.robsWon !== "number") u.robsWon = 0;
+  if (typeof u.timesJailed !== "number") u.timesJailed = 0;
+  if (typeof u.escapesWon !== "number") u.escapesWon = 0;
+  if (typeof u.totalStolen !== "number") u.totalStolen = 0;
+  return u;
+}
+
 // ===== UI Panels Message IDs (data/panels.json) =====
 function loadPanels() {
   return readJsonSafe(PANELS_FILE);
@@ -280,6 +327,7 @@ module.exports = {
   WORK_STATS_FILE,
   CASINO_STATS_FILE,
   MINING_STATS_FILE,
+  CRIME_STATS_FILE,
   PANELS_FILE,
   START_GALLEONS,
   loadPvpStats,
@@ -297,6 +345,9 @@ module.exports = {
   loadMiningStats,
   saveMiningStats,
   getMiningUser,
+  loadCrimeStats,
+  saveCrimeStats,
+  getCrimeUser,
   loadPanels,
   savePanels,
 };
