@@ -822,7 +822,11 @@ async function handleTeamInteraction(interaction) {
       // ย้ายทีมหรือเข้าใหม่
       lobby.teamA = lobby.teamA.filter((m) => m.id !== userId);
       lobby.teamB = lobby.teamB.filter((m) => m.id !== userId);
-      destList.push({ id: userId, name: displayName });
+      if (targetTeam === "A") {
+        lobby.teamA.push({ id: userId, name: displayName });
+      } else {
+        lobby.teamB.push({ id: userId, name: displayName });
+      }
 
       await interaction.update({
         embeds: [buildLobbyEmbed(lobby)],
