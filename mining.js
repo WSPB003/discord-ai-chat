@@ -874,13 +874,20 @@ async function handleMineInteraction(interaction) {
     const foundLines = Object.entries(foundMap).map(([gKey, qty]) => {
       const g = GEMS[gKey];
       estVal += g.sellPrice * qty;
-      return `• ${g.emoji} **${g.name}** *(ระดับ${g.rarity})* **×${qty}** *(ขายได้ ${fmt(g.sellPrice * qty)} G)*`;
+      const nowHave = ecoUser.gems[gKey] || 0;
+      return `• ${g.emoji} **${g.name}** *(ระดับ${g.rarity})* **+${qty}** *(มูลค่า ${fmt(g.sellPrice * qty)} G • มีในกระเป๋า ${nowHave})*`;
     });
 
+    const summaryInline = Object.entries(foundMap)
+      .map(([gKey, qty]) => `${GEMS[gKey].emoji} **${GEMS[gKey].name}** ×${qty}`)
+      .join(", ");
+
     const embed = new EmbedBuilder()
-      .setTitle(`⛏️ ขุดแร่สำเร็จ! (${currentPick.emoji} ${currentPick.name})`)
+      .setTitle(
+        `⛏️ ขุดแร่สำเร็จ! (รอบที่ ${mUser.totalMines} • ${currentPick.emoji} ${currentPick.name})`
+      )
       .setDescription(
-        `คุณเหวี่ยงอีเต้อลงไปในเหมืองคริสตัลต้องห้ามและพบ:\n\n` +
+        `คุณเหวี่ยงอีเต้อลงไปในเหมืองคริสตัลต้องห้ามและขุดได้:\n\n` +
           `${foundLines.join("\n")}\n\n` +
           `💵 มูลค่ารวมรอบนี้: **~${fmt(estVal)} G** *(เก็บเข้ากระเป๋าอัญมณีแล้ว!)*\n` +
           `⏱️ คูลดาวน์ขุดรอบถัดไป: **10 วินาที**`
@@ -912,15 +919,13 @@ async function handleMineInteraction(interaction) {
 
     await respondEphemeralOrUpdate({ embeds: [embed], components: [row] });
 
-    // ประกาศอวดในห้องเมื่อขุดเจออัญมณีระดับตำนาน (ทับทิมศิลาอาถรรพ์)
-    if (foundRare.length > 0) {
-      await interaction.channel
-        ?.send(
-          `💎🔥 **ดวงโคตรดี!!** <@${userId}> ขุดเหมืองเจอ **${foundRare[0].emoji} ${foundRare[0].name} ×${foundRare.length}** (ระดับตำนาน!)`
-        )
-        .catch(() => {});
-      if (onMiningPublicEvent) onMiningPublicEvent(interaction.channelId);
-    }
+    // โพสต์บอกในห้องว่าขุดได้อะไร (ถ้าเจอแร่ระดับตำนานจะไฮไลต์พิเศษ!)
+    const publicLine =
+      foundRare.length > 0
+        ? `💎🔥 **ดวงโคตรดี!!** <@${userId}> ขุดได้ ${summaryInline} *(มูลค่า ~${fmt(estVal)} G)*`
+        : `⛏️ <@${userId}> ขุดแร่ได้ ${summaryInline} *(~${fmt(estVal)} G)*`;
+    await interaction.channel?.send(publicLine).catch(() => {});
+    if (onMiningPublicEvent) onMiningPublicEvent(interaction.channelId);
     return true;
   }
 
