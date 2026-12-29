@@ -1,0 +1,1055 @@
+const fs = require("fs");
+const path = require("path");
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  MessageFlags,
+  StringSelectMenuBuilder,
+} = require("discord.js");
+const {
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+  loadMiningStats,
+  saveMiningStats,
+  getMiningUser,
+} = require("./storage");
+const { SHOP_ITEMS } = require("./shop");
+
+const MINE_COOLDOWN_MS = 5 * 60 * 1000; // คูลดาวน์ขุดแร่ 5 นาที
+const TRAINING_WAND_KEY = "wand_training";
+
+const ASSETS_DIR = path.join(__dirname, "assets");
+const MINE_BANNER_FILE = path.join(ASSETS_DIR, "mine-banner.png");
+const MINE_BANNER_NAME = "mine-banner.png";
+
+let onMiningPublicEvent = null;
+
+function setOnMiningPublicEvent(cb) {
+  onMiningPublicEvent = typeof cb === "function" ? cb : null;
+}
+
+// ===== อัญมณี 5 ระดับ =====
+const GEMS = {
+  quartz: {
+    key: "quartz",
+    emoji: "🪨",
+    name: "หินควอตซ์เวท",
+    rarity: "ธรรมดา",
+    sellPrice: 25,
+    weight: 45,
+    rare: false,
+  },
+  emerald: {
+    key: "emerald",
+    emoji: "🟢",
+    name: "มรกตเรือนกระจก",
+    rarity: "ไม่ธรรมดา",
+    sellPrice: 60,
+    weight: 28,
+    rare: false,
+  },
+  sapphire: {
+    key: "sapphire",
+    emoji: "🔵",
+    name: "ไพลินจันทรา",
+    rarity: "หายาก",
+    sellPrice: 140,
+    weight: 16,
+    rare: false,
+  },
+  amethyst: {
+    key: "amethyst",
+    emoji: "🟣",
+    name: "อเมทิสต์ต้องห้าม",
+    rarity: "ระดับสูง",
+    sellPrice: 320,
+    weight: 8,
+    rare: false,
+  },
+  ruby: {
+    key: "ruby",
+    emoji: "🔴",
+    name: "ทับทิมศิลาอาถรรพ์",
+    rarity: "ตำนาน",
+    sellPrice: 800,
+    weight: 3,
+    rare: true,
+  },
+};
+
+const GEM_ORDER = ["quartz", "emerald", "sapphire", "amethyst", "ruby"];
+
+// ===== ที่ขุดแร่ (Pickaxes — ต้องซื้อก่อนถึงจะขุดแร่ได้!) =====
+const PICKAXES = {
+  wood: {
+    key: "wood",
+    tier: 1,
+    emoji: "🪵",
+    name: "อีเต้อไม้เวทมนตร์",
+    price: 200,
+    minDrops: 1,
+    maxDrops: 2,
+    rareBoost: 1.0,
+    desc: "ขุดได้ 1–2 ชิ้น/รอบ • ระดับเริ่มต้นสำหรับเข้าเหมือง",
+  },
+  iron: {
+    key: "iron",
+    tier: 2,
+    emoji: "⛏️",
+    name: "อีเต้อเหล็กกล้า",
+    price: 600,
+    minDrops: 2,
+    maxDrops: 2,
+    rareBoost: 1.2,
+    desc: "ขุดได้ 2 ชิ้น/รอบ • เพิ่มโอกาสแร่หายาก +20%",
+  },
+  silver: {
+    key: "silver",
+    tier: 3,
+    emoji: "🥈",
+    name: "อีเต้อเงินเวทมนตร์",
+    price: 1500,
+    minDrops: 2,
+    maxDrops: 3,
+    rareBoost: 1.45,
+    desc: "ขุดได้ 2–3 ชิ้น/รอบ • เพิ่มโอกาสแร่หายาก +45%",
+  },
+  goblin: {
+    key: "goblin",
+    tier: 4,
+    emoji: "👑",
+    name: "อีเต้อก็อบลินกริงกอตส์",
+    price: 3500,
+    minDrops: 3,
+    maxDrops: 3,
+    rareBoost: 1.85,
+    desc: "ขุดได้ 3 ชิ้น/รอบ • เพิ่มโอกาสแร่หายาก +85%",
+  },
+};
+
+const PICKAXE_ORDER = ["wood", "iron", "silver", "goblin"];
+
+// ===== ตารางตีบวกอัปเกรดไม้กายสิทธิ์ (+1 ถึง +5) =====
+const WAND_UPGRADE_LEVELS = {
+  1: {
+    level: 1,
+    bonusDmg: 2,
+    bonusStamina: 0,
+    goldCost: 100,
+    gems: { quartz: 3 },
+    chance: 1.0,
+  },
+  2: {
+    level: 2,
+    bonusDmg: 4,
+    bonusStamina: 0,
+    goldCost: 200,
+    gems: { emerald: 3 },
+    chance: 0.85,
+  },
+  3: {
+    level: 3,
+    bonusDmg: 6,
+    bonusStamina: 0,
+    goldCost: 400,
+    gems: { sapphire: 3 },
+    chance: 0.7,
+  },
+  4: {
+    level: 4,
+    bonusDmg: 9,
+    bonusStamina: 0,
+    goldCost: 700,
+    gems: { amethyst: 2, sapphire: 2 },
+    chance: 0.5,
+  },
+  5: {
+    level: 5,
+    bonusDmg: 12,
+    bonusStamina: 5,
+    goldCost: 1200,
+    gems: { ruby: 2, amethyst: 2 },
+    chance: 0.35,
+  },
+};
+
+const MAX_WAND_UPGRADE = 5;
+
+function fmt(n) {
+  return Math.floor(Number(n) || 0).toLocaleString();
+}
+
+function randInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function formatCooldownRemaining(ms) {
+  const totalSec = Math.max(1, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return mins > 0
+    ? `${mins} นาที ${secs < 10 ? "0" : ""}${secs} วิ`
+    : `${secs} วินาที`;
+}
+
+function buildMineBannerAttachment() {
+  if (!fs.existsSync(MINE_BANNER_FILE)) return null;
+  return {
+    attachment: new AttachmentBuilder(MINE_BANNER_FILE, {
+      name: MINE_BANNER_NAME,
+    }),
+    url: `attachment://${MINE_BANNER_NAME}`,
+  };
+}
+
+// ===== Shared Wand Upgrade Helpers (ใช้ร่วมกันทั้ง pvp.js, teamPvp.js, vault.js, mining.js) =====
+function getWandUpgradeLevel(economyUser, wandKey) {
+  const effectiveKey = wandKey || TRAINING_WAND_KEY;
+  const raw = Number(economyUser?.wandUpgrades?.[effectiveKey]) || 0;
+  return Math.max(0, Math.min(MAX_WAND_UPGRADE, Math.floor(raw)));
+}
+
+function getWandUpgradeBonus(level) {
+  const cfg = WAND_UPGRADE_LEVELS[level];
+  if (!cfg) return { bonusDmg: 0, bonusStamina: 0 };
+  return { bonusDmg: cfg.bonusDmg, bonusStamina: cfg.bonusStamina };
+}
+
+function getWandEffectiveInfo(economyUser, wandKey) {
+  const effectiveKey = wandKey || TRAINING_WAND_KEY;
+  const shopWand = wandKey ? SHOP_ITEMS[wandKey] : null;
+  const baseName = shopWand ? shopWand.name : "ไม้ฝึกหัด";
+  const baseDmg = shopWand ? shopWand.bonusDmg : 0;
+  const baseCrit = shopWand ? shopWand.bonusCrit : 0;
+
+  const upgradeLevel = getWandUpgradeLevel(economyUser, effectiveKey);
+  const upg = getWandUpgradeBonus(upgradeLevel);
+
+  return {
+    key: effectiveKey,
+    baseName,
+    displayName: upgradeLevel > 0 ? `${baseName} (+${upgradeLevel})` : baseName,
+    upgradeLevel,
+    baseDmg,
+    upgradeDmg: upg.bonusDmg,
+    totalDmg: baseDmg + upg.bonusDmg,
+    bonusCrit: baseCrit,
+    bonusStamina: upg.bonusStamina,
+  };
+}
+
+function isMineCommand(content = "") {
+  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
+  return (
+    cmd === "!mine" ||
+    cmd === "!ขุด" ||
+    cmd === "!ขุดแร่" ||
+    cmd === "!เหมือง" ||
+    cmd === "!upgrade" ||
+    cmd === "!ตีบวก"
+  );
+}
+
+function rollOneGem(pickaxe) {
+  const boost = pickaxe?.rareBoost || 1.0;
+  // เพิ่มน้ำหนักให้กับแร่ระดับหายากขึ้นไปตามระดับอีเต้อ
+  const weighted = GEM_ORDER.map((key) => {
+    const g = GEMS[key];
+    let w = g.weight;
+    if (key === "sapphire") w = w * (1 + (boost - 1) * 0.6);
+    else if (key === "amethyst") w = w * boost;
+    else if (key === "ruby") w = w * boost;
+    return { gem: g, weight: w };
+  });
+
+  const total = weighted.reduce((sum, entry) => sum + entry.weight, 0);
+  let r = Math.random() * total;
+  for (const entry of weighted) {
+    r -= entry.weight;
+    if (r <= 0) return entry.gem;
+  }
+  return GEMS.quartz;
+}
+
+function formatGemRequirements(gemsReq, userGems) {
+  return Object.entries(gemsReq)
+    .map(([gKey, need]) => {
+      const g = GEMS[gKey];
+      const have = userGems[gKey] || 0;
+      const ok = have >= need ? "✅" : "❌";
+      return `${ok} ${g.emoji} **${g.name}** (${have}/${need})`;
+    })
+    .join(" • ");
+}
+
+function hasEnoughGems(userGems, gemsReq) {
+  return Object.entries(gemsReq).every(
+    ([gKey, need]) => (userGems[gKey] || 0) >= need
+  );
+}
+
+function getUserOwnedWands(user) {
+  const owned = [
+    {
+      key: TRAINING_WAND_KEY,
+      equipped: !user.equippedWand,
+    },
+  ];
+  for (const [key, qty] of Object.entries(user.inventory || {})) {
+    if (qty > 0 && SHOP_ITEMS[key]?.type === "wand") {
+      owned.push({
+        key,
+        equipped: user.equippedWand === key,
+      });
+    }
+  }
+  return owned;
+}
+
+// ===== แผงหลักห้อง #เหมืองแร่ =====
+function buildMinePanelPayload() {
+  const banner = buildMineBannerAttachment();
+
+  const embed = new EmbedBuilder()
+    .setTitle("⛏️ เหมืองคริสตัลต้องห้าม | Forbidden Crystal Mine")
+    .setDescription(
+      "ขุดหาอัญมณีเวทมนตร์เพื่อนำไป **💰 ขายแลกเหรียญ Galleons** หรือ **✨ ตีบวกไม้กายสิทธิ์ (`+1` ถึง `+5`)** เพิ่มพลังในลานประลอง!\n\n" +
+        "⚠️ **เงื่อนไขเข้าเหมือง:** ต้องซื้อ **ที่ขุดแร่ (อีเต้อ)** ก่อนเริ่มขุด *(เริ่มต้นเพียง `200 G` ที่ปุ่ม **🛠️ ซื้อ/อัปเกรดที่ขุด**)*\n" +
+        "• 🪨 ควอตซ์ (`25 G`) • 🟢 มรกต (`60 G`) • 🔵 ไพลิน (`140 G`) • 🟣 อเมทิสต์ (`320 G`) • 🔴 ทับทิม (`800 G`)\n" +
+        "• ✨ ตีบวกไม้กายสิทธิ์สูงสุด **`+5`** *(ดาเมจสูงสุด `+12` + แรงเริ่มต้น `+5` • ตีพลาดไม้ไม่แตก/ไม่ลดขั้น!)*\n\n" +
+        "⏱️ *คูลดาวน์ขุดแร่ **5 นาที/รอบ** • อีเต้อยิ่งดี ยิ่งขุดได้เยอะและมีโอกาสเจอแร่ตำนานสูงขึ้น!*"
+    )
+    .setColor(0x1abc9c);
+
+  if (banner) {
+    embed.setImage(banner.url);
+  }
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("mine:dig")
+      .setLabel("ขุดแร่")
+      .setEmoji("⛏️")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId("mine:sell_menu")
+      .setLabel("ขายอัญมณี")
+      .setEmoji("💰")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("mine:upgrade_menu")
+      .setLabel("ตีบวกไม้กายสิทธิ์")
+      .setEmoji("✨")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("mine:pickaxe_menu")
+      .setLabel("ซื้อ/อัปเกรดที่ขุด")
+      .setEmoji("🛠️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("mine:bag")
+      .setLabel("กระเป๋าอัญมณี")
+      .setEmoji("💎")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("vault:menu:open")
+      .setLabel("คลังเก็บของ")
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("bank:menu:bal")
+      .setLabel("เช็กบัญชีธนาคาร")
+      .setEmoji("🏦")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return {
+    embeds: [embed],
+    components: [row1, row2],
+    files: banner ? [banner.attachment] : [],
+  };
+}
+
+// ===== มุมมองร้านซื้อ/อัปเกรดที่ขุดแร่ =====
+function buildPickaxeShopView(userId, notice = "") {
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+  const mStats = loadMiningStats();
+  const mUser = getMiningUser(mStats, userId);
+
+  const currentPick = mUser.pickaxe ? PICKAXES[mUser.pickaxe] : null;
+  const currentTier = currentPick ? currentPick.tier : 0;
+
+  const pickLines = PICKAXE_ORDER.map((k) => {
+    const p = PICKAXES[k];
+    const tag =
+      currentTier === p.tier
+        ? " **[กำลังใช้อยู่ ✅]**"
+        : currentTier > p.tier
+          ? " *(ผ่านขั้นนี้แล้ว)*"
+          : "";
+    return `${p.emoji} **${p.name}**${tag} — \`${fmt(p.price)} G\`\n└ ${p.desc}`;
+  });
+
+  const header = notice ? `${notice}\n\n` : "";
+  const embed = new EmbedBuilder()
+    .setTitle("🛠️ ร้านช่างตีเหล็ก — ซื้อ & อัปเกรดที่ขุดแร่")
+    .setDescription(
+      `${header}💰 เงินในกระเป๋าตอนนี้: **${fmt(ecoUser.galleons)} G**\n` +
+        `⛏️ ที่ขุดปัจจุบัน: ${currentPick ? `${currentPick.emoji} **${currentPick.name}**` : "❌ **ยังไม่มีที่ขุด (ต้องซื้อก่อนถึงจะขุดแร่ได้!)**"}\n\n` +
+        `${pickLines.join("\n\n")}`
+    )
+    .setColor(0xe67e22);
+
+  const buyRow = new ActionRowBuilder().addComponents(
+    ...PICKAXE_ORDER.map((k) => {
+      const p = PICKAXES[k];
+      const ownedOrLower = currentTier >= p.tier;
+      return new ButtonBuilder()
+        .setCustomId(`mine:buy_pickaxe:${k}`)
+        .setLabel(
+          currentTier === p.tier
+            ? `${p.name.replace("อีเต้อ", "")} (ใช้อยู่)`
+            : `${p.name.replace("อีเต้อ", "")} (${fmt(p.price)} G)`
+        )
+        .setEmoji(p.emoji)
+        .setStyle(currentTier === p.tier ? ButtonStyle.Success : ButtonStyle.Primary)
+        .setDisabled(ownedOrLower || ecoUser.galleons < p.price);
+    })
+  );
+
+  const actionRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("mine:dig")
+      .setLabel("ไปขุดแร่เลย!")
+      .setEmoji("⛏️")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(!currentPick),
+    new ButtonBuilder()
+      .setCustomId("mine:bag")
+      .setLabel("กระเป๋าอัญมณี")
+      .setEmoji("💎")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [buyRow, actionRow] };
+}
+
+// ===== มุมมองกระเป๋าอัญมณี & สถิติขุดแร่ =====
+function buildGemBagView(userId, displayName, notice = "") {
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+  const mStats = loadMiningStats();
+  const mUser = getMiningUser(mStats, userId);
+
+  const currentPick = mUser.pickaxe ? PICKAXES[mUser.pickaxe] : null;
+  let totalValue = 0;
+  const gemLines = GEM_ORDER.map((k) => {
+    const g = GEMS[k];
+    const qty = ecoUser.gems[k] || 0;
+    const val = qty * g.sellPrice;
+    totalValue += val;
+    return `${g.emoji} **${g.name}** *(ขาย ${fmt(g.sellPrice)} G)* — มี **×${qty}** *(มูลค่า ${fmt(val)} G)*`;
+  });
+
+  const cdLeft = MINE_COOLDOWN_MS - (Date.now() - mUser.lastMine);
+  const cdText = !currentPick
+    ? "❌ ยังไม่มีที่ขุดแร่ *(กดซื้อด้านล่างก่อน!)*"
+    : cdLeft > 0
+      ? `⏳ เหลืออีก **${formatCooldownRemaining(cdLeft)}**`
+      : "✅ **พร้อมขุดแร่แล้ว!**";
+
+  const header = notice ? `${notice}\n\n` : "";
+  const embed = new EmbedBuilder()
+    .setTitle(`💎 กระเป๋าอัญมณีของ ${displayName}`)
+    .setDescription(
+      `${header}` +
+        `⛏️ ที่ขุดปัจจุบัน: ${currentPick ? `${currentPick.emoji} **${currentPick.name}**` : "❌ **ยังไม่มีที่ขุด**"}\n` +
+        `⏱️ สถานะขุดแร่: ${cdText}\n` +
+        `💰 เงินคงเหลือ: **${fmt(ecoUser.galleons)} G** • 📊 ขุดไปแล้ว **${mUser.totalMines}** รอบ (ได้แร่รวม ${mUser.gemsFound} ชิ้น)\n\n` +
+        `${gemLines.join("\n")}\n\n` +
+        `💵 **มูลค่าอัญมณีรวมทั้งหมด:** **${fmt(totalValue)} G**`
+    )
+    .setColor(0x1abc9c);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("mine:dig")
+      .setLabel("ขุดแร่")
+      .setEmoji("⛏️")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(!currentPick || cdLeft > 0),
+    new ButtonBuilder()
+      .setCustomId("mine:sell_menu")
+      .setLabel("ขายอัญมณี")
+      .setEmoji("💰")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(totalValue <= 0),
+    new ButtonBuilder()
+      .setCustomId("mine:upgrade_menu")
+      .setLabel("ตีบวกไม้กายสิทธิ์")
+      .setEmoji("✨")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("mine:pickaxe_menu")
+      .setLabel("ซื้อ/อัปเกรดที่ขุด")
+      .setEmoji("🛠️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row] };
+}
+
+// ===== มุมมองขายอัญมณี =====
+function buildSellGemsView(userId, notice = "") {
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+
+  let totalValue = 0;
+  let totalCount = 0;
+  const sellableOptions = [];
+
+  const lines = GEM_ORDER.map((k) => {
+    const g = GEMS[k];
+    const qty = ecoUser.gems[k] || 0;
+    const val = qty * g.sellPrice;
+    totalValue += val;
+    totalCount += qty;
+    if (qty > 0) {
+      sellableOptions.push({
+        label: `ขาย ${g.name} ทั้งหมด (×${qty} = +${fmt(val)} G)`,
+        description: `ชิ้นละ ${fmt(g.sellPrice)} G`,
+        value: k,
+        emoji: g.emoji,
+      });
+    }
+    return `${g.emoji} **${g.name}** — มี **×${qty}** *(ขายได้ ${fmt(val)} G)*`;
+  });
+
+  const header = notice ? `${notice}\n\n` : "";
+  const embed = new EmbedBuilder()
+    .setTitle("💰 ตลาดรับซื้ออัญมณีเวทมนตร์")
+    .setDescription(
+      `${header}💰 เงินในกระเป๋า: **${fmt(ecoUser.galleons)} G**\n\n` +
+        `${lines.join("\n")}\n\n` +
+        `💵 **ขายทั้งหมดรับทันที:** **+${fmt(totalValue)} G**`
+    )
+    .setColor(0xf1c40f);
+
+  const components = [];
+  if (sellableOptions.length > 0) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId("mine:sell_select")
+          .setPlaceholder("เลือกชนิดอัญมณีที่ต้องการขาย...")
+          .addOptions(sellableOptions)
+      )
+    );
+  }
+
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("mine:sell_all")
+        .setLabel(`ขายทั้งหมด (+${fmt(totalValue)} G)`)
+        .setEmoji("💎")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(totalCount <= 0),
+      new ButtonBuilder()
+        .setCustomId("mine:upgrade_menu")
+        .setLabel("เก็บไว้ตีบวกไม้")
+        .setEmoji("✨")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId("mine:bag")
+        .setLabel("กลับกระเป๋าอัญมณี")
+        .setEmoji("◀️")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return { embeds: [embed], components };
+}
+
+// ===== มุมมองตีบวกไม้กายสิทธิ์ =====
+function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+  const ownedWands = getUserOwnedWands(ecoUser);
+
+  const targetKey =
+    selectedWandKey && ownedWands.some((w) => w.key === selectedWandKey)
+      ? selectedWandKey
+      : ecoUser.equippedWand || TRAINING_WAND_KEY;
+
+  const info = getWandEffectiveInfo(
+    ecoUser,
+    targetKey === TRAINING_WAND_KEY ? null : targetKey
+  );
+  const nextLvl = info.upgradeLevel + 1;
+  const nextCfg = WAND_UPGRADE_LEVELS[nextLvl];
+
+  const header = notice ? `${notice}\n\n` : "";
+  let upgradeDetails = "";
+  let canUpgrade = false;
+
+  if (!nextCfg) {
+    upgradeDetails =
+      "🏆 **ไม้นี้ตีบวกเต็มระดับสูงสุด (+5 MAX) แล้ว!**\n" +
+      `✨ พลังรวมในลานประลอง: **ดาเมจ +${info.totalDmg}**` +
+      (info.bonusCrit > 0
+        ? ` | **คริ +${Math.round(info.bonusCrit * 100)}%**`
+        : "") +
+      (info.bonusStamina > 0 ? ` | **แรงเริ่ม +${info.bonusStamina}**` : "");
+  } else {
+    const enoughGold = ecoUser.galleons >= nextCfg.goldCost;
+    const enoughGems = hasEnoughGems(ecoUser.gems, nextCfg.gems);
+    canUpgrade = enoughGold && enoughGems;
+
+    const nextTotalDmg = info.baseDmg + nextCfg.bonusDmg;
+    const stNote =
+      nextCfg.bonusStamina > 0 ? ` + **แรงเริ่ม +${nextCfg.bonusStamina}**` : "";
+
+    upgradeDetails =
+      `🔮 **ตีบวกขึ้นระดับ \`+${nextLvl}\`** *(โอกาสสำเร็จ **${Math.round(nextCfg.chance * 100)}%** • พลาดไม้ไม่แตก/ไม่ลดขั้น)*\n` +
+      `📈 พลังที่จะได้: ดาเมจ **+${info.totalDmg} ➜ +${nextTotalDmg}**${stNote}\n\n` +
+      `📦 **วัตถุดิบที่ต้องใช้:**\n` +
+      `${formatGemRequirements(nextCfg.gems, ecoUser.gems)}\n` +
+      `${enoughGold ? "✅" : "❌"} 💰 ค่าช่างตีบวก: **${fmt(nextCfg.goldCost)} G** *(มี ${fmt(ecoUser.galleons)} G)*`;
+  }
+
+  const embed = new EmbedBuilder()
+    .setTitle("✨ แท่นตีบวกไม้กายสิทธิ์ | Wand Forge")
+    .setDescription(
+      `${header}` +
+        `🪄 **ไม้ที่เลือก:** **${info.displayName}**` +
+        `${(ecoUser.equippedWand || TRAINING_WAND_KEY) === targetKey ? " *(กำลังถืออยู่)*" : ""}\n` +
+        `⚡ พลังปัจจุบัน: ดาเมจ **+${info.totalDmg}**` +
+        (info.bonusCrit > 0
+          ? ` | คริ **+${Math.round(info.bonusCrit * 100)}%**`
+          : "") +
+        (info.bonusStamina > 0 ? ` | แรงเริ่ม **+${info.bonusStamina}**` : "") +
+        `\n\n${upgradeDetails}`
+    )
+    .setColor(nextCfg ? 0x9b59b6 : 0xf1c40f);
+
+  const components = [];
+
+  if (ownedWands.length > 1) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId("mine:upgrade_select")
+          .setPlaceholder("เลือกไม้กายสิทธิ์ที่จะตีบวก...")
+          .addOptions(
+            ownedWands.map((w) => {
+              const wInfo = getWandEffectiveInfo(
+                ecoUser,
+                w.key === TRAINING_WAND_KEY ? null : w.key
+              );
+              return {
+                label: `${wInfo.displayName}${w.equipped ? " (กำลังถือ)" : ""}`,
+                description: `ดาเมจรวม +${wInfo.totalDmg}${wInfo.upgradeLevel >= MAX_WAND_UPGRADE ? " • MAX" : ` • ตีบวกได้อีกถึง +${MAX_WAND_UPGRADE}`}`,
+                value: w.key,
+                default: w.key === targetKey,
+                emoji: "🪄",
+              };
+            })
+          )
+      )
+    );
+  }
+
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`mine:do_upgrade:${targetKey}`)
+        .setLabel(
+          nextCfg
+            ? `ตีบวกขึ้น +${nextLvl} (${Math.round(nextCfg.chance * 100)}%)`
+            : "ตีบวกเต็ม MAX แล้ว"
+        )
+        .setEmoji("✨")
+        .setStyle(ButtonStyle.Danger)
+        .setDisabled(!canUpgrade),
+      new ButtonBuilder()
+        .setCustomId("mine:bag")
+        .setLabel("กระเป๋าอัญมณี")
+        .setEmoji("💎")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return { embeds: [embed], components };
+}
+
+// ===== คำสั่งพิมพ์ !mine / !ขุดแร่ / !ตีบวก =====
+async function handleMineCommand(message) {
+  return message.reply(buildMinePanelPayload());
+}
+
+// ===== จัดการปุ่มกด & เมนูทั้งหมดของระบบขุดแร่ & ตีบวกไม้ =====
+async function handleMineInteraction(interaction) {
+  if (!interaction.customId?.startsWith("mine:")) return false;
+
+  const userId = interaction.user.id;
+  const displayName =
+    interaction.member?.displayName ||
+    interaction.user.displayName ||
+    interaction.user.username;
+
+  // ===== String Select Menus =====
+  if (interaction.isStringSelectMenu()) {
+    if (interaction.customId === "mine:sell_select") {
+      const gemKey = interaction.values[0];
+      const gem = GEMS[gemKey];
+      if (!gem) return false;
+
+      const eco = loadEconomy();
+      const ecoUser = getEconomyUser(eco, userId);
+      const qty = ecoUser.gems[gemKey] || 0;
+      if (qty <= 0) {
+        await interaction.update(
+          buildSellGemsView(userId, `❌ ไม่มี ${gem.emoji} **${gem.name}** เหลือให้ขายแล้ว`)
+        );
+        return true;
+      }
+
+      const earned = qty * gem.sellPrice;
+      ecoUser.gems[gemKey] = 0;
+      ecoUser.galleons += earned;
+      saveEconomy(eco);
+
+      await interaction.update(
+        buildSellGemsView(
+          userId,
+          `✅ ขาย ${gem.emoji} **${gem.name} ×${qty}** สำเร็จ! รับเงิน **+${fmt(earned)} G** *(รวม ${fmt(ecoUser.galleons)} G)*`
+        )
+      );
+      return true;
+    }
+
+    if (interaction.customId === "mine:upgrade_select") {
+      const selectedKey = interaction.values[0];
+      await interaction.update(buildUpgradeWandView(userId, selectedKey));
+      return true;
+    }
+    return false;
+  }
+
+  if (!interaction.isButton()) return false;
+
+  const parts = interaction.customId.split(":");
+  const action = parts[1];
+
+  // ===== เปิดหน้าต่างจากแผงหลัก หรือสลับหน้าใน Ephemeral =====
+  const respondEphemeralOrUpdate = async (payload) => {
+    const isFromEphemeral = interaction.message?.flags?.has(
+      MessageFlags.Ephemeral
+    );
+    if (isFromEphemeral) {
+      await interaction.update(payload);
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+  };
+
+  if (action === "pickaxe_menu") {
+    await respondEphemeralOrUpdate(buildPickaxeShopView(userId));
+    return true;
+  }
+
+  if (action === "bag") {
+    await respondEphemeralOrUpdate(buildGemBagView(userId, displayName));
+    return true;
+  }
+
+  if (action === "sell_menu") {
+    await respondEphemeralOrUpdate(buildSellGemsView(userId));
+    return true;
+  }
+
+  if (action === "upgrade_menu") {
+    await respondEphemeralOrUpdate(buildUpgradeWandView(userId));
+    return true;
+  }
+
+  // ===== ซื้อ / อัปเกรดที่ขุดแร่ =====
+  if (action === "buy_pickaxe") {
+    const pickKey = parts[2];
+    const pick = PICKAXES[pickKey];
+    if (!pick) return false;
+
+    const eco = loadEconomy();
+    const ecoUser = getEconomyUser(eco, userId);
+    const mStats = loadMiningStats();
+    const mUser = getMiningUser(mStats, userId);
+    const currentTier = mUser.pickaxe ? PICKAXES[mUser.pickaxe]?.tier || 0 : 0;
+
+    if (currentTier >= pick.tier) {
+      await interaction.update(
+        buildPickaxeShopView(
+          userId,
+          `⚠️ มึงมีที่ขุดระดับนี้หรือสูงกว่าอยู่แล้วเพื่อน`
+        )
+      );
+      return true;
+    }
+    if (ecoUser.galleons < pick.price) {
+      await interaction.update(
+        buildPickaxeShopView(
+          userId,
+          `❌ เงินไม่พอซื้อ ${pick.emoji} **${pick.name}** *(ต้องการ ${fmt(pick.price)} G มี ${fmt(ecoUser.galleons)} G)*`
+        )
+      );
+      return true;
+    }
+
+    ecoUser.galleons -= pick.price;
+    mUser.pickaxe = pick.key;
+    saveEconomy(eco);
+    saveMiningStats(mStats);
+
+    await interaction.update(
+      buildPickaxeShopView(
+        userId,
+        `✅ ซื้อ ${pick.emoji} **${pick.name}** สำเร็จ! *(หัก ${fmt(pick.price)} G • กดปุ่ม **⛏️ ไปขุดแร่เลย!** ด้านล่างได้ทันที)*`
+      )
+    );
+    return true;
+  }
+
+  // ===== ขุดแร่ (บังคับต้องซื้อที่ขุดก่อน!) =====
+  if (action === "dig") {
+    const mStats = loadMiningStats();
+    const mUser = getMiningUser(mStats, userId);
+    const currentPick = mUser.pickaxe ? PICKAXES[mUser.pickaxe] : null;
+
+    if (!currentPick) {
+      await respondEphemeralOrUpdate(
+        buildPickaxeShopView(
+          userId,
+          "⚠️ **ยังไม่มีที่ขุดแร่เพื่อน!** ซื้อที่ขุดก่อนถึงจะลงเหมืองได้ *(เริ่มต้นแค่ **200 G** เอง!)*"
+        )
+      );
+      return true;
+    }
+
+    const cdLeft = MINE_COOLDOWN_MS - (Date.now() - mUser.lastMine);
+    if (cdLeft > 0) {
+      const msg = `⏳ เพิ่งขุดแร่ไปหยกๆ เหนื่อยก่อนเพื่อน รออีก **${formatCooldownRemaining(cdLeft)}**`;
+      await interaction.reply({ content: msg, flags: MessageFlags.Ephemeral });
+      return true;
+    }
+
+    const dropCount = randInt(currentPick.minDrops, currentPick.maxDrops);
+    const foundMap = {};
+    const foundRare = [];
+
+    const eco = loadEconomy();
+    const ecoUser = getEconomyUser(eco, userId);
+
+    for (let i = 0; i < dropCount; i++) {
+      const gem = rollOneGem(currentPick);
+      foundMap[gem.key] = (foundMap[gem.key] || 0) + 1;
+      ecoUser.gems[gem.key] = (ecoUser.gems[gem.key] || 0) + 1;
+      if (gem.rare) foundRare.push(gem);
+    }
+
+    mUser.lastMine = Date.now();
+    mUser.totalMines += 1;
+    mUser.gemsFound += dropCount;
+    saveEconomy(eco);
+    saveMiningStats(mStats);
+
+    let estVal = 0;
+    const foundLines = Object.entries(foundMap).map(([gKey, qty]) => {
+      const g = GEMS[gKey];
+      estVal += g.sellPrice * qty;
+      return `• ${g.emoji} **${g.name}** *(ระดับ${g.rarity})* **×${qty}** *(ขายได้ ${fmt(g.sellPrice * qty)} G)*`;
+    });
+
+    const embed = new EmbedBuilder()
+      .setTitle(`⛏️ ขุดแร่สำเร็จ! (${currentPick.emoji} ${currentPick.name})`)
+      .setDescription(
+        `คุณเหวี่ยงอีเต้อลงไปในเหมืองคริสตัลต้องห้ามและพบ:\n\n` +
+          `${foundLines.join("\n")}\n\n` +
+          `💵 มูลค่ารวมรอบนี้: **~${fmt(estVal)} G** *(เก็บเข้ากระเป๋าอัญมณีแล้ว!)*\n` +
+          `⏱️ คูลดาวน์ขุดรอบถัดไป: **5 นาที**`
+      )
+      .setColor(foundRare.length > 0 ? 0xe74c3c : 0x2ecc71);
+
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("mine:sell_menu")
+        .setLabel("ขายอัญมณี")
+        .setEmoji("💰")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId("mine:upgrade_menu")
+        .setLabel("ตีบวกไม้กายสิทธิ์")
+        .setEmoji("✨")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId("mine:bag")
+        .setLabel("กระเป๋าอัญมณี")
+        .setEmoji("💎")
+        .setStyle(ButtonStyle.Secondary)
+    );
+
+    await respondEphemeralOrUpdate({ embeds: [embed], components: [row] });
+
+    // ประกาศอวดในห้องเมื่อขุดเจออัญมณีระดับตำนาน (ทับทิมศิลาอาถรรพ์)
+    if (foundRare.length > 0) {
+      await interaction.channel
+        ?.send(
+          `💎🔥 **ดวงโคตรดี!!** <@${userId}> ขุดเหมืองเจอ **${foundRare[0].emoji} ${foundRare[0].name} ×${foundRare.length}** (ระดับตำนาน!)`
+        )
+        .catch(() => {});
+      if (onMiningPublicEvent) onMiningPublicEvent(interaction.channelId);
+    }
+    return true;
+  }
+
+  // ===== ขายอัญมณีทั้งหมด =====
+  if (action === "sell_all") {
+    const eco = loadEconomy();
+    const ecoUser = getEconomyUser(eco, userId);
+
+    let earned = 0;
+    let totalSold = 0;
+    for (const k of GEM_ORDER) {
+      const qty = ecoUser.gems[k] || 0;
+      if (qty > 0) {
+        earned += qty * GEMS[k].sellPrice;
+        totalSold += qty;
+        ecoUser.gems[k] = 0;
+      }
+    }
+
+    if (totalSold <= 0) {
+      await interaction.update(
+        buildSellGemsView(userId, "❌ ไม่มีอัญมณีในกระเป๋าให้ขายเลยเพื่อน ไปขุดก่อน!")
+      );
+      return true;
+    }
+
+    ecoUser.galleons += earned;
+    saveEconomy(eco);
+
+    await interaction.update(
+      buildSellGemsView(
+        userId,
+        `✅ ขายอัญมณีทั้งหมด **${totalSold} ชิ้น** สำเร็จ! รับเงินเข้าธนาคาร **+${fmt(earned)} G** *(รวม **${fmt(ecoUser.galleons)} G**)*`
+      )
+    );
+    return true;
+  }
+
+  // ===== กดตีบวกไม้กายสิทธิ์ =====
+  if (action === "do_upgrade") {
+    const targetKey = parts[2];
+    const eco = loadEconomy();
+    const ecoUser = getEconomyUser(eco, userId);
+    const ownedWands = getUserOwnedWands(ecoUser);
+
+    if (!ownedWands.some((w) => w.key === targetKey)) {
+      await interaction.update(
+        buildUpgradeWandView(userId, null, "❌ ไม่พบไม้กายสิทธิ์ด้ามนี้ในคลังของคุณ")
+      );
+      return true;
+    }
+
+    const curLvl = getWandUpgradeLevel(ecoUser, targetKey);
+    const nextLvl = curLvl + 1;
+    const cfg = WAND_UPGRADE_LEVELS[nextLvl];
+
+    if (!cfg) {
+      await interaction.update(
+        buildUpgradeWandView(userId, targetKey, "🏆 ไม้ด้ามนี้ตีบวกเต็ม +5 แล้ว!")
+      );
+      return true;
+    }
+
+    if (ecoUser.galleons < cfg.goldCost || !hasEnoughGems(ecoUser.gems, cfg.gems)) {
+      await interaction.update(
+        buildUpgradeWandView(
+          userId,
+          targetKey,
+          "❌ อัญมณีหรือเงินยังไม่พอตีบวกขึ้นระดับนี้เพื่อน!"
+        )
+      );
+      return true;
+    }
+
+    // หักวัตถุดิบและค่าช่าง
+    ecoUser.galleons -= cfg.goldCost;
+    for (const [gKey, need] of Object.entries(cfg.gems)) {
+      ecoUser.gems[gKey] = Math.max(0, (ecoUser.gems[gKey] || 0) - need);
+    }
+
+    const mStats = loadMiningStats();
+    const mUser = getMiningUser(mStats, userId);
+    mUser.upgradesAttempted += 1;
+
+    const succeeded = Math.random() <= cfg.chance;
+    if (succeeded) {
+      ecoUser.wandUpgrades[targetKey] = nextLvl;
+      mUser.upgradesSucceeded += 1;
+    }
+
+    saveEconomy(eco);
+    saveMiningStats(mStats);
+
+    const updatedInfo = getWandEffectiveInfo(
+      ecoUser,
+      targetKey === TRAINING_WAND_KEY ? null : targetKey
+    );
+
+    const notice = succeeded
+      ? `🎉 **ตีบวกสำเร็จ!!** **${updatedInfo.displayName}** เปล่งประกายพลังเวท! *(ดาเมจรวม **+${updatedInfo.totalDmg}**${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม **+${updatedInfo.bonusStamina}**` : ""})*`
+      : `💨 **ตีบวกพลาดนิดเดียว!** อัญมณีสลายไปแต่ **${updatedInfo.displayName}** ปลอดภัยไม่แตกไม่ลดขั้น ลองใหม่อีกครั้งนะเพื่อน!`;
+
+    await interaction.update(buildUpgradeWandView(userId, targetKey, notice));
+
+    // ประกาศอวดทั้งห้องเมื่อตีบวกติด +4 หรือ +5!
+    if (succeeded && nextLvl >= 4) {
+      await interaction.channel
+        ?.send(
+          `✨🔥 **ตีบวกติดระดับเทพ!!** <@${userId}> อัปเกรด **${updatedInfo.displayName}** สำเร็จ! *(ดาเมจรวม +${updatedInfo.totalDmg}${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม +${updatedInfo.bonusStamina}` : ""})*`
+        )
+        .catch(() => {});
+      if (onMiningPublicEvent) onMiningPublicEvent(interaction.channelId);
+    }
+    return true;
+  }
+
+  return false;
+}
+
+module.exports = {
+  MINE_COOLDOWN_MS,
+  TRAINING_WAND_KEY,
+  GEMS,
+  GEM_ORDER,
+  PICKAXES,
+  PICKAXE_ORDER,
+  WAND_UPGRADE_LEVELS,
+  MAX_WAND_UPGRADE,
+  getWandUpgradeLevel,
+  getWandUpgradeBonus,
+  getWandEffectiveInfo,
+  isMineCommand,
+  buildMinePanelPayload,
+  handleMineCommand,
+  handleMineInteraction,
+  setOnMiningPublicEvent,
+};

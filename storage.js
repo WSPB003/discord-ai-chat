@@ -10,6 +10,7 @@ const PVP_STATS_FILE = path.join(DATA_DIR, "pvp-stats.json");
 const ECONOMY_FILE = path.join(DATA_DIR, "economy.json");
 const WORK_STATS_FILE = path.join(DATA_DIR, "work-stats.json");
 const CASINO_STATS_FILE = path.join(DATA_DIR, "casino-stats.json");
+const MINING_STATS_FILE = path.join(DATA_DIR, "mining-stats.json");
 const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
 function ensureDataDir() {
@@ -155,6 +156,8 @@ function getEconomyUser(economy, userId) {
       equippedWand: null,
       inventory: {},
       customItems: {},
+      gems: {},
+      wandUpgrades: {},
     };
   }
   const u = economy[userId];
@@ -164,6 +167,8 @@ function getEconomyUser(economy, userId) {
   if (u.equippedWand === undefined) u.equippedWand = null;
   if (!u.inventory || typeof u.inventory !== "object") u.inventory = {};
   if (!u.customItems || typeof u.customItems !== "object") u.customItems = {};
+  if (!u.gems || typeof u.gems !== "object") u.gems = {};
+  if (!u.wandUpgrades || typeof u.wandUpgrades !== "object") u.wandUpgrades = {};
   return u;
 }
 
@@ -229,6 +234,36 @@ function getCasinoUser(stats, userId) {
   return u;
 }
 
+// ===== Mining Stats (data/mining-stats.json) =====
+function loadMiningStats() {
+  return readJsonSafe(MINING_STATS_FILE);
+}
+
+function saveMiningStats(stats) {
+  writeJsonAtomic(MINING_STATS_FILE, stats);
+}
+
+function getMiningUser(stats, userId) {
+  if (!stats[userId] || typeof stats[userId] !== "object") {
+    stats[userId] = {
+      pickaxe: null,
+      lastMine: 0,
+      totalMines: 0,
+      gemsFound: 0,
+      upgradesAttempted: 0,
+      upgradesSucceeded: 0,
+    };
+  }
+  const u = stats[userId];
+  if (u.pickaxe === undefined) u.pickaxe = null;
+  if (typeof u.lastMine !== "number") u.lastMine = 0;
+  if (typeof u.totalMines !== "number") u.totalMines = 0;
+  if (typeof u.gemsFound !== "number") u.gemsFound = 0;
+  if (typeof u.upgradesAttempted !== "number") u.upgradesAttempted = 0;
+  if (typeof u.upgradesSucceeded !== "number") u.upgradesSucceeded = 0;
+  return u;
+}
+
 // ===== UI Panels Message IDs (data/panels.json) =====
 function loadPanels() {
   return readJsonSafe(PANELS_FILE);
@@ -244,6 +279,7 @@ module.exports = {
   ECONOMY_FILE,
   WORK_STATS_FILE,
   CASINO_STATS_FILE,
+  MINING_STATS_FILE,
   PANELS_FILE,
   START_GALLEONS,
   loadPvpStats,
@@ -258,6 +294,9 @@ module.exports = {
   loadCasinoStats,
   saveCasinoStats,
   getCasinoUser,
+  loadMiningStats,
+  saveMiningStats,
+  getMiningUser,
   loadPanels,
   savePanels,
 };

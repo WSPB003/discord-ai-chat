@@ -11,6 +11,7 @@ const {
 const { loadEconomy, saveEconomy, getEconomyUser } = require("./storage");
 const { MAX_LOAN, getMaxStamina } = require("./bank");
 const { SHOP_ITEMS } = require("./shop");
+const { GEMS, GEM_ORDER, getWandEffectiveInfo } = require("./mining");
 
 const MAX_VAULT_SLOTS = 20;
 
@@ -97,10 +98,16 @@ function buildVaultView(userId, displayName, notice = "") {
   const usedSlots = shopEntries.length + customEntries.length;
   const maxSt = getMaxStamina(user.debt);
 
-  const equippedItem = user.equippedWand ? SHOP_ITEMS[user.equippedWand] : null;
-  const equippedLine = equippedItem
-    ? `**${equippedItem.name}** *(${formatWandBonus(equippedItem)})*`
-    : "**ไม้กายสิทธิ์ฝึกหัด** *(พื้นฐาน)*";
+  const equippedInfo = getWandEffectiveInfo(user, user.equippedWand);
+  const eqBonusParts = [];
+  if (equippedInfo.totalDmg > 0) eqBonusParts.push(`ดาเมจ +${equippedInfo.totalDmg}`);
+  if (equippedInfo.bonusCrit > 0) {
+    eqBonusParts.push(`คริ +${Math.round(equippedInfo.bonusCrit * 100)}%`);
+  }
+  if (equippedInfo.bonusStamina > 0) {
+    eqBonusParts.push(`แรงเริ่ม +${equippedInfo.bonusStamina}`);
+  }
+  const equippedLine = `**${equippedInfo.displayName}** *(${eqBonusParts.length > 0 ? eqBonusParts.join(" | ") : "พื้นฐาน"})*`;
 
   const wands = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "wand");
   const potions = shopEntries.filter(
@@ -111,12 +118,30 @@ function buildVaultView(userId, displayName, notice = "") {
   const wandText = wands.length
     ? wands
         .map(([k]) => {
-          const item = SHOP_ITEMS[k];
+          const wInfo = getWandEffectiveInfo(user, k);
           const activeTag = user.equippedWand === k ? " **[กำลังถือ]**" : "";
-          return `• **${item.name}**${activeTag} — ${formatWandBonus(item)}`;
+          const bParts = [];
+          if (wInfo.totalDmg > 0) bParts.push(`ดาเมจ +${wInfo.totalDmg}`);
+          if (wInfo.bonusCrit > 0) {
+            bParts.push(`คริ +${Math.round(wInfo.bonusCrit * 100)}%`);
+          }
+          if (wInfo.bonusStamina > 0) {
+            bParts.push(`แรงเริ่ม +${wInfo.bonusStamina}`);
+          }
+          return `• **${wInfo.displayName}**${activeTag} — ${bParts.length > 0 ? bParts.join(" | ") : "พื้นฐาน"}`;
         })
         .join("\n")
-    : "*ยังไม่มีไม้กายสิทธิ์*";
+    : "*ยังไม่มีไม้กายสิทธิ์จากร้านค้า*";
+
+  const gemItems = GEM_ORDER.filter((gKey) => (user.gems?.[gKey] || 0) > 0);
+  const gemText = gemItems.length
+    ? gemItems
+        .map((gKey) => {
+          const g = GEMS[gKey];
+          return `${g.emoji} **${g.name}** ×${user.gems[gKey]}`;
+        })
+        .join(" • ")
+    : "*ยังไม่มีอัญมณี (ไปขุดที่ห้องเหมืองแร่!)*";
 
   const potionText = potions.length
     ? potions
@@ -159,6 +184,10 @@ function buildVaultView(userId, displayName, notice = "") {
       {
         name: `🎁 ไอเทมพิเศษ / ของสะสม (${customEntries.length})`,
         value: customText,
+      },
+      {
+        name: `💎 อัญมณีจากเหมือง (${gemItems.length} ชนิด)`,
+        value: gemText,
       }
     )
     .setColor(0x3498db);

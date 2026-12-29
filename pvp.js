@@ -7,6 +7,7 @@ const {
   UserSelectMenuBuilder,
 } = require("discord.js");
 const { SHOP_ITEMS } = require("./shop");
+const { getWandEffectiveInfo } = require("./mining");
 const { MAX_LOAN, getMaxStamina, addMoney, removeMoney } = require("./bank");
 const {
   loadPvpStats,
@@ -413,15 +414,15 @@ function createPlayer(id, name) {
   const user = getEconomyUser(economy, id);
   saveEconomy(economy);
 
-  const wand = user.equippedWand ? SHOP_ITEMS[user.equippedWand] : null;
-  const maxSt = getMaxStamina(user.debt); // 50 - 100 ตามหนี้กริงกอตส์
+  const wandInfo = getWandEffectiveInfo(user, user.equippedWand);
+  const maxSt = getMaxStamina(user.debt) + wandInfo.bonusStamina; // 50 - 105 ตามหนี้กริงกอตส์ + โบนัสไม้ +5
 
   return {
     id,
     name,
-    wandName: wand ? wand.name : "ไม้ฝึกหัด",
-    wandDmg: wand ? wand.bonusDmg : 0,
-    wandCrit: wand ? wand.bonusCrit : 0,
+    wandName: wandInfo.displayName,
+    wandDmg: wandInfo.totalDmg,
+    wandCrit: wandInfo.bonusCrit,
     luckyCrit: false,
     hp: 100,
     stamina: maxSt,
@@ -1198,16 +1199,23 @@ function buildStatsEmbed(targetUserId, targetName) {
   const eco = getEconomyUser(economy, targetUserId);
   saveEconomy(economy);
 
-  const wandName = eco.equippedWand
-    ? SHOP_ITEMS[eco.equippedWand]?.name
-    : "ไม้ฝึกหัด";
-  const maxSt = getMaxStamina(eco.debt);
+  const wandInfo = getWandEffectiveInfo(eco, eco.equippedWand);
+  const maxSt = getMaxStamina(eco.debt) + wandInfo.bonusStamina;
+  const bonusParts = [];
+  if (wandInfo.totalDmg > 0) bonusParts.push(`ดาเมจ +${wandInfo.totalDmg}`);
+  if (wandInfo.bonusCrit > 0) {
+    bonusParts.push(`คริ +${Math.round(wandInfo.bonusCrit * 100)}%`);
+  }
+  if (wandInfo.bonusStamina > 0) {
+    bonusParts.push(`แรงเริ่ม +${wandInfo.bonusStamina}`);
+  }
+  const wandBonusNote = bonusParts.length > 0 ? ` *(${bonusParts.join(" | ")})*` : "";
 
   return new EmbedBuilder()
     .setTitle(`📊 สถิติการประลองของ ${targetName}`)
     .setDescription(
-      `🪄 ไม้ที่ถือ: **${wandName}**\n` +
-        `💰 เงิน: **${eco.galleons} G** | 🏦 หนี้: **${eco.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มต้น: **${maxSt}/100**`
+      `🪄 ไม้ที่ถือ: **${wandInfo.displayName}**${wandBonusNote}\n` +
+        `💰 เงิน: **${eco.galleons} G** | 🏦 หนี้: **${eco.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มต้น: **${maxSt}**`
     )
     .addFields(
       { name: "ชนะ", value: `**${stats.wins}**`, inline: true },

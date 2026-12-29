@@ -59,6 +59,13 @@ const {
   hasActiveCasinoTableInChannel,
   cleanupCasinoOnShutdown,
 } = require("./casino");
+const {
+  isMineCommand,
+  buildMinePanelPayload,
+  handleMineCommand,
+  handleMineInteraction,
+  setOnMiningPublicEvent,
+} = require("./mining");
 const { DATA_DIR, loadPanels, savePanels } = require("./storage");
 
 function loadAIKeys() {
@@ -653,6 +660,12 @@ setOnCasinoPublicEvent((channelId) => {
     1800
   );
 });
+setOnMiningPublicEvent((channelId) => {
+  const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
+  if (!mineChannelId) return;
+  if (channelId && channelId !== mineChannelId) return;
+  scheduleStickyPanel("mine", mineChannelId, () => buildMinePanelPayload(), 1800);
+});
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
@@ -662,11 +675,12 @@ client.once(Events.ClientReady, async (readyClient) => {
     type: ActivityType.Custom,
   });
 
-  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank, Vault, Work และ Casino (ถ้าตั้งไว้)
+  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank, Vault, Work, Casino และ Mine (ถ้าตั้งไว้)
   const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
   const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
   const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
   const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
+  const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
   await syncPanelMessage(
     readyClient,
     process.env.PVP_CHANNEL_ID?.trim(),
@@ -711,6 +725,14 @@ client.once(Events.ClientReady, async (readyClient) => {
       buildCasinoPanelPayload()
     );
   }
+  if (mineChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      mineChannelId,
+      "mine",
+      buildMinePanelPayload()
+    );
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -723,8 +745,9 @@ client.on(Events.MessageCreate, async (message) => {
   const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
   const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
   const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
+  const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
 
-  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop / Bank / Vault / Work / Casino เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
+  // พิมพ์ !menu หรือ !panel ในห้อง PvP / Shop / Bank / Vault / Work / Casino / Mine เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
   if (trimmedLower === "!menu" || trimmedLower === "!panel") {
     if (pvpChannelId && message.channelId === pvpChannelId) {
       await syncPanelMessage(
@@ -782,6 +805,16 @@ client.on(Events.MessageCreate, async (message) => {
         casinoChannelId,
         "casino",
         buildCasinoPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
+    if (mineChannelId && message.channelId === mineChannelId) {
+      await syncPanelMessage(
+        client,
+        mineChannelId,
+        "mine",
+        buildMinePanelPayload(),
         { forceRepost: true }
       );
       return;
@@ -867,8 +900,39 @@ client.on(Events.MessageCreate, async (message) => {
         () => buildCasinoPanelPayload(),
         1800
       );
+    } else if (mineChannelId && message.channelId === mineChannelId) {
+      scheduleStickyPanel("mine", mineChannelId, () => buildMinePanelPayload(), 1800);
     }
   };
+
+  // จัดการระบบเหมืองขุดแร่ & ตีบวกไม้กายสิทธิ์ (!mine / !ขุดแร่ / !ตีบวก) แยกห้องตาม MINE_CHANNEL_ID
+  if (isMineCommand(message.content)) {
+    if (mineChannelId && message.channelId !== mineChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId ||
+        message.channelId === vaultChannelId ||
+        message.channelId === workChannelId ||
+        message.channelId === casinoChannelId
+      ) {
+        await message.reply({
+          content: `จะขุดแร่หรือตีบวกไม้ไปห้อง <#${mineChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleMineCommand(message).catch((err) => {
+      console.error("[Mine Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการคาสิโนพ่อมด (!casino / !คาสิโน / !gamble) แยกห้องตาม CASINO_CHANNEL_ID
   if (isCasinoCommand(message.content)) {
@@ -1009,13 +1073,14 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ถ้ามีคนพิมพ์คุยปกติในห้อง Shop/Bank/Vault/Work/Casino หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
+  // ถ้ามีคนพิมพ์คุยปกติในห้อง Shop/Bank/Vault/Work/Casino/Mine หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
   if (
     (shopChannelId && message.channelId === shopChannelId) ||
     (bankChannelId && message.channelId === bankChannelId) ||
     (vaultChannelId && message.channelId === vaultChannelId) ||
     (workChannelId && message.channelId === workChannelId) ||
-    (casinoChannelId && message.channelId === casinoChannelId)
+    (casinoChannelId && message.channelId === casinoChannelId) ||
+    (mineChannelId && message.channelId === mineChannelId)
   ) {
     maybeStickyShopOrBank();
   } else if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -1116,6 +1181,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (handledWork) return;
     const handledCasino = await handleCasinoInteraction(interaction);
     if (handledCasino) return;
+    const handledMine = await handleMineInteraction(interaction);
+    if (handledMine) return;
     const handledVault = await handleVaultInteraction(interaction);
     if (handledVault) return;
     const handledBank = await handleBankInteraction(interaction);
