@@ -96,6 +96,25 @@ const {
 } = require("./heist");
 const { handleStaminaInteraction } = require("./stamina");
 const {
+  isHospitalCommand,
+  isAdminHealCommand,
+  getHospitalStatus,
+  formatHospitalBlockMessage,
+  buildHospitalPanelPayload,
+  handleHospitalCommand,
+  handleHospitalInteraction,
+  setOnHospitalPublicEvent,
+} = require("./hospital");
+const {
+  isDungeonCommand,
+  buildDungeonPanelPayload,
+  handleDungeonCommand,
+  handleDungeonInteraction,
+  setOnDungeonPublicEvent,
+  hasActiveDungeonPartyInChannel,
+  cleanupDungeonOnShutdown,
+} = require("./dungeon");
+const {
   DATA_DIR,
   START_GALLEONS,
   loadPanels,
@@ -676,6 +695,9 @@ function scheduleStickyPanel(panelKey, channelId, payloadFn, delayMs = 1500) {
     if (panelKey === "heist" && hasActiveHeistLobbyInChannel(channelId)) {
       return;
     }
+    if (panelKey === "dungeon" && hasActiveDungeonPartyInChannel(channelId)) {
+      return;
+    }
     await syncPanelMessage(client, channelId, panelKey, payloadFn());
   }, delayMs);
   timer.unref?.();
@@ -748,6 +770,28 @@ setOnHeistPublicEvent((channelId) => {
     1800
   );
 });
+setOnHospitalPublicEvent((channelId) => {
+  const hospChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
+  if (!hospChannelId) return;
+  if (channelId && channelId !== hospChannelId) return;
+  scheduleStickyPanel(
+    "hospital",
+    hospChannelId,
+    () => buildHospitalPanelPayload(),
+    1800
+  );
+});
+setOnDungeonPublicEvent((channelId) => {
+  const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
+  if (!dungeonChannelId) return;
+  if (channelId && channelId !== dungeonChannelId) return;
+  scheduleStickyPanel(
+    "dungeon",
+    dungeonChannelId,
+    () => buildDungeonPanelPayload(),
+    1800
+  );
+});
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
@@ -766,6 +810,8 @@ client.once(Events.ClientReady, async (readyClient) => {
   const upgradeChannelId = process.env.UPGRADE_CHANNEL_ID?.trim();
   const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
   const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
+  const hospitalChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
+  const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
   await syncPanelMessage(
     readyClient,
     process.env.PVP_CHANNEL_ID?.trim(),
@@ -842,6 +888,22 @@ client.once(Events.ClientReady, async (readyClient) => {
       buildJailPanelPayload()
     );
   }
+  if (hospitalChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      hospitalChannelId,
+      "hospital",
+      buildHospitalPanelPayload()
+    );
+  }
+  if (dungeonChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      dungeonChannelId,
+      "dungeon",
+      buildDungeonPanelPayload()
+    );
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -858,6 +920,8 @@ client.on(Events.MessageCreate, async (message) => {
   const upgradeChannelId = process.env.UPGRADE_CHANNEL_ID?.trim();
   const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
   const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
+  const hospitalChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
+  const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
 
   // ===== คำสั่งแอดมินรีเซ็ตเงิน/ของ/ข้อมูลทั้งหมดก่อนเปิดเซิร์ฟจริง (!resetall / !reseteco / !resetuser) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1056,6 +1120,26 @@ client.on(Events.MessageCreate, async (message) => {
       );
       return;
     }
+    if (hospitalChannelId && message.channelId === hospitalChannelId) {
+      await syncPanelMessage(
+        client,
+        hospitalChannelId,
+        "hospital",
+        buildHospitalPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
+    if (dungeonChannelId && message.channelId === dungeonChannelId) {
+      await syncPanelMessage(
+        client,
+        dungeonChannelId,
+        "dungeon",
+        buildDungeonPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
   }
 
   // ล็อกคำสั่งมินิเกมทั้งหมดหากผู้ใช้กำลังติดคุกอัซคาบัน
@@ -1069,11 +1153,28 @@ client.on(Events.MessageCreate, async (message) => {
       isCasinoCommand(message.content) ||
       isMineCommand(message.content) ||
       isUpgradeCommand(message.content) ||
-      isHeistCommand(message.content))
+      isHeistCommand(message.content) ||
+      isDungeonCommand(message.content))
   ) {
     if (getJailStatus(message.author.id).jailed) {
       await message.reply({
         content: formatJailBlockMessage(message.author.id),
+        allowedMentions: SAFE_ALLOWED_MENTIONS,
+      });
+      return;
+    }
+  }
+
+  // ล็อกคำสั่งดันเจี้ยนและ PvP หากกำลังบาดเจ็บนอนห้องพยาบาล
+  if (
+    !isStatsWord &&
+    (isDungeonCommand(message.content) ||
+      isDuelCommand(message.content) ||
+      isTeamCommand(message.content))
+  ) {
+    if (getHospitalStatus(message.author.id).injured) {
+      await message.reply({
+        content: formatHospitalBlockMessage(message.author.id),
         allowedMentions: SAFE_ALLOWED_MENTIONS,
       });
       return;
@@ -1177,8 +1278,79 @@ client.on(Events.MessageCreate, async (message) => {
       );
     } else if (jailChannelId && message.channelId === jailChannelId) {
       scheduleStickyPanel("jail", jailChannelId, () => buildJailPanelPayload(), 1800);
+    } else if (hospitalChannelId && message.channelId === hospitalChannelId) {
+      scheduleStickyPanel(
+        "hospital",
+        hospitalChannelId,
+        () => buildHospitalPanelPayload(),
+        1800
+      );
+    } else if (dungeonChannelId && message.channelId === dungeonChannelId) {
+      scheduleStickyPanel(
+        "dungeon",
+        dungeonChannelId,
+        () => buildDungeonPanelPayload(),
+        1800
+      );
     }
   };
+
+  // จัดการระบบห้องพยาบาล (!hospital / !ห้องพยาบาล และคำสั่งแอดมิน !heal / !รักษา ใช้ได้ทุกห้อง)
+  if (isHospitalCommand(message.content)) {
+    const isAdminCmd = isAdminHealCommand(message.content);
+    if (
+      !isAdminCmd &&
+      hospitalChannelId &&
+      message.channelId !== hospitalChannelId
+    ) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === dungeonChannelId ||
+        message.channelId === workChannelId
+      ) {
+        await message.reply({
+          content: `เรื่องรักษาพยาบาลและพักฟื้นสเตมิน่าไปห้อง <#${hospitalChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleHospitalCommand(message).catch((err) => {
+      console.error("[Hospital Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
+
+  // จัดการหอคอยดันเจี้ยน 30 ชั้น (!dungeon / !ดันเจี้ยน / !หอคอย) แยกห้องตาม DUNGEON_CHANNEL_ID
+  if (isDungeonCommand(message.content)) {
+    if (dungeonChannelId && message.channelId !== dungeonChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === hospitalChannelId ||
+        message.channelId === workChannelId
+      ) {
+        await message.reply({
+          content: `จะลงดันเจี้ยนตีบอสไปห้อง <#${dungeonChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleDungeonCommand(message).catch((err) => {
+      console.error("[Dungeon Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการระบบคุกอัซคาบัน (!jail / !คุก / !bail / !แหกคุก และคำสั่งแอดมิน !unjail / !ปล่อยคุก ใช้ได้ทุกห้อง)
   if (isJailCommand(message.content)) {
@@ -1454,7 +1626,9 @@ client.on(Events.MessageCreate, async (message) => {
     (mineChannelId && message.channelId === mineChannelId) ||
     (upgradeChannelId && message.channelId === upgradeChannelId) ||
     (heistChannelId && message.channelId === heistChannelId) ||
-    (jailChannelId && message.channelId === jailChannelId)
+    (jailChannelId && message.channelId === jailChannelId) ||
+    (hospitalChannelId && message.channelId === hospitalChannelId) ||
+    (dungeonChannelId && message.channelId === dungeonChannelId)
   ) {
     maybeStickyShopOrBank();
   } else if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -1618,7 +1792,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       cid === "pvp:menu:stats" ||
       cid === "mine:bag" ||
       cid === "heist:stats" ||
-      cid === "heist:leaderboard";
+      cid === "heist:leaderboard" ||
+      cid === "dungeon:profile" ||
+      cid === "dungeon:leaderboard";
 
     const isBlockedActivityPrefix =
       cid.startsWith("pvp:") ||
@@ -1626,7 +1802,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
       cid.startsWith("work:") ||
       cid.startsWith("casino:") ||
       cid.startsWith("mine:") ||
-      cid.startsWith("heist:");
+      cid.startsWith("heist:") ||
+      cid.startsWith("dungeon:");
 
     if (
       isBlockedActivityPrefix &&
@@ -1640,8 +1817,29 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
+    // ล็อกปุ่มดันเจี้ยนและ PvP หากกำลังบาดเจ็บนอนห้องพยาบาล (อนุญาตให้ดูโปรไฟล์/สถิติได้)
+    const isInjuryBlockedPrefix =
+      cid.startsWith("dungeon:") ||
+      cid.startsWith("pvp:") ||
+      cid.startsWith("team:");
+    if (
+      isInjuryBlockedPrefix &&
+      !isReadOnlyAllowedInJail &&
+      getHospitalStatus(interaction.user.id).injured
+    ) {
+      await interaction.reply({
+        content: formatHospitalBlockMessage(interaction.user.id),
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
     const handledJail = await handleJailInteraction(interaction);
     if (handledJail) return;
+    const handledHospital = await handleHospitalInteraction(interaction);
+    if (handledHospital) return;
+    const handledDungeon = await handleDungeonInteraction(interaction);
+    if (handledDungeon) return;
     const handledStamina = await handleStaminaInteraction(interaction);
     if (handledStamina) return;
     const handledHeist = await handleHeistInteraction(interaction);
@@ -1705,6 +1903,7 @@ async function shutdown(signal) {
       cleanupTeamBattlesOnShutdown(),
       cleanupCasinoOnShutdown(),
       cleanupHeistOnShutdown(),
+      cleanupDungeonOnShutdown(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);

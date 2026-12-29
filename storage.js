@@ -12,6 +12,7 @@ const WORK_STATS_FILE = path.join(DATA_DIR, "work-stats.json");
 const CASINO_STATS_FILE = path.join(DATA_DIR, "casino-stats.json");
 const MINING_STATS_FILE = path.join(DATA_DIR, "mining-stats.json");
 const CRIME_STATS_FILE = path.join(DATA_DIR, "crime-stats.json");
+const RPG_STATS_FILE = path.join(DATA_DIR, "rpg-stats.json");
 const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
 function ensureDataDir() {
@@ -315,6 +316,48 @@ function getCrimeUser(stats, userId) {
   return u;
 }
 
+// ===== RPG Dungeon & Hospital Stats (data/rpg-stats.json) =====
+function loadRpgStats() {
+  return readJsonSafe(RPG_STATS_FILE);
+}
+
+function saveRpgStats(stats) {
+  writeJsonAtomic(RPG_STATS_FILE, stats);
+}
+
+function getRpgUser(stats, userId) {
+  if (!stats[userId] || typeof stats[userId] !== "object") {
+    stats[userId] = {
+      level: 1,
+      xp: 0,
+      maxFloor: 1,
+      highestCleared: 0,
+      clearedRuns: 0,
+      bossesKilled: 0,
+      injuredUntil: 0,
+      injuryReason: "",
+      healCost: 0,
+      visitedBy: {},
+      hpBuff: 0,
+      lastFreeNap: 0,
+    };
+  }
+  const u = stats[userId];
+  if (typeof u.level !== "number" || u.level < 1) u.level = 1;
+  if (typeof u.xp !== "number" || u.xp < 0) u.xp = 0;
+  if (typeof u.maxFloor !== "number" || u.maxFloor < 1) u.maxFloor = 1;
+  if (typeof u.highestCleared !== "number") u.highestCleared = 0;
+  if (typeof u.clearedRuns !== "number") u.clearedRuns = 0;
+  if (typeof u.bossesKilled !== "number") u.bossesKilled = 0;
+  if (typeof u.injuredUntil !== "number") u.injuredUntil = 0;
+  if (typeof u.injuryReason !== "string") u.injuryReason = "";
+  if (typeof u.healCost !== "number") u.healCost = 0;
+  if (!u.visitedBy || typeof u.visitedBy !== "object") u.visitedBy = {};
+  if (typeof u.hpBuff !== "number") u.hpBuff = 0;
+  if (typeof u.lastFreeNap !== "number") u.lastFreeNap = 0;
+  return u;
+}
+
 // ===== Admin Reset Helpers (ไม่ลบ panels.json เพื่อไม่ให้แผงปุ่มกดทุกห้องพัง) =====
 function resetAllPlayerData({ includeStats = true } = {}) {
   saveEconomy({});
@@ -324,6 +367,7 @@ function resetAllPlayerData({ includeStats = true } = {}) {
     saveCasinoStats({});
     saveMiningStats({});
     saveCrimeStats({});
+    saveRpgStats({});
   }
 }
 
@@ -352,6 +396,10 @@ function resetUserData(userId, { includeStats = true } = {}) {
     const crime = loadCrimeStats();
     delete crime[userId];
     saveCrimeStats(crime);
+
+    const rpg = loadRpgStats();
+    delete rpg[userId];
+    saveRpgStats(rpg);
   }
 }
 
@@ -372,6 +420,7 @@ module.exports = {
   CASINO_STATS_FILE,
   MINING_STATS_FILE,
   CRIME_STATS_FILE,
+  RPG_STATS_FILE,
   PANELS_FILE,
   START_GALLEONS,
   loadPvpStats,
@@ -392,6 +441,9 @@ module.exports = {
   loadCrimeStats,
   saveCrimeStats,
   getCrimeUser,
+  loadRpgStats,
+  saveRpgStats,
+  getRpgUser,
   resetAllPlayerData,
   resetUserData,
   loadPanels,

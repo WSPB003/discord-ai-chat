@@ -1,0 +1,1677 @@
+const fs = require("fs");
+const path = require("path");
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  MessageFlags,
+  StringSelectMenuBuilder,
+} = require("discord.js");
+const {
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+  loadRpgStats,
+  saveRpgStats,
+  getRpgUser,
+} = require("./storage");
+const { SHOP_ITEMS } = require("./shop");
+const { GEMS, getWandEffectiveInfo } = require("./mining");
+const {
+  MAX_ENERGY,
+  getEnergyState,
+  checkEnergyEnough,
+  consumeEnergy,
+  restoreEnergy,
+  buildLowEnergyReply,
+} = require("./stamina");
+const { getJailStatus } = require("./jail");
+const { getHospitalStatus, sendToHospital } = require("./hospital");
+
+const MAX_FLOOR = 30;
+const PARTY_MAX_PLAYERS = 4;
+const PARTY_LOBBY_TTL_MS = 2 * 60 * 1000;
+const PARTY_TURN_TIMEOUT_MS = 15 * 1000;
+const SOLO_TTL_MS = 10 * 60 * 1000;
+
+const ASSETS_DIR = path.join(__dirname, "assets");
+const DUNGEON_BANNER_FILE = path.join(ASSETS_DIR, "dungeon-banner.png");
+const DUNGEON_BANNER_NAME = "dungeon-banner.png";
+
+const activeSoloRuns = new Map(); // userId -> run
+const partyDungeons = new Map(); // partyId -> lobby/battle
+let partySeq = 1;
+let onDungeonPublicEvent = null;
+
+function setOnDungeonPublicEvent(cb) {
+  onDungeonPublicEvent = typeof cb === "function" ? cb : null;
+}
+
+function hasActiveDungeonPartyInChannel(channelId) {
+  if (!channelId) return false;
+  for (const p of partyDungeons.values()) {
+    if (p.channelId === channelId) return true;
+  }
+  return false;
+}
+
+function isUserInAnyDungeonParty(userId) {
+  for (const p of partyDungeons.values()) {
+    if (p.members.some((m) => m.id === userId)) return p;
+  }
+  return null;
+}
+
+function fmt(n) {
+  return Math.floor(Number(n) || 0).toLocaleString();
+}
+
+function randInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function makeHpBar(cur, max, len = 7, color = "🟩") {
+  const ratio = Math.max(0, Math.min(1, cur / Math.max(1, max)));
+  const filled = cur > 0 ? Math.max(1, Math.round(ratio * len)) : 0;
+  return color.repeat(filled) + "⬛".repeat(len - filled);
+}
+
+function buildDungeonBannerAttachment() {
+  if (!fs.existsSync(DUNGEON_BANNER_FILE)) return null;
+  return {
+    attachment: new AttachmentBuilder(DUNGEON_BANNER_FILE, {
+      name: DUNGEON_BANNER_NAME,
+    }),
+    url: `attachment://${DUNGEON_BANNER_NAME}`,
+  };
+}
+
+function isDungeonCommand(content = "") {
+  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
+  return (
+    cmd === "!dungeon" ||
+    cmd === "!ดัน" ||
+    cmd === "!ดันเจี้ยน" ||
+    cmd === "!tower" ||
+    cmd === "!หอคอย"
+  );
+}
+
+// ===== ข้อมูล 6 โซน (30 ชั้น) + บอสประจำทุก 5 ชั้น =====
+const ZONES = [
+  {
+    index: 1,
+    start: 1,
+    end: 5,
+    emoji: "🌲",
+    name: "ป่าต้องห้ามรอบนอก",
+    mobs: ["แมงมุมป่าต้องห้าม", "พิกซี่คอร์นิชคลั่ง", "โบว์ทรัคเกิลยักษ์", "หมาป่าเงามืด"],
+    bossName: "🕷️ ราชาแมงมุมอาราก็อก",
+    bossSkill: "พ่นพิษแมงมุมยักษ์",
+    bossTrophy: "เขี้ยวราชาแมงมุมอาราก็อก",
+    gems: ["quartz", "emerald"],
+  },
+  {
+    index: 2,
+    start: 6,
+    end: 10,
+    emoji: "🕯️",
+    name: "คุกใต้ดินฮอกวอตส์",
+    mobs: ["ผีเกราะอัศวิน", "ก็อบลินกบฏ", "อิมป์คุกใต้ดิน", "โทรลล์เฝ้าทางเดิน"],
+    bossName: "🧌 โทรลล์ภูเขาคลั่ง",
+    bossSkill: "ฟาดกระบองยักษ์แผ่นดินสะเทือน",
+    bossTrophy: "เศษกระบองโทรลล์ภูเขา",
+    gems: ["emerald", "sapphire"],
+  },
+  {
+    index: 3,
+    start: 11,
+    end: 15,
+    emoji: "🐍",
+    name: "ห้องแห่งความลับ",
+    mobs: ["งูพิษสลีธีริน", "เงาสะท้อนต้องคำสาป", "แมงป่องศิลา", "ผู้เฝ้าประตูงู"],
+    bossName: "🐍 บาซิลิสก์พันปี",
+    bossSkill: "สายตาสาปศิลาและเขี้ยวพิษ",
+    bossTrophy: "เขี้ยวบาซิลิสก์พันปี",
+    gems: ["sapphire", "amethyst"],
+  },
+  {
+    index: 4,
+    start: 16,
+    end: 20,
+    emoji: "👻",
+    name: "ป้อมอัซคาบันร้าง",
+    mobs: ["วิญญาณอาฆาต", "ผู้คุมวิญญาณฝึกหัด", "หมาดำทมิฬ", "เงาแห่งความสิ้นหวัง"],
+    bossName: "👻 จอมผู้คุมวิญญาณ",
+    bossSkill: "จุมพิตดูดวิญญาณเยือกแข็ง",
+    bossTrophy: "เศษผ้าคลุมผู้คุมวิญญาณ",
+    gems: ["sapphire", "amethyst", "ruby"],
+  },
+  {
+    index: 5,
+    start: 21,
+    end: 25,
+    emoji: "🐉",
+    name: "รังมังกรฮังการี",
+    mobs: ["ลูกมังกรเพลิง", "ไวเวิร์นเกล็ดเหล็ก", "ซาลาแมนเดอร์ลาวา", "องครักษ์รังมังกร"],
+    bossName: "🐉 มังกรหางหนามฮังการี",
+    bossSkill: "พ่นไฟมังกรแผดเผาทั้งสนาม",
+    bossTrophy: "เกล็ดมังกรหางหนามทองคำ",
+    gems: ["amethyst", "ruby"],
+  },
+  {
+    index: 6,
+    start: 26,
+    end: 30,
+    emoji: "💀",
+    name: "วิหารผู้เสพความตาย",
+    mobs: ["ผู้เสพความตายหน้ากากเงิน", "มนุษย์หมาป่าเกรย์แบ็ก", "อัศวินศาสตร์มืด", "ขุนพลเบลลาทริกซ์"],
+    bossName: "💀 จอมมารโวลเดอมอร์",
+    bossSkill: "คำสาปศาสตร์มืดแห่งความตาย",
+    bossTrophy: "ตรามารแห่งโวลเดอมอร์",
+    gems: ["amethyst", "ruby"],
+  },
+];
+
+function getZoneForFloor(floor) {
+  return ZONES.find((z) => floor >= z.start && floor <= z.end) || ZONES[0];
+}
+
+function getFloorSpec(floor) {
+  const f = Math.max(1, Math.min(MAX_FLOOR, Math.floor(floor)));
+  const zone = getZoneForFloor(f);
+  const isBoss = f % 5 === 0;
+  const enemyName = isBoss
+    ? zone.bossName
+    : `${zone.emoji} ${zone.mobs[(f - 1) % zone.mobs.length]}`;
+
+  const baseHp = Math.round(
+    (95 + f * 38 + Math.pow(f, 1.55) * 3.8) * (isBoss ? 1.38 : 1.0)
+  );
+  const minDmg = Math.round((8 + f * 1.45) * (isBoss ? 1.15 : 1.0));
+  const maxDmg = Math.round((13 + f * 2.05) * (isBoss ? 1.2 : 1.0));
+
+  const staminaCost = f <= 10 ? 15 : f <= 20 ? 20 : 25;
+  const goldMin = Math.round((55 + f * 36) * (isBoss ? 1.55 : 1.0));
+  const goldMax = Math.round((90 + f * 52) * (isBoss ? 1.65 : 1.0));
+  const xpReward = Math.round((30 + f * 11) * (isBoss ? 1.55 : 1.0));
+
+  const hospitalMinutes = f <= 10 ? 3 : f <= 20 ? 5 : 8;
+  const hospitalCost = Math.min(350, 40 + f * 10);
+
+  return {
+    floor: f,
+    zone,
+    isBoss,
+    enemyName,
+    bossSkill: zone.bossSkill,
+    baseHp,
+    minDmg,
+    maxDmg,
+    staminaCost,
+    goldMin,
+    goldMax,
+    xpReward,
+    hospitalMinutes,
+    hospitalCost,
+  };
+}
+
+function xpForNextLevel(level) {
+  return 80 + (level - 1) * 45;
+}
+
+// คำนวณสเตตัสนักผจญภัย (ใช้ไม้กายสิทธิ์ + ตีบวก + เลเวล + ยาบำรุงห้องพยาบาล!)
+function createDungeonFighter(userId, displayName, { consumeBuff = false } = {}) {
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+  const rpgStats = loadRpgStats();
+  const rUser = getRpgUser(rpgStats, userId);
+
+  const wandInfo = getWandEffectiveInfo(ecoUser, ecoUser.equippedWand);
+  const hpBuff = rUser.hpBuff || 0;
+  if (consumeBuff && hpBuff > 0) {
+    rUser.hpBuff = 0;
+    saveRpgStats(rpgStats);
+  }
+
+  const maxHp = 100 + (rUser.level - 1) * 10 + hpBuff;
+  const bonusDmg = (rUser.level - 1) * 2 + wandInfo.totalDmg;
+
+  return {
+    id: userId,
+    name: displayName,
+    level: rUser.level,
+    wandName: wandInfo.displayName,
+    bonusDmg,
+    bonusCrit: 0.1 + wandInfo.bonusCrit,
+    hp: maxHp,
+    maxHp,
+    mp: 60,
+    maxMp: 100,
+    shield: false,
+    luckyCrit: false,
+    buffUsed: hpBuff > 0,
+  };
+}
+
+// แจกรางวัล + EXP + เลเวลอัป + ดรอปไอเทม/อัญมณี/ม้วนคาถา
+function grantDungeonVictoryRewards(userId, spec) {
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+  const rpgStats = loadRpgStats();
+  const rUser = getRpgUser(rpgStats, userId);
+
+  const gold = randInt(spec.goldMin, spec.goldMax);
+  ecoUser.galleons += gold;
+
+  const drops = [];
+
+  // 1) ดรอปอัญมณี (45% ชั้นทั่วไป / 100% ชั้นบอส!)
+  if (spec.isBoss || Math.random() < 0.45) {
+    const gKey = spec.zone.gems[randInt(0, spec.zone.gems.length - 1)];
+    const qty = spec.isBoss && spec.floor >= 20 ? 2 : 1;
+    ecoUser.gems[gKey] = (ecoUser.gems[gKey] || 0) + qty;
+    drops.push(`${GEMS[gKey].emoji} **${GEMS[gKey].name}** ×${qty}`);
+  }
+
+  // 2) ดรอปน้ำยา / ม้วนคาถาต้องห้าม
+  const itemChance = spec.isBoss ? 0.65 : 0.22;
+  if (Math.random() < itemChance) {
+    const pool = ["pepperup", "episkey_kit"];
+    if (spec.floor >= 8) pool.push("felix_felicis");
+    if (spec.floor >= 11) pool.push("sectum_scroll");
+    if (spec.floor >= 16) pool.push("crucio_scroll");
+    if (spec.floor >= 21) pool.push("imperio_scroll");
+    if (spec.isBoss && spec.floor >= 25) pool.push("avada_scroll");
+
+    const pickedKey = pool[randInt(0, pool.length - 1)];
+    ecoUser.inventory[pickedKey] = (ecoUser.inventory[pickedKey] || 0) + 1;
+    drops.push(`📦 **${SHOP_ITEMS[pickedKey]?.name || pickedKey}** ×1`);
+  }
+
+  // 3) ถ้วยรางวัลของสะสมตำนานจากบอสทุก 5 ชั้น (โอกาส 40% หรือ 100% ชั้น 30!)
+  if (spec.isBoss && (spec.floor === 30 || Math.random() < 0.4)) {
+    const trophy = spec.zone.bossTrophy;
+    ecoUser.customItems[trophy] = (ecoUser.customItems[trophy] || 0) + 1;
+    drops.push(`🏆 **${trophy}** ×1`);
+  }
+
+  saveEconomy(eco);
+
+  // EXP + เลเวลอัป + ปลดล็อกชั้นถัดไป
+  rUser.xp += spec.xpReward;
+  rUser.clearedRuns += 1;
+  if (spec.isBoss) rUser.bossesKilled += 1;
+  if (spec.floor > rUser.highestCleared) rUser.highestCleared = spec.floor;
+
+  let unlockedNext = false;
+  if (spec.floor >= rUser.maxFloor && rUser.maxFloor < MAX_FLOOR) {
+    rUser.maxFloor = spec.floor + 1;
+    unlockedNext = true;
+  }
+
+  let leveledUp = 0;
+  while (rUser.xp >= xpForNextLevel(rUser.level)) {
+    rUser.xp -= xpForNextLevel(rUser.level);
+    rUser.level += 1;
+    leveledUp += 1;
+  }
+  saveRpgStats(rpgStats);
+
+  // เลเวลอัป -> ฟื้นสเตมิน่าเต็ม 100/100 ทันที!
+  if (leveledUp > 0) {
+    restoreEnergy(userId, MAX_ENERGY);
+  }
+
+  return {
+    gold,
+    newBalance: ecoUser.galleons,
+    xp: spec.xpReward,
+    drops,
+    leveledUp,
+    newLevel: rUser.level,
+    unlockedNext,
+    nextFloor: rUser.maxFloor,
+  };
+}
+
+function grantConsolationXp(userId, spec) {
+  const consolationXp = Math.max(5, Math.round(spec.xpReward * 0.2));
+  const rpgStats = loadRpgStats();
+  const rUser = getRpgUser(rpgStats, userId);
+  rUser.xp += consolationXp;
+  let leveledUp = 0;
+  while (rUser.xp >= xpForNextLevel(rUser.level)) {
+    rUser.xp -= xpForNextLevel(rUser.level);
+    rUser.level += 1;
+    leveledUp += 1;
+  }
+  saveRpgStats(rpgStats);
+  if (leveledUp > 0) restoreEnergy(userId, MAX_ENERGY);
+  return { consolationXp, leveledUp, newLevel: rUser.level };
+}
+
+// ===== ม้วนคาถาต้องห้ามที่มีในคลัง (ใช้ในดันเจี้ยนได้จริง!) =====
+const DUNGEON_SCROLLS = [
+  { key: "avada_scroll", name: "คำสาปพิฆาต", minDmg: 150, maxDmg: 220 },
+  { key: "crucio_scroll", name: "คำสาปกรีดแทง", minDmg: 85, maxDmg: 120 },
+  { key: "imperio_scroll", name: "คำสาปสะกดใจ", minDmg: 75, maxDmg: 105 },
+  { key: "sectum_scroll", name: "คมดาบโลหิต", minDmg: 65, maxDmg: 95 },
+];
+
+function getBestScrollInInventory(userId) {
+  const eco = loadEconomy();
+  const u = getEconomyUser(eco, userId);
+  for (const s of DUNGEON_SCROLLS) {
+    if ((u.inventory?.[s.key] || 0) > 0) {
+      return { ...s, qty: u.inventory[s.key] };
+    }
+  }
+  return null;
+}
+
+// ===== แผงหลักห้อง #ดันเจี้ยน =====
+function buildDungeonPanelPayload() {
+  const banner = buildDungeonBannerAttachment();
+
+  const embed = new EmbedBuilder()
+    .setTitle("🏰 หอคอยดันเจี้ยนฮอกวอตส์ 30 ชั้น | Hogwarts Boss Tower")
+    .setDescription(
+      "ท้าทายมอนสเตอร์และบอสยักษ์ตลอด **30 ชั้น** เพื่อสะสม **EXP อัปเลเวล**, เหรียญ **Galleons**, อัญมณีตีบวกไม้ และของระดับตำนาน!\n\n" +
+        "• 🌲 **ชั้น 1–5:** ป่าต้องห้าม *(บอส: 🕷️ อาราก็อก)* | 🕯️ **ชั้น 6–10:** คุกใต้ดิน *(บอส: 🧌 โทรลล์)*\n" +
+        "• 🐍 **ชั้น 11–15:** ห้องแห่งความลับ *(บอส: 🐍 บาซิลิสก์)* | 👻 **ชั้น 16–20:** อัซคาบันร้าง *(บอส: 👻 ผู้คุมวิญญาณ)*\n" +
+        "• 🐉 **ชั้น 21–25:** รังมังกร *(บอส: 🐉 มังกรฮังการี)* | 💀 **ชั้น 26–30:** วิหารศาสตร์มืด *(บอส: 💀 โวลเดอมอร์)*\n\n" +
+        "⚡ **ใช้สเตมิน่า:** ชั้น 1–10 (`15 ⚡`) • ชั้น 11–20 (`20 ⚡`) • ชั้น 21–30 (`25 ⚡`)\n" +
+        "⭐ **อัปเลเวล:** ทุก 1 เลเวลได้ **+10 Max HP** & **+2 ดาเมจ** + ฟื้นสเตมิน่าเต็ม 100% ทันที! *(ใช้พลังไม้ตีบวก + น้ำยา/ม้วนคาถาได้จริง!)*"
+    )
+    .setColor(0x8e44ad);
+
+  if (banner) {
+    embed.setImage(banner.url);
+  }
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("dungeon:solo:highest")
+      .setLabel("ลุยชั้นสูงสุด (เดี่ยว)")
+      .setEmoji("⚔️")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("dungeon:solo:pick")
+      .setLabel("เลือกชั้นฟาร์ม (เดี่ยว)")
+      .setEmoji("🗺️")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("dungeon:party:pick")
+      .setLabel("เปิดตี้ลงดัน (2–4 คน)")
+      .setEmoji("👥")
+      .setStyle(ButtonStyle.Success)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("dungeon:profile")
+      .setLabel("โปรไฟล์นักผจญภัย")
+      .setEmoji("🧙")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("dungeon:leaderboard")
+      .setLabel("อันดับพิชิตหอคอย")
+      .setEmoji("🏆")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("hosp:status")
+      .setLabel("เช็กสุขภาพ & สเตมิน่า")
+      .setEmoji("🏥")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("vault:menu:open")
+      .setLabel("คลังเก็บของ")
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return {
+    embeds: [embed],
+    components: [row1, row2],
+    files: banner ? [banner.attachment] : [],
+  };
+}
+
+// ===== โปรไฟล์ & อันดับหอคอย =====
+function buildDungeonProfileEmbed(userId, displayName) {
+  const rpgStats = loadRpgStats();
+  const rUser = getRpgUser(rpgStats, userId);
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+  const wandInfo = getWandEffectiveInfo(ecoUser, ecoUser.equippedWand);
+  const energy = getEnergyState(userId);
+  const needXp = xpForNextLevel(rUser.level);
+
+  const maxHp = 100 + (rUser.level - 1) * 10 + (rUser.hpBuff || 0);
+  const totalBonusDmg = (rUser.level - 1) * 2 + wandInfo.totalDmg;
+
+  return new EmbedBuilder()
+    .setTitle(`🧙 โปรไฟล์นักผจญภัยของ ${displayName}`)
+    .setDescription(
+      `⭐ **เลเวล:** **Lv.${rUser.level}** *(EXP: ${rUser.xp}/${needXp})*\n` +
+        `🏰 **หอคอยที่ปลดล็อก:** **ชั้น ${rUser.maxFloor}/${MAX_FLOOR}** *(พิชิตสูงสุด: ชั้น ${rUser.highestCleared})*\n` +
+        `❤️ **พลังชีวิตในดันเจี้ยน:** **${maxHp} HP**${rUser.hpBuff > 0 ? ` *(รวมยาบำรุง +${rUser.hpBuff})*` : ""}\n` +
+        `🪄 **ไม้ที่ถือ:** **${wandInfo.displayName}** *(โบนัสดาเมจรวม: **+${totalBonusDmg}** | คริ **${Math.round((0.1 + wandInfo.bonusCrit) * 100)}%**)*\n` +
+        `⚡ **สเตมิน่า:** **${energy.stamina}/${energy.maxStamina}** ${energy.bar}\n` +
+        `🏆 เคลียร์ดันเจี้ยน: **${rUser.clearedRuns}** รอบ • สังหารบอสใหญ่: **${rUser.bossesKilled}** ตัว`
+    )
+    .setColor(0x9b59b6);
+}
+
+function buildDungeonLeaderboardEmbed() {
+  const stats = loadRpgStats();
+  const entries = Object.entries(stats)
+    .filter(([, u]) => u && (u.highestCleared > 0 || u.level > 1))
+    .sort((a, b) => {
+      if ((b[1].highestCleared || 0) !== (a[1].highestCleared || 0)) {
+        return (b[1].highestCleared || 0) - (a[1].highestCleared || 0);
+      }
+      return (b[1].level || 1) - (a[1].level || 1);
+    });
+
+  if (entries.length === 0) {
+    return new EmbedBuilder()
+      .setTitle("🏆 หอเกียรติยศผู้พิชิตดันเจี้ยน 30 ชั้น")
+      .setDescription("ยังไม่มีพ่อมดคนไหนพิชิตชั้นที่ 1 เลยเพื่อน ลองลุยเป็นคนแรกดิ๊!")
+      .setColor(0xf1c40f);
+  }
+
+  const medals = ["🥇", "🥈", "🥉"];
+  const lines = entries.slice(0, 10).map(([uid, u], idx) => {
+    const icon = medals[idx] || `**${idx + 1}.**`;
+    return `${icon} <@${uid}> — **ชั้น ${u.highestCleared}/${MAX_FLOOR}** • **Lv.${u.level}** *(ฆ่าบอส ${u.bossesKilled} ตัว)*`;
+  });
+
+  return new EmbedBuilder()
+    .setTitle("🏆 หอเกียรติยศผู้พิชิตดันเจี้ยน 30 ชั้น (Top 10)")
+    .setDescription(lines.join("\n"))
+    .setColor(0xf1c40f);
+}
+
+// ===== ตัวช่วยเลือกโซน -> เลือกชั้น (สำหรับทั้ง Solo และ Party) =====
+function buildZonePickerPayload(userId, mode) {
+  const rpgStats = loadRpgStats();
+  const rUser = getRpgUser(rpgStats, userId);
+
+  const unlockedZones = ZONES.filter((z) => rUser.maxFloor >= z.start);
+  const options = unlockedZones.map((z) => {
+    const maxInZone = Math.min(z.end, rUser.maxFloor);
+    return {
+      label: `โซน ${z.index}: ${z.name} (ชั้น ${z.start}–${maxInZone})`,
+      description: `บอสชั้น ${z.end}: ${z.bossName.replace(/^[^\s]+\s/, "")}`,
+      value: String(z.index),
+      emoji: z.emoji,
+    };
+  });
+
+  return {
+    embeds: [
+      new EmbedBuilder()
+        .setTitle(
+          mode === "party"
+            ? "👥 เปิดตี้ลงดันเจี้ยน — เลือกโซน (1–6)"
+            : "🗺️ เลือกชั้นฟาร์ม (เดี่ยว) — เลือกโซน (1–6)"
+        )
+        .setDescription(
+          `🏰 ตอนนี้คุณปลดล็อกถึง **ชั้น ${rUser.maxFloor}/${MAX_FLOOR}** แล้ว\nเลือกโซนที่ต้องการด้านล่างเพื่อเลือกชั้น:`
+        )
+        .setColor(0x9b59b6),
+    ],
+    components: [
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`dungeon:zone_select:${mode}`)
+          .setPlaceholder("เลือกโซนของหอคอย...")
+          .addOptions(options)
+      ),
+    ],
+  };
+}
+
+function buildFloorPickerPayload(userId, mode, zoneIdx) {
+  const rpgStats = loadRpgStats();
+  const rUser = getRpgUser(rpgStats, userId);
+  const zone = ZONES.find((z) => z.index === zoneIdx) || ZONES[0];
+
+  const options = [];
+  for (let f = zone.start; f <= Math.min(zone.end, rUser.maxFloor); f++) {
+    const spec = getFloorSpec(f);
+    options.push({
+      label: `ชั้น ${f}${spec.isBoss ? " [BOSS 🔥]" : ""} — ${spec.enemyName.replace(/^[^\s]+\s/, "")}`,
+      description: `HP ${fmt(spec.baseHp)} • ใช้ ⚡${spec.staminaCost} • รางวัล ${fmt(spec.goldMin)}-${fmt(spec.goldMax)} G / +${spec.xpReward} XP`,
+      value: String(f),
+      emoji: spec.isBoss ? "💀" : zone.emoji,
+    });
+  }
+
+  return {
+    embeds: [
+      new EmbedBuilder()
+        .setTitle(`${zone.emoji} ${zone.name} — เลือกชั้นที่จะลง`)
+        .setDescription(
+          mode === "party"
+            ? "เลือกชั้นเพื่อเปิด **Lobby ชวนเพื่อน 2–4 คน** ในห้อง `#ดันเจี้ยน`!"
+            : "เลือกชั้นเพื่อ **ลุยเดี่ยว** ทันที!"
+        )
+        .setColor(0x9b59b6),
+    ],
+    components: [
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`dungeon:floor_select:${mode}`)
+          .setPlaceholder("เลือกชั้นที่จะลุย...")
+          .addOptions(options)
+      ),
+    ],
+  };
+}
+
+// ===== คำนวณการออกท่าของผู้เล่น (ใช้ร่วมกันทั้ง Solo และ Party) =====
+function applyPlayerMove(fighter, battle, moveType) {
+  const logs = [];
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, fighter.id);
+
+  if (moveType === "potion_heal") {
+    if ((ecoUser.inventory?.episkey_kit || 0) <= 0) {
+      return { ok: false, error: "❌ ไม่มี **🧪 น้ำยาฟื้นฟู** ในคลังเลยเพื่อน" };
+    }
+    ecoUser.inventory.episkey_kit -= 1;
+    if (ecoUser.inventory.episkey_kit <= 0) delete ecoUser.inventory.episkey_kit;
+    saveEconomy(eco);
+    const healed = Math.min(fighter.maxHp - fighter.hp, 45);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + 45);
+    logs.push(`🧪 **${fighter.name}** ซดน้ำยาฟื้นฟู เลือดเพิ่ม **+${healed} HP** *(ไม่เสียเทิร์น!)*`);
+    return { ok: true, freeAction: true, logs };
+  }
+
+  if (moveType === "potion_lucky") {
+    if ((ecoUser.inventory?.felix_felicis || 0) <= 0) {
+      return { ok: false, error: "❌ ไม่มี **🍀 น้ำยานำโชค** ในคลังเลยเพื่อน" };
+    }
+    if (fighter.luckyCrit) {
+      return { ok: false, error: "🍀 เปิดบัฟคริติคอล 100% ค้างไว้อยู่แล้วเพื่อน!" };
+    }
+    ecoUser.inventory.felix_felicis -= 1;
+    if (ecoUser.inventory.felix_felicis <= 0) delete ecoUser.inventory.felix_felicis;
+    saveEconomy(eco);
+    fighter.luckyCrit = true;
+    logs.push(`🍀 **${fighter.name}** ซดน้ำยานำโชค! โจมตีครั้งถัดไปติดคริติคอล **×2 แน่นอน 100%** *(ไม่เสียเทิร์น!)*`);
+    return { ok: true, freeAction: true, logs };
+  }
+
+  if (moveType === "scroll") {
+    const scroll = getBestScrollInInventory(fighter.id);
+    if (!scroll) {
+      return { ok: false, error: "❌ ไม่มีม้วนคาถาต้องห้ามในคลังเลยเพื่อน" };
+    }
+    ecoUser.inventory[scroll.key] -= 1;
+    if (ecoUser.inventory[scroll.key] <= 0) delete ecoUser.inventory[scroll.key];
+    saveEconomy(eco);
+
+    let dmg = randInt(scroll.minDmg, scroll.maxDmg) + fighter.bonusDmg;
+    let critNote = "";
+    if (fighter.luckyCrit) {
+      dmg = Math.round(dmg * 1.8);
+      fighter.luckyCrit = false;
+      critNote = " 💥 **(คริติคอลนำโชค!)**";
+    }
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `💀 **${fighter.name}** ฉีกม้วน **${scroll.name}** ซัดบอสไป **${fmt(dmg)} ดาเมจ**!${critNote}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "heavy") {
+    if (fighter.mp < 25) {
+      return { ok: false, error: "❌ มานาไม่พอร่ายคาถาเพลิงแรง (ต้องใช้ **25 MP**)" };
+    }
+    fighter.mp -= 25;
+    let dmg = Math.round((randInt(28, 40) + fighter.bonusDmg) * 1.45);
+    const isCrit = fighter.luckyCrit || Math.random() < fighter.bonusCrit;
+    let critNote = "";
+    if (isCrit) {
+      dmg = Math.round(dmg * 1.75);
+      fighter.luckyCrit = false;
+      critNote = " 💥 **(คริติคอล!)**";
+    }
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 2);
+    logs.push(
+      `🔥 **${fighter.name}** ร่ายคาถาเพลิงแรงใส่บอส **${fmt(dmg)} ดาเมจ** + ติดไฟไหม้!${critNote}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "shield") {
+    fighter.shield = true;
+    fighter.mp = Math.min(fighter.maxMp, fighter.mp + 25);
+    logs.push(`🛡️ **${fighter.name}** กางเกราะเวท *(ลดดาเมจบอส 55% รอบหน้า + ฟื้น MP +25)*`);
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "heal") {
+    if (fighter.mp < 20) {
+      return { ok: false, error: "❌ มานาไม่พอร่ายฟื้นฟู (ต้องใช้ **20 MP**)" };
+    }
+    fighter.mp -= 20;
+    const amount = Math.round(fighter.maxHp * 0.35);
+    const actual = Math.min(fighter.maxHp - fighter.hp, amount);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + amount);
+    logs.push(`💚 **${fighter.name}** ร่ายคาถาฟื้นฟู เลือดเพิ่ม **+${actual} HP**`);
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // Default: basic attack (attack)
+  fighter.mp = Math.min(fighter.maxMp, fighter.mp + 15);
+  let dmg = randInt(18, 26) + fighter.bonusDmg;
+  const isCrit = fighter.luckyCrit || Math.random() < fighter.bonusCrit;
+  let critNote = "";
+  if (isCrit) {
+    dmg = Math.round(dmg * 1.75);
+    fighter.luckyCrit = false;
+    critNote = " 💥 **(คริติคอล!)**";
+  }
+  battle.bossHp = Math.max(0, battle.bossHp - dmg);
+  logs.push(`⚡ **${fighter.name}** ยิงคาถาใส่บอส **${fmt(dmg)} ดาเมจ**${critNote}`);
+  return { ok: true, freeAction: false, logs };
+}
+
+function applyBossTurn(battle, targets) {
+  const logs = [];
+  if (battle.bossHp <= 0) return logs;
+
+  // ดาเมจไฟไหม้บอส
+  if (battle.bossBurn > 0) {
+    const burnDmg = Math.max(10, Math.round(battle.bossMaxHp * 0.04));
+    battle.bossHp = Math.max(0, battle.bossHp - burnDmg);
+    battle.bossBurn -= 1;
+    logs.push(`🔥 บอสโดนไฟไหม้เสียเลือด **-${burnDmg} HP**`);
+    if (battle.bossHp <= 0) return logs;
+  }
+
+  const alive = targets.filter((t) => t.hp > 0);
+  if (alive.length === 0) return logs;
+
+  const isSpecial = battle.turn % 3 === 0;
+  const target = alive[randInt(0, alive.length - 1)];
+  let dmg = randInt(battle.spec.minDmg, battle.spec.maxDmg);
+  if (isSpecial) dmg = Math.round(dmg * 1.35);
+
+  let shieldNote = "";
+  if (target.shield) {
+    dmg = Math.max(1, Math.round(dmg * 0.45));
+    target.shield = false;
+    shieldNote = " *(ติดเกราะ ลด 55%!)*";
+  }
+
+  target.hp = Math.max(0, target.hp - dmg);
+  const moveDesc = isSpecial
+    ? `💢 **${battle.spec.enemyName}** ใช้ท่าไม้ตาย **${battle.spec.bossSkill}** ใส่ **${target.name}**`
+    : `👹 **${battle.spec.enemyName}** โจมตีใส่ **${target.name}**`;
+  logs.push(
+    `${moveDesc} ทำดาเมจ **${dmg}**${shieldNote}${target.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
+  );
+  return logs;
+}
+
+function buildCombatButtons(fighter, prefix, suffix = "") {
+  const eco = loadEconomy();
+  const u = getEconomyUser(eco, fighter.id);
+  const healPotQty = u.inventory?.episkey_kit || 0;
+  const luckyPotQty = u.inventory?.felix_felicis || 0;
+  const bestScroll = getBestScrollInInventory(fighter.id);
+  const tail = suffix ? `:${suffix}` : "";
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:attack${tail}`)
+      .setLabel("ยิงคาถา (+15 MP)")
+      .setEmoji("⚡")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:heavy${tail}`)
+      .setLabel("เพลิงแรง (-25 MP)")
+      .setEmoji("🔥")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(fighter.mp < 25),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:shield${tail}`)
+      .setLabel("เกราะเวท (+25 MP)")
+      .setEmoji("🛡️")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:heal${tail}`)
+      .setLabel("ฟื้นฟู (-20 MP)")
+      .setEmoji("💚")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(fighter.mp < 20)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:potion_heal${tail}`)
+      .setLabel(`น้ำยาฟื้นฟู [${healPotQty}]`)
+      .setEmoji("🧪")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(healPotQty <= 0),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:potion_lucky${tail}`)
+      .setLabel(`น้ำยานำโชค [${luckyPotQty}]`)
+      .setEmoji("🍀")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(luckyPotQty <= 0 || fighter.luckyCrit),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:scroll${tail}`)
+      .setLabel(
+        bestScroll ? `${bestScroll.name} [${bestScroll.qty}]` : "ม้วนคาถา [0]"
+      )
+      .setEmoji("💀")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(!bestScroll),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:flee${tail}`)
+      .setLabel("ถอยหนี")
+      .setEmoji("🏃")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return [row1, row2];
+}
+
+// =========================================================
+// โหมด 1: ลงดันเจี้ยนเดี่ยว (Solo — Ephemeral)
+// =========================================================
+function buildSoloBattlePayload(run, logText = "") {
+  const f = run.fighter;
+  const spec = run.spec;
+  const headerLog = logText ? `${logText}\n\n` : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle(
+      `🏰 หอคอยชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""} — เทิร์นที่ ${run.turn}`
+    )
+    .setDescription(
+      `${headerLog}` +
+        `**${spec.enemyName}**${run.bossBurn > 0 ? ` 🔥(${run.bossBurn})` : ""}\n` +
+        `❤️ **${fmt(run.bossHp)}/${fmt(run.bossMaxHp)}** ${makeHpBar(run.bossHp, run.bossMaxHp, 8, "🟥")}\n\n` +
+        `🧙 **${f.name}** *(Lv.${f.level} • ${f.wandName})*${f.shield ? " 🛡️" : ""}${f.luckyCrit ? " 🍀" : ""}\n` +
+        `❤️ **${f.hp}/${f.maxHp}** ${makeHpBar(f.hp, f.maxHp, 7, "🟩")}  |  💧 **${f.mp}/${f.maxMp} MP**`
+    )
+    .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6);
+
+  return {
+    content: "",
+    embeds: [embed],
+    components: buildCombatButtons(f, "dungeon:sact"),
+  };
+}
+
+async function startSoloDungeon(interaction, floor, { isUpdate = false } = {}) {
+  const userId = interaction.user.id;
+  const displayName =
+    interaction.member?.displayName ||
+    interaction.user.displayName ||
+    interaction.user.username;
+
+  const existing = activeSoloRuns.get(userId);
+  if (existing && Date.now() - existing.createdAt < SOLO_TTL_MS) {
+    const payload = buildSoloBattlePayload(
+      existing,
+      "⚔️ กำลังสู้ค้างอยู่ในชั้นนี้ ลุยให้จบหรือกดถอยหนีก่อนนะเพื่อน!"
+    );
+    if (isUpdate) return interaction.update(payload);
+    return interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+  }
+  activeSoloRuns.delete(userId);
+
+  const spec = getFloorSpec(floor);
+  const energyRes = consumeEnergy(userId, spec.staminaCost);
+  if (!energyRes.ok) {
+    const low = buildLowEnergyReply(energyRes);
+    if (isUpdate) {
+      return interaction.update({
+        content: low.content,
+        embeds: [],
+        components: low.components,
+      });
+    }
+    return interaction.reply(low);
+  }
+
+  const fighter = createDungeonFighter(userId, displayName, { consumeBuff: true });
+  const run = {
+    userId,
+    spec,
+    fighter,
+    bossHp: spec.baseHp,
+    bossMaxHp: spec.baseHp,
+    bossBurn: 0,
+    turn: 1,
+    createdAt: Date.now(),
+  };
+  activeSoloRuns.set(userId, run);
+
+  const buffNote = fighter.buffUsed ? " *(✨ บัฟยาบำรุง +30 Max HP ทำงาน!)*" : "";
+  const payload = buildSoloBattlePayload(
+    run,
+    `⚔️ บุกเข้าสู่ **ชั้น ${spec.floor}** (${spec.zone.name}) ใช้ไป **-${spec.staminaCost} ⚡**${buffNote}`
+  );
+  if (isUpdate) return interaction.update(payload);
+  return interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+}
+
+// =========================================================
+// โหมด 2: เปิดตี้ปาร์ตี้ลงดันเจี้ยน (Co-op Lobby 2-4 คน ในห้อง #ดันเจี้ยน)
+// =========================================================
+function buildPartyLobbyPayload(party) {
+  const spec = party.spec;
+  const lines = party.members.map(
+    (m, i) => `${i + 1}. <@${m.id}>${m.id === party.hostId ? " *(หัวตี้)*" : ""}`
+  );
+
+  const scaledHp = Math.round(
+    spec.baseHp * (1 + Math.max(0, party.members.length - 1) * 0.45)
+  );
+
+  const embed = new EmbedBuilder()
+    .setTitle(
+      `👥 เปิดตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""} (${party.members.length}/${PARTY_MAX_PLAYERS} คน)`
+    )
+    .setDescription(
+      `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}**)*\n` +
+        `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**\n\n` +
+        `⚔️ **สมาชิกในตี้:**\n${lines.join("\n")}\n\n` +
+        "⏱️ *รอเพื่อนเข้าร่วมแล้วให้หัวตี้กด **🚀 บุกดันเจี้ยน!** (หมดอายุใน 2 นาที)*"
+    )
+    .setColor(0x2ecc71);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`dungeon:p:join:${party.id}`)
+      .setLabel(`เข้าร่วมตี้ (⚡${spec.staminaCost})`)
+      .setEmoji("⚔️")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(party.members.length >= PARTY_MAX_PLAYERS),
+    new ButtonBuilder()
+      .setCustomId(`dungeon:p:start:${party.id}`)
+      .setLabel("บุกดันเจี้ยน!")
+      .setEmoji("🚀")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(party.members.length < 2),
+    new ButtonBuilder()
+      .setCustomId(`dungeon:p:leave:${party.id}`)
+      .setLabel("ออกจากตี้")
+      .setEmoji("🚪")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`dungeon:p:cancel:${party.id}`)
+      .setLabel("ยุบตี้")
+      .setEmoji("❌")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { content: "", embeds: [embed], components: [row] };
+}
+
+function buildPartyBattlePayload(party, logText = "") {
+  const spec = party.spec;
+  const cur = party.fighters[party.turnIndex];
+  const headerLog = logText ? `${logText}\n\n` : "";
+
+  const memberLines = party.fighters.map((f, idx) => {
+    const dead = f.hp <= 0;
+    const ptr = idx === party.turnIndex && !dead ? "▶ " : "";
+    const statusTag = dead
+      ? "💀 *(หมดสติ)*"
+      : `${f.shield ? "🛡️" : ""}${f.luckyCrit ? "🍀" : ""} ❤️ **${f.hp}/${f.maxHp}** | 💧 **${f.mp} MP**`;
+    return `${ptr}<@${f.id}> *(Lv.${f.level})* — ${statusTag}`;
+  });
+
+  const embed = new EmbedBuilder()
+    .setTitle(
+      `👥 ตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""} — เทิร์นที่ ${party.turn}`
+    )
+    .setDescription(
+      `${headerLog}` +
+        `**${spec.enemyName}**${party.bossBurn > 0 ? ` 🔥(${party.bossBurn})` : ""}\n` +
+        `❤️ **${fmt(party.bossHp)}/${fmt(party.bossMaxHp)}** ${makeHpBar(party.bossHp, party.bossMaxHp, 8, "🟥")}\n\n` +
+        `👉 **คิวตอนนี้:** <@${cur.id}> *(มีเวลาเลือก **15 วิ** หมดเวลายิงคาถาให้อัตโนมัติ)*\n` +
+        `${memberLines.join("\n")}`
+    )
+    .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6);
+
+  return {
+    content: `👉 ตาของ <@${cur.id}> เลือกท่าโจมตีด้านล่าง!`,
+    embeds: [embed],
+    components: buildCombatButtons(cur, "dungeon:pact", party.id),
+  };
+}
+
+function clearPartyTimers(party) {
+  if (party.lobbyTimeout) {
+    clearTimeout(party.lobbyTimeout);
+    party.lobbyTimeout = null;
+  }
+  if (party.turnTimeout) {
+    clearTimeout(party.turnTimeout);
+    party.turnTimeout = null;
+  }
+}
+
+async function finishPartyDungeon(party, won, interaction = null, lastLogs = []) {
+  clearPartyTimers(party);
+  partyDungeons.delete(party.id);
+  party.status = "finished";
+
+  const spec = party.spec;
+  const logHeader = lastLogs.length > 0 ? `${lastLogs.join("\n")}\n\n` : "";
+
+  if (won) {
+    const rewardLines = [];
+    for (const f of party.fighters) {
+      const rw = grantDungeonVictoryRewards(f.id, spec);
+      const dropStr = rw.drops.length > 0 ? ` • ดรอป: ${rw.drops.join(", ")}` : "";
+      const lvStr = rw.leveledUp > 0 ? ` 🎉 **Lv.${rw.newLevel}!**` : "";
+      rewardLines.push(
+        `• <@${f.id}>: **+${fmt(rw.gold)} G** • **+${rw.xp} XP**${lvStr}${dropStr}`
+      );
+    }
+
+    const embed = new EmbedBuilder()
+      .setTitle(
+        spec.isBoss
+          ? `🏆🔥 ตี้พิชิตบอสชั้น ${spec.floor} สำเร็จ!! (${spec.enemyName})`
+          : `🏆 ตี้เคลียร์ดันเจี้ยนชั้น ${spec.floor} สำเร็จ!`
+      )
+      .setDescription(
+        `${logHeader}🎉 ทุกคนในตี้ได้รับรางวัลและปลดล็อกชั้นถัดไปเรียบร้อย!\n\n` +
+          `${rewardLines.join("\n")}`
+      )
+      .setColor(0x2ecc71);
+
+    const payload = { content: "", embeds: [embed], components: [] };
+    if (interaction && !interaction.replied && !interaction.deferred) {
+      await interaction.update(payload).catch(async () => {
+        await party.message?.edit(payload).catch(() => {});
+      });
+    } else {
+      await party.message?.edit(payload).catch(() => {});
+    }
+  } else {
+    const memberIds = party.fighters.map((f) => f.id);
+    const failLines = memberIds.map((uid) => {
+      const c = grantConsolationXp(uid, spec);
+      return `• <@${uid}> ได้ EXP ปลอบใจ **+${c.consolationXp} XP**`;
+    });
+
+    await sendToHospital(party.client, memberIds, {
+      minutes: spec.hospitalMinutes,
+      healCost: spec.hospitalCost,
+      reason: `แพ้ ${spec.enemyName} ที่ดันเจี้ยนชั้น ${spec.floor}`,
+    });
+
+    const embed = new EmbedBuilder()
+      .setTitle(`💀 ตี้พ่ายแพ้ที่ดันเจี้ยนชั้น ${spec.floor}!`)
+      .setDescription(
+        `${logHeader}🚑 ทุกคนในตี้หมดสติ ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${spec.hospitalMinutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(spec.hospitalCost)} G**)*\n\n` +
+          `${failLines.join("\n")}`
+      )
+      .setColor(0xe74c3c);
+
+    const payload = { content: "", embeds: [embed], components: [] };
+    if (interaction && !interaction.replied && !interaction.deferred) {
+      await interaction.update(payload).catch(async () => {
+        await party.message?.edit(payload).catch(() => {});
+      });
+    } else {
+      await party.message?.edit(payload).catch(() => {});
+    }
+  }
+
+  if (onDungeonPublicEvent) onDungeonPublicEvent(party.channelId);
+}
+
+function schedulePartyTurnTimeout(party) {
+  if (party.turnTimeout) clearTimeout(party.turnTimeout);
+  const expectedTurn = party.turn;
+  const expectedIdx = party.turnIndex;
+
+  party.turnTimeout = setTimeout(async () => {
+    const live = partyDungeons.get(party.id);
+    if (
+      !live ||
+      live.status !== "playing" ||
+      live.turn !== expectedTurn ||
+      live.turnIndex !== expectedIdx
+    ) {
+      return;
+    }
+    const cur = live.fighters[expectedIdx];
+    if (!cur || cur.hp <= 0) return;
+
+    const moveRes = applyPlayerMove(cur, live, "attack");
+    const logs = [
+      `⏱️ <@${cur.id}> หมดเวลา (15 วิ) — ระบบยิงคาถาให้อัตโนมัติ`,
+      ...moveRes.logs,
+    ];
+    await advancePartyTurn(live, null, logs);
+  }, PARTY_TURN_TIMEOUT_MS);
+  party.turnTimeout.unref?.();
+}
+
+async function advancePartyTurn(party, interaction = null, logs = []) {
+  if (party.bossHp <= 0) {
+    await finishPartyDungeon(party, true, interaction, logs);
+    return;
+  }
+
+  // หาคนถัดไปที่ยังมีชีวิตอยู่ในรอบนี้
+  let nextIdx = -1;
+  for (let i = party.turnIndex + 1; i < party.fighters.length; i++) {
+    if (party.fighters[i].hp > 0) {
+      nextIdx = i;
+      break;
+    }
+  }
+
+  // ถ้าครบทุกคนในตี้แล้ว -> บอสโจมตี 1 ครั้ง + ขึ้นเทิร์นใหม่!
+  if (nextIdx === -1) {
+    const bossLogs = applyBossTurn(party, party.fighters);
+    logs.push(...bossLogs);
+
+    if (party.bossHp <= 0) {
+      await finishPartyDungeon(party, true, interaction, logs);
+      return;
+    }
+    const anyAlive = party.fighters.some((f) => f.hp > 0);
+    if (!anyAlive) {
+      await finishPartyDungeon(party, false, interaction, logs);
+      return;
+    }
+
+    party.turn += 1;
+    nextIdx = party.fighters.findIndex((f) => f.hp > 0);
+  }
+
+  party.turnIndex = nextIdx;
+  const payload = buildPartyBattlePayload(party, logs.join("\n"));
+  if (interaction && !interaction.replied && !interaction.deferred) {
+    await interaction.update(payload).catch(async () => {
+      await party.message?.edit(payload).catch(() => {});
+    });
+  } else {
+    await party.message?.edit(payload).catch(() => {});
+  }
+  schedulePartyTurnTimeout(party);
+}
+
+async function createPartyDungeonLobby(interaction, floor) {
+  const userId = interaction.user.id;
+  const displayName =
+    interaction.member?.displayName ||
+    interaction.user.displayName ||
+    interaction.user.username;
+
+  if (isUserInAnyDungeonParty(userId)) {
+    return interaction.update({
+      content: "⚠️ มึงอยู่ในตี้ลงดันเจี้ยนอื่นอยู่แล้วเพื่อน ออกจากตี้เดิมก่อนนะ",
+      embeds: [],
+      components: [],
+    });
+  }
+
+  const spec = getFloorSpec(floor);
+  const energyCheck = checkEnergyEnough(userId, spec.staminaCost);
+  if (!energyCheck.ok) {
+    const low = buildLowEnergyReply(energyCheck);
+    return interaction.update({
+      content: low.content,
+      embeds: [],
+      components: low.components,
+    });
+  }
+
+  const partyId = `${Date.now()}_${partySeq++}`;
+  const party = {
+    id: partyId,
+    hostId: userId,
+    spec,
+    status: "lobby",
+    members: [{ id: userId, name: displayName }],
+    fighters: [],
+    bossHp: spec.baseHp,
+    bossMaxHp: spec.baseHp,
+    bossBurn: 0,
+    turn: 1,
+    turnIndex: 0,
+    channelId: interaction.channelId,
+    client: interaction.client,
+    message: null,
+    lobbyTimeout: null,
+    turnTimeout: null,
+  };
+
+  await interaction.update({
+    content: `✅ เปิดตี้ลงดันเจี้ยน **ชั้น ${spec.floor}** ในห้องแล้ว!`,
+    embeds: [],
+    components: [],
+  });
+
+  const sent = await interaction.channel?.send(buildPartyLobbyPayload(party));
+  if (!sent) return;
+  party.message = sent;
+  party.channelId = sent.channelId;
+
+  party.lobbyTimeout = setTimeout(async () => {
+    const live = partyDungeons.get(partyId);
+    if (!live || live.status !== "lobby") return;
+    partyDungeons.delete(partyId);
+    await sent
+      .edit({
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("⌛ ตี้ลงดันเจี้ยนหมดเวลา")
+            .setDescription(`ไม่มีใครกดเริ่มบุกภายใน 2 นาที ปิดตี้ของ <@${live.hostId}> แล้ว`)
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      })
+      .catch(() => {});
+    if (onDungeonPublicEvent) onDungeonPublicEvent(sent.channelId);
+  }, PARTY_LOBBY_TTL_MS);
+  party.lobbyTimeout.unref?.();
+
+  partyDungeons.set(partyId, party);
+}
+
+// ===== คำสั่งพิมพ์ !dungeon / !ดันเจี้ยน =====
+async function handleDungeonCommand(message) {
+  return message.reply(buildDungeonPanelPayload());
+}
+
+// ===== จัดการปุ่มกด & เมนูทั้งหมดของระบบดันเจี้ยน =====
+async function handleDungeonInteraction(interaction) {
+  if (!interaction.customId?.startsWith("dungeon:")) return false;
+
+  const userId = interaction.user.id;
+  const displayName =
+    interaction.member?.displayName ||
+    interaction.user.displayName ||
+    interaction.user.username;
+
+  // Select menus (Zone -> Floor)
+  if (interaction.isStringSelectMenu()) {
+    const parts = interaction.customId.split(":");
+    if (parts[1] === "zone_select") {
+      const mode = parts[2];
+      const zoneIdx = parseInt(interaction.values[0], 10);
+      await interaction.update(buildFloorPickerPayload(userId, mode, zoneIdx));
+      return true;
+    }
+    if (parts[1] === "floor_select") {
+      const mode = parts[2];
+      const floor = parseInt(interaction.values[0], 10);
+      if (mode === "party") {
+        await createPartyDungeonLobby(interaction, floor);
+      } else {
+        await startSoloDungeon(interaction, floor, { isUpdate: true });
+      }
+      return true;
+    }
+    return false;
+  }
+
+  if (!interaction.isButton()) return false;
+
+  const parts = interaction.customId.split(":");
+  const action = parts[1];
+
+  if (action === "profile") {
+    await interaction.reply({
+      embeds: [buildDungeonProfileEmbed(userId, displayName)],
+      flags: MessageFlags.Ephemeral,
+    });
+    return true;
+  }
+
+  if (action === "leaderboard") {
+    await interaction.reply({
+      embeds: [buildDungeonLeaderboardEmbed()],
+      flags: MessageFlags.Ephemeral,
+    });
+    return true;
+  }
+
+  if (action === "solo") {
+    const sub = parts[2];
+    if (sub === "highest") {
+      const rpgStats = loadRpgStats();
+      const rUser = getRpgUser(rpgStats, userId);
+      await startSoloDungeon(interaction, rUser.maxFloor, { isUpdate: false });
+      return true;
+    }
+    if (sub === "pick") {
+      await interaction.reply({
+        ...buildZonePickerPayload(userId, "solo"),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+    if (sub === "again") {
+      const floor = parseInt(parts[3], 10) || 1;
+      await startSoloDungeon(interaction, floor, { isUpdate: true });
+      return true;
+    }
+    return false;
+  }
+
+  if (action === "party" && parts[2] === "pick") {
+    await interaction.reply({
+      ...buildZonePickerPayload(userId, "party"),
+      flags: MessageFlags.Ephemeral,
+    });
+    return true;
+  }
+
+  // ===== Solo Combat Actions =====
+  if (action === "sact") {
+    const move = parts[2];
+    const run = activeSoloRuns.get(userId);
+    if (!run) {
+      await interaction.update({
+        content: "⌛ ดันเจี้ยนรอบนี้จบไปแล้วเพื่อน กดลงใหม่จากแผงได้เลย",
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    if (move === "flee") {
+      activeSoloRuns.delete(userId);
+      await interaction.update({
+        content: "🏃 ถอยหนีออกจากดันเจี้ยนอย่างปลอดภัย! *(ไม่บาดเจ็บเข้าห้องพยาบาล แต่ไม่ได้รับรางวัล)*",
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    const moveRes = applyPlayerMove(run.fighter, run, move);
+    if (!moveRes.ok) {
+      await interaction.reply({
+        content: moveRes.error,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    const logs = [...moveRes.logs];
+    if (!moveRes.freeAction && run.bossHp > 0) {
+      logs.push(...applyBossTurn(run, [run.fighter]));
+      run.turn += 1;
+    }
+
+    // ชนะ!
+    if (run.bossHp <= 0) {
+      activeSoloRuns.delete(userId);
+      const rw = grantDungeonVictoryRewards(userId, run.spec);
+      const dropLine =
+        rw.drops.length > 0 ? `\n🎁 **ของดรอป:** ${rw.drops.join(" • ")}` : "";
+      const lvLine =
+        rw.leveledUp > 0
+          ? `\n🎉 **LEVEL UP!! Lv.${rw.newLevel}** *(Max HP +${rw.leveledUp * 10} • ดาเมจ +${rw.leveledUp * 2} • ฟื้นสเตมิน่าเต็ม 100%!)*`
+          : "";
+      const unlockLine = rw.unlockedNext
+        ? `\n🔓 **ปลดล็อกหอคอยชั้น ${rw.nextFloor} แล้ว!**`
+        : "";
+
+      const nextTargetFloor = Math.min(MAX_FLOOR, run.spec.floor + 1);
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`dungeon:solo:again:${nextTargetFloor}`)
+          .setLabel(
+            run.spec.floor < MAX_FLOOR
+              ? `ลุยชั้น ${nextTargetFloor} ต่อเลย!`
+              : `ฟาร์มชั้น 30 ต่อ!`
+          )
+          .setEmoji("⚔️")
+          .setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+          .setCustomId("dungeon:profile")
+          .setLabel("ดูโปรไฟล์")
+          .setEmoji("🧙")
+          .setStyle(ButtonStyle.Secondary)
+      );
+
+      await interaction.update({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle(
+              run.spec.isBoss
+                ? `🏆🔥 พิชิตบอสชั้น ${run.spec.floor} สำเร็จ!! (${run.spec.enemyName})`
+                : `🏆 เคลียร์ดันเจี้ยนชั้น ${run.spec.floor} สำเร็จ!`
+            )
+            .setDescription(
+              `${logs.join("\n")}\n\n` +
+                `💰 เงินรางวัล: **+${fmt(rw.gold)} G** *(รวม ${fmt(rw.newBalance)} G)*\n` +
+                `⭐ ประสบการณ์: **+${rw.xp} XP**${dropLine}${lvLine}${unlockLine}`
+            )
+            .setColor(0x2ecc71),
+        ],
+        components: [row],
+      });
+
+      // ประกาศอวดทั้งห้องเมื่อปราบบอสใหญ่ชั้น 10/15/20/25/30!
+      if (run.spec.isBoss && run.spec.floor >= 10) {
+        await interaction.channel
+          ?.send(
+            `🏰🔥 **ผู้กล้าปราบบอส!!** <@${userId}> ลุยเดี่ยวพิชิต **${run.spec.enemyName}** (หอคอยชั้น ${run.spec.floor}) สำเร็จ!!`
+          )
+          .catch(() => {});
+        if (onDungeonPublicEvent) onDungeonPublicEvent(interaction.channelId);
+      }
+      return true;
+    }
+
+    // แพ้! -> หามเข้าห้องพยาบาล
+    if (run.fighter.hp <= 0) {
+      activeSoloRuns.delete(userId);
+      const c = grantConsolationXp(userId, run.spec);
+      await sendToHospital(interaction.client, [userId], {
+        minutes: run.spec.hospitalMinutes,
+        healCost: run.spec.hospitalCost,
+        reason: `แพ้ ${run.spec.enemyName} ที่ดันเจี้ยนชั้น ${run.spec.floor}`,
+      });
+
+      await interaction.update({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle(`💀 พ่ายแพ้ที่ดันเจี้ยนชั้น ${run.spec.floor}!`)
+            .setDescription(
+              `${logs.join("\n")}\n\n` +
+                `🚑 คุณหมดสติและถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์**!\n` +
+                `⏳ พักฟื้น: **${run.spec.hospitalMinutes} นาที** • 💊 ค่ารักษาด่วน: **${fmt(run.spec.hospitalCost)} G** *(หรือใช้ 🧪 น้ำยาฟื้นฟูฟรี!)*\n` +
+                `⭐ ได้ EXP ปลอบใจ: **+${c.consolationXp} XP**`
+            )
+            .setColor(0xe74c3c),
+        ],
+        components: [],
+      });
+      return true;
+    }
+
+    await interaction.update(buildSoloBattlePayload(run, logs.join("\n")));
+    return true;
+  }
+
+  // ===== Party Lobby Actions (join / leave / cancel / start) =====
+  if (action === "p") {
+    const sub = parts[2];
+    const partyId = parts[3];
+    const party = partyDungeons.get(partyId);
+    if (!party) {
+      await interaction.reply({
+        content: "⌛ ตี้นี้ลุยไปแล้วหรือหมดเวลาแล้วเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (sub === "join") {
+      if (party.status !== "lobby") return true;
+      if (party.members.some((m) => m.id === userId)) {
+        await interaction.reply({
+          content: "⚔️ มึงอยู่ในตี้นี้อยู่แล้วเพื่อน รอหัวตี้กดลุยได้เลย",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (isUserInAnyDungeonParty(userId)) {
+        await interaction.reply({
+          content: "⚠️ มึงอยู่ในตี้อื่นอยู่แล้วเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (party.members.length >= PARTY_MAX_PLAYERS) {
+        await interaction.reply({
+          content: `❌ ตี้เต็มแล้ว (${PARTY_MAX_PLAYERS}/${PARTY_MAX_PLAYERS} คน)`,
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      const energyCheck = checkEnergyEnough(userId, party.spec.staminaCost);
+      if (!energyCheck.ok) {
+        await interaction.reply(buildLowEnergyReply(energyCheck));
+        return true;
+      }
+
+      party.members.push({ id: userId, name: displayName });
+      await interaction.update(buildPartyLobbyPayload(party));
+      return true;
+    }
+
+    if (sub === "leave") {
+      if (party.status !== "lobby") return true;
+      const idx = party.members.findIndex((m) => m.id === userId);
+      if (idx === -1) {
+        await interaction.reply({
+          content: "❓ มึงไม่ได้อยู่ในตี้นี้นะเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      party.members.splice(idx, 1);
+      if (party.members.length === 0) {
+        clearPartyTimers(party);
+        partyDungeons.delete(partyId);
+        await interaction.update({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("❌ ยุบตี้ลงดันเจี้ยนแล้ว")
+              .setDescription("สมาชิกออกจากตี้หมดแล้ว")
+              .setColor(0x95a5a6),
+          ],
+          components: [],
+        });
+        if (onDungeonPublicEvent) onDungeonPublicEvent(party.channelId);
+        return true;
+      }
+      if (party.hostId === userId) party.hostId = party.members[0].id;
+      await interaction.update(buildPartyLobbyPayload(party));
+      return true;
+    }
+
+    if (sub === "cancel") {
+      if (party.status !== "lobby") return true;
+      if (party.hostId !== userId) {
+        await interaction.reply({
+          content: "❌ เฉพาะหัวตี้เท่านั้นที่ยุบตี้ได้นะเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      clearPartyTimers(party);
+      partyDungeons.delete(partyId);
+      await interaction.update({
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("❌ ยุบตี้ลงดันเจี้ยนแล้ว")
+            .setDescription(`ยกเลิกโดยหัวตี้ <@${userId}>`)
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      });
+      if (onDungeonPublicEvent) onDungeonPublicEvent(party.channelId);
+      return true;
+    }
+
+    if (sub === "start") {
+      if (party.status !== "lobby") return true;
+      if (party.hostId !== userId) {
+        await interaction.reply({
+          content: "❌ ให้หัวตี้เป็นคนกด **🚀 บุกดันเจี้ยน!** นะเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (party.members.length < 2) {
+        await interaction.reply({
+          content: "⚠️ ตี้ปาร์ตี้ต้องมีอย่างน้อย **2 คน** ขึ้นไป! (ถ้าจะลงคนเดียวกดปุ่มลุยเดี่ยวบนแผงได้เลย)",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+
+      // เช็กทุกคนว่าไม่ติดคุก ไม่บาดเจ็บ และมีสเตมิน่าพอ
+      const badIds = [];
+      for (const m of party.members) {
+        if (
+          getJailStatus(m.id).jailed ||
+          getHospitalStatus(m.id).injured ||
+          !checkEnergyEnough(m.id, party.spec.staminaCost).ok
+        ) {
+          badIds.push(m.id);
+        }
+      }
+      if (badIds.length > 0) {
+        party.members = party.members.filter((m) => !badIds.includes(m.id));
+        if (party.members.length > 0 && !party.members.some((m) => m.id === party.hostId)) {
+          party.hostId = party.members[0].id;
+        }
+        await interaction.reply({
+          content: `⚠️ มีสมาชิกติดคุก / บาดเจ็บ / สเตมิน่าไม่พอ (${badIds.map((id) => `<@${id}>`).join(", ")}) ระบบคัดชื่อออกจากตี้ให้แล้ว`,
+          flags: MessageFlags.Ephemeral,
+        });
+        if (party.members.length === 0) {
+          clearPartyTimers(party);
+          partyDungeons.delete(partyId);
+          await party.message?.edit({ components: [] }).catch(() => {});
+          if (onDungeonPublicEvent) onDungeonPublicEvent(party.channelId);
+        } else {
+          await party.message?.edit(buildPartyLobbyPayload(party)).catch(() => {});
+        }
+        return true;
+      }
+
+      clearPartyTimers(party);
+      party.status = "playing";
+      for (const m of party.members) {
+        consumeEnergy(m.id, party.spec.staminaCost);
+      }
+
+      party.fighters = party.members.map((m) =>
+        createDungeonFighter(m.id, m.name, { consumeBuff: true })
+      );
+      const scaledHp = Math.round(
+        party.spec.baseHp * (1 + (party.fighters.length - 1) * 0.45)
+      );
+      party.bossHp = scaledHp;
+      party.bossMaxHp = scaledHp;
+      party.turn = 1;
+      party.turnIndex = 0;
+
+      await interaction.update(
+        buildPartyBattlePayload(
+          party,
+          `⚔️ ตี้ ${party.fighters.length} คนบุกเข้าสู่ **ชั้น ${party.spec.floor}** แล้ว! ลุยเลย!`
+        )
+      );
+      schedulePartyTurnTimeout(party);
+      return true;
+    }
+  }
+
+  // ===== Party Combat Actions =====
+  if (action === "pact") {
+    const move = parts[2];
+    const partyId = parts[3];
+    const party = partyDungeons.get(partyId);
+    if (!party || party.status !== "playing") return true;
+
+    const cur = party.fighters[party.turnIndex];
+    if (!cur || cur.id !== userId) {
+      await interaction.reply({
+        content: `⏳ ยังไม่ถึงคิวมึงเพื่อน ตอนนี้เป็นคิวของ <@${cur?.id}>`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (move === "flee") {
+      cur.hp = 0;
+      await advancePartyTurn(party, interaction, [
+        `🏃 <@${userId}> หนีออกจากสนามรบไปแล้ว!`,
+      ]);
+      return true;
+    }
+
+    const moveRes = applyPlayerMove(cur, party, move);
+    if (!moveRes.ok) {
+      await interaction.reply({
+        content: moveRes.error,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (moveRes.freeAction) {
+      await interaction.update(
+        buildPartyBattlePayload(party, moveRes.logs.join("\n"))
+      );
+      schedulePartyTurnTimeout(party);
+      return true;
+    }
+
+    await advancePartyTurn(party, interaction, moveRes.logs);
+    return true;
+  }
+
+  return false;
+}
+
+async function cleanupDungeonOnShutdown() {
+  for (const party of partyDungeons.values()) {
+    clearPartyTimers(party);
+    await party.message
+      ?.edit({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("🔄 ปิดตี้ลงดันเจี้ยนชั่วคราว")
+            .setDescription("บอทกำลังรีสตาร์ทอัปเดตระบบ เปิดตี้ใหม่ได้เลยหลังบอทออนไลน์!")
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      })
+      .catch(() => {});
+  }
+  partyDungeons.clear();
+  activeSoloRuns.clear();
+}
+
+module.exports = {
+  MAX_FLOOR,
+  ZONES,
+  getFloorSpec,
+  isDungeonCommand,
+  buildDungeonPanelPayload,
+  handleDungeonCommand,
+  handleDungeonInteraction,
+  setOnDungeonPublicEvent,
+  hasActiveDungeonPartyInChannel,
+  cleanupDungeonOnShutdown,
+};
