@@ -7,7 +7,7 @@ const {
   UserSelectMenuBuilder,
 } = require("discord.js");
 const { SHOP_ITEMS } = require("./shop");
-const { MAX_LOAN, getMaxStamina, addMoney } = require("./bank");
+const { MAX_LOAN, getMaxStamina, addMoney, removeMoney } = require("./bank");
 const {
   loadPvpStats,
   savePvpStats,
@@ -21,6 +21,7 @@ const PENDING_TIMEOUT_MS = 60_000;
 const TURN_TIMEOUT_MS = 6_000; // 6 วินาทีถ้าไม่กดระบบจะเลือกคาถาให้เอง
 const MAX_MISSED_TURNS = 2; // ไม่กดครบ 2 ตา ตัดสินให้คนเลือดเยอะกว่าชนะทันที
 const WIN_REWARD = 200;
+const LOSE_PENALTY = 200; // คนแพ้เสียเงิน 200 G (หักไม่ให้ติดลบ)
 
 const activeDuels = new Map();
 const pendingDuels = new Map();
@@ -178,7 +179,7 @@ function isDuelCommand(content = "") {
   return cmd === "!duel" || cmd === "!stats" || cmd === "!stat";
 }
 
-// ===== บันทึกผลการประลอง (pvp-stats.json) + แจกรางวัลผู้ชนะ (economy.json) แยกไฟล์กัน =====
+// ===== บันทึกผลการประลอง (pvp-stats.json) + แจก/หักเงิน (economy.json) แยกไฟล์กัน =====
 function recordDuelResult(winnerId, loserId) {
   const pvpStats = loadPvpStats();
   const winnerStats = getPvpUser(pvpStats, winnerId);
@@ -194,11 +195,16 @@ function recordDuelResult(winnerId, loserId) {
   loserStats.streak = 0;
   savePvpStats(pvpStats);
 
-  const newGalleons = addMoney(winnerId, WIN_REWARD);
+  const winnerGalleons = addMoney(winnerId, WIN_REWARD);
+  const loserMoney = removeMoney(loserId, LOSE_PENALTY);
 
   return {
-    winner: { ...winnerStats, galleons: newGalleons },
-    loser: loserStats,
+    winner: { ...winnerStats, galleons: winnerGalleons },
+    loser: {
+      ...loserStats,
+      lostGalleons: loserMoney.removed,
+      galleons: loserMoney.galleons,
+    },
   };
 }
 
@@ -706,8 +712,9 @@ async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
         .setTitle(`🏆 จบการประลอง! ${winner.name} เป็นฝ่ายชนะ!`)
         .setDescription(
           `${summaryLog}\n\n` +
-            `💰 รางวัลผู้ชนะ: **+${WIN_REWARD} G** (ยอดรวม **${result.winner.galleons} G**)\n` +
-            `📊 สถิติ <@${winner.id}>: ชนะ **${result.winner.wins}** | แพ้ **${result.winner.losses}** | 🔥 Streak: **${result.winner.streak}**`
+            `💰 ผู้ชนะ <@${winner.id}> รับรางวัล: **+${WIN_REWARD} G** (ยอดรวม **${result.winner.galleons} G**)\n` +
+            `💸 ผู้แพ้ <@${loser.id}> เสียเงิน: **-${result.loser.lostGalleons} G** (คงเหลือ **${result.loser.galleons} G**)\n` +
+            `📊 สถิติผู้ชนะ: ชนะ **${result.winner.wins}** | แพ้ **${result.winner.losses}** | 🔥 Streak: **${result.winner.streak}**`
         )
         .setColor(0xf1c40f),
     ],
@@ -715,15 +722,13 @@ async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
   });
 }
 
-async function resolveSpellTurn(
-  updateUI,
-  duelId,
-  duel,
-  attacker,
-  defender,
+function executeSpellEffect(
   action,
   spell,
-  { fromScroll = false, autoNotice = "" } = {}
+  attacker,
+  defender,
+  logs,
+  { fromScroll = false } = {}
 ) {
   // หักหรือฟื้น Stamina (ไม่เกิน maxStamina ตามหนี้)
   if (spell.cost > 0) {
@@ -739,8 +744,6 @@ async function resolveSpellTurn(
     attacker.usesLeft[action] -= 1;
   }
 
-  const logs = [];
-  if (autoNotice) logs.push(autoNotice);
   const scrollPrefix = fromScroll ? "📜 *(ใช้ม้วนคาถา)* " : "";
 
   // เช็กสถานะสับสน
@@ -771,7 +774,7 @@ async function resolveSpellTurn(
           extra = " + อีกฝ่ายติด **อ่อนแรง**!";
         }
         logs.push(
-          `⚡ <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}${extra}`
+          `⚡ <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}${extra}`
         );
         break;
       }
@@ -782,7 +785,7 @@ async function resolveSpellTurn(
           { pierce: "half", attacker }
         );
         logs.push(
-          `🗡️ <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
+          `🗡️ <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -794,7 +797,7 @@ async function resolveSpellTurn(
         );
         defender.burn = 2;
         logs.push(
-          `🔥 <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote} + ติด **ไฟไหม้ 2 เทิร์น**`
+          `🔥 <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote} + ติด **ไฟไหม้ 2 เทิร์น**`
         );
         break;
       }
@@ -805,7 +808,7 @@ async function resolveSpellTurn(
           { attacker }
         );
         logs.push(
-          `💥 <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
+          `💥 <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -816,7 +819,7 @@ async function resolveSpellTurn(
           { attacker }
         );
         logs.push(
-          `💣 <@${attacker.id}> ร่าย **${spell.name}** ระเบิดใส่ **${dmg} ดาเมจ**${critNote}${shieldNote}`
+          `💣 <@${attacker.id}> ร่าย **${spell.name}** ระเบิดใส่ <@${defender.id}> **${dmg} ดาเมจ**${critNote}${shieldNote}`
         );
         break;
       }
@@ -859,7 +862,7 @@ async function resolveSpellTurn(
           extra = " + อีกฝ่าย **แข็งค้างเสีย 1 เทิร์น**!";
         }
         logs.push(
-          `🧊 <@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}${extra}`
+          `🧊 <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}${extra}`
         );
         break;
       }
@@ -878,7 +881,7 @@ async function resolveSpellTurn(
         );
         defender.bleed = 2;
         logs.push(
-          `🩸 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote} + ติด **เลือดออก 2 เทิร์น**`
+          `🩸 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote} + ติด **เลือดออก 2 เทิร์น**`
         );
         break;
       }
@@ -889,7 +892,7 @@ async function resolveSpellTurn(
           { pierce: "full", attacker }
         );
         logs.push(
-          `💀 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
+          `💀 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -904,7 +907,7 @@ async function resolveSpellTurn(
       case "avada": {
         if (defender.hp > 50 && Math.random() < 0.25) {
           logs.push(
-            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}**... แต่ **พลาดเป้า!** (หมดแรงไป 95 ฟรีๆ!)`
+            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}>... แต่ **พลาดเป้า!** (หมดแรงไป 95 ฟรีๆ!)`
           );
         } else {
           const { dmg, shieldNote } = applyDamage(
@@ -913,7 +916,7 @@ async function resolveSpellTurn(
             { pierce: "full", attacker, allowCrit: false }
           );
           logs.push(
-            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ปลิดชีพใส่ **${dmg} ดาเมจ**${shieldNote}`
+            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ปลิดชีพใส่ <@${defender.id}> **${dmg} ดาเมจ**${shieldNote}`
           );
         }
         break;
@@ -922,6 +925,22 @@ async function resolveSpellTurn(
   }
 
   if (attacker.weaken > 0) attacker.weaken -= 1;
+}
+
+async function resolveSpellTurn(
+  updateUI,
+  duelId,
+  duel,
+  attacker,
+  defender,
+  action,
+  spell,
+  { fromScroll = false, autoNotice = "" } = {}
+) {
+  const logs = [];
+  if (autoNotice) logs.push(autoNotice);
+
+  executeSpellEffect(action, spell, attacker, defender, logs, { fromScroll });
 
   if (defender.hp <= 0) {
     await finishMatch(updateUI, duelId, attacker, defender, logs.join("\n"));
@@ -971,10 +990,10 @@ function buildPvpPanelPayload() {
   const embed = new EmbedBuilder()
     .setTitle("⚡ ลานประลองเวทมนตร์")
     .setDescription(
-      "กดปุ่มด้านล่างเพื่อท้าดวลหรือดูสถิติได้เลย ไม่ต้องพิมพ์คำสั่ง!\n" +
-        `• ผู้ชนะได้รับเงินรางวัล **+${WIN_REWARD} G** ทุกแมตช์\n` +
+      "กดปุ่มด้านล่างเพื่อท้าดวล 1v1, แข่งทีม (2v2 / 3v3) หรือดูสถิติได้เลย ไม่ต้องพิมพ์คำสั่ง!\n" +
+        `• 💰 **เงินเดิมพัน:** ผู้ชนะรับ **+${WIN_REWARD} G** | 💸 ผู้แพ้เสีย **-${LOSE_PENALTY} G** ต่อคน\n` +
         "• สุ่มคาถาขึ้นมือเทิร์นละ 3 ใบ + `เกราะเวท (+25 แรง)` + ใช้น้ำยา & ม้วนคาถาจากร้านค้าได้\n" +
-        `• ⏱️ เวลาเลือกเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กดระบบสุ่มออกท่าให้ / ไม่กด **${MAX_MISSED_TURNS} ตาติด** ตัดสินให้คนเลือดเยอะกว่าชนะทันที!)\n` +
+        `• ⏱️ เวลาเลือกเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กดสุ่มออกท่าให้ / ไม่กด **${MAX_MISSED_TURNS} ตาติด** ตัดสินให้ฝั่งเลือดเยอะกว่าชนะทันที!)\n` +
         "• ระวัง! ยิ่งมีหนี้ธนาคารกริงกอตส์เยอะ แรงเริ่มต้นในสนามจะยิ่งลดลง\n\n" +
         "*(ถ้าเมนูเลื่อนขึ้นไปไกล พิมพ์ `!menu` เพื่อเรียกเมนูใหม่ด้านล่างได้)*"
     )
@@ -983,17 +1002,22 @@ function buildPvpPanelPayload() {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("pvp:menu:open")
-      .setLabel("เปิดลานท้าใครก็ได้")
+      .setLabel("เปิดลาน 1v1")
       .setEmoji("⚔️")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId("pvp:menu:target")
-      .setLabel("ท้าดวลเลือกคู่แข่ง")
+      .setLabel("ท้า 1v1 เลือกคน")
       .setEmoji("🎯")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
+      .setCustomId("team:menu:create")
+      .setLabel("แข่งทีม (2v2 / 3v3)")
+      .setEmoji("👥")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
       .setCustomId("pvp:menu:stats")
-      .setLabel("ดูสถิติของฉัน / ส่องเพื่อน")
+      .setLabel("ดูสถิติ / ส่องเพื่อน")
       .setEmoji("📊")
       .setStyle(ButtonStyle.Secondary)
   );
@@ -1062,11 +1086,11 @@ async function createDuelChallenge({
   }
 
   const embed = new EmbedBuilder()
-    .setTitle("⚔️ คำท้าประลองเวท!")
+    .setTitle("⚔️ คำท้าประลองเวท (1v1)!")
     .setDescription(
       target
-        ? `<@${challenger.id}> ท้าประลอง <@${target.id}>! *(ผู้ชนะรับ **+${WIN_REWARD} G**)*\nรอ <@${target.id}> กดรับคำท้าภายใน **60 วินาที**`
-        : `<@${challenger.id}> เปิดลานประลองแบบ **ใครก็ได้!** *(ผู้ชนะรับ **+${WIN_REWARD} G**)*\nกดปุ่มรับคำท้าด้านล่างภายใน **60 วินาที**`
+        ? `<@${challenger.id}> ท้าประลอง <@${target.id}>! *(ชนะ **+${WIN_REWARD} G** | แพ้ **-${LOSE_PENALTY} G**)*\nรอ <@${target.id}> กดรับคำท้าภายใน **60 วินาที**`
+        : `<@${challenger.id}> เปิดลานประลองแบบ **ใครก็ได้!** *(ชนะ **+${WIN_REWARD} G** | แพ้ **-${LOSE_PENALTY} G**)*\nกดปุ่มรับคำท้าด้านล่างภายใน **60 วินาที**`
     )
     .setColor(0xf1c40f);
 
@@ -1663,6 +1687,22 @@ async function cleanupActiveDuelsOnShutdown() {
 }
 
 module.exports = {
+  SPELLS,
+  WIN_REWARD,
+  LOSE_PENALTY,
+  TURN_TIMEOUT_MS,
+  MAX_MISSED_TURNS,
+  playerInDuel,
+  randInt,
+  makeBar,
+  drawRandomSpells,
+  rollTurnEvent,
+  createPlayer,
+  formatStatuses,
+  formatHandGuide,
+  applyDotOnTurnStart,
+  pickAutoSpell,
+  executeSpellEffect,
   isDuelCommand,
   buildPvpPanelPayload,
   handleDuelCommand,

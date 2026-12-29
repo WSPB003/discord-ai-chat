@@ -14,6 +14,12 @@ const {
   cleanupActiveDuelsOnShutdown,
 } = require("./pvp");
 const {
+  isTeamCommand,
+  handleTeamCommand,
+  handleTeamInteraction,
+  cleanupTeamBattlesOnShutdown,
+} = require("./teamPvp");
+const {
   isShopCommand,
   buildShopPanelPayload,
   handleShopCommand,
@@ -617,6 +623,30 @@ client.on(Events.MessageCreate, async (message) => {
     }
   }
 
+  // จัดการศึกแข่งทีม (!team / !teamduel) แยกห้องตาม PVP_CHANNEL_ID
+  if (isTeamCommand(message.content)) {
+    if (pvpChannelId && message.channelId !== pvpChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId
+      ) {
+        await message.reply({
+          content: `จะแข่งทีมไปห้อง <#${pvpChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleTeamCommand(message).catch((err) => {
+      console.error("[Team PvP Command Error]", err);
+    });
+    return;
+  }
+
   // จัดการมินิเกมประลองเวท (!duel / !stats / !stat) แยกห้องตาม PVP_CHANNEL_ID
   if (isDuelCommand(message.content)) {
     const firstWord = trimmedLower.split(/\s+/)[0];
@@ -794,6 +824,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
   try {
     const handledDuel = await handleDuelInteraction(interaction);
     if (handledDuel) return;
+    const handledTeam = await handleTeamInteraction(interaction);
+    if (handledTeam) return;
     const handledBank = await handleBankInteraction(interaction);
     if (handledBank) return;
     await handleShopInteraction(interaction);
@@ -836,7 +868,10 @@ async function shutdown(signal) {
   isShuttingDown = true;
   console.log(`ได้รับสัญญาณ ${signal} กำลังปิดบอท doobby...`);
   await Promise.race([
-    cleanupActiveDuelsOnShutdown().catch(() => {}),
+    Promise.allSettled([
+      cleanupActiveDuelsOnShutdown(),
+      cleanupTeamBattlesOnShutdown(),
+    ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
   client.destroy();
