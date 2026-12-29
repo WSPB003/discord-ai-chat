@@ -26,6 +26,27 @@ const LOSE_PENALTY = 100; // คนแพ้เสียเงิน 100 G (ห�
 const activeDuels = new Map();
 const pendingDuels = new Map();
 const playerInDuel = new Set();
+let onPvpActivityEnded = null;
+
+function setOnPvpActivityEnded(cb) {
+  onPvpActivityEnded = cb;
+}
+
+function hasActivePvpInChannel(channelId) {
+  for (const duel of activeDuels.values()) {
+    if (!channelId || duel.message?.channelId === channelId) return true;
+  }
+  for (const pending of pendingDuels.values()) {
+    if (!channelId || pending.message?.channelId === channelId) return true;
+  }
+  return false;
+}
+
+function notifyPvpEnded(channelId) {
+  if (typeof onPvpActivityEnded === "function") {
+    Promise.resolve(onPvpActivityEnded(channelId)).catch(() => {});
+  }
+}
 
 // เพิ่ม weight (ค่ายิ่งมากยิ่งสุ่มออกบ่อย) พร้อมชื่อและคำอธิบายภาษาไทย
 const SPELLS = {
@@ -698,12 +719,15 @@ function resetPendingTimeout(duelId, msg) {
         components: [],
       });
     } catch {}
+    notifyPvpEnded(msg.channelId);
   }, PENDING_TIMEOUT_MS);
   timer.unref?.();
   return timer;
 }
 
 async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
+  const duel = activeDuels.get(duelId);
+  const channelId = duel?.message?.channelId || null;
   const result = recordDuelResult(winner.id, loser.id);
   endDuel(duelId);
   await updateUI({
@@ -720,6 +744,7 @@ async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
     ],
     components: [],
   });
+  notifyPvpEnded(channelId);
 }
 
 function executeSpellEffect(
@@ -1381,6 +1406,7 @@ async function handleDuelInteraction(interaction) {
       ],
       components: [],
     });
+    notifyPvpEnded(interaction.channelId);
     return true;
   }
 
@@ -1708,4 +1734,6 @@ module.exports = {
   handleDuelCommand,
   handleDuelInteraction,
   cleanupActiveDuelsOnShutdown,
+  setOnPvpActivityEnded,
+  hasActivePvpInChannel,
 };

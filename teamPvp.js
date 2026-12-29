@@ -37,6 +37,27 @@ const LOBBY_TIMEOUT_MS = 120_000; // รอรวมทีม 2 นาที
 
 const teamLobbies = new Map(); // lobbyId -> { hostId, hostName, teamA: [], teamB: [], message, timer }
 const activeTeamBattles = new Map(); // matchId -> { teamA, teamB, activeTeamKey, idxA, idxB, turnPlayerId, targetId, round, turnTimer, turnToken, busy, message }
+let onTeamActivityEnded = null;
+
+function setOnTeamActivityEnded(cb) {
+  onTeamActivityEnded = cb;
+}
+
+function hasActiveTeamInChannel(channelId) {
+  for (const match of activeTeamBattles.values()) {
+    if (!channelId || match.message?.channelId === channelId) return true;
+  }
+  for (const lobby of teamLobbies.values()) {
+    if (!channelId || lobby.message?.channelId === channelId) return true;
+  }
+  return false;
+}
+
+function notifyTeamEnded(channelId) {
+  if (typeof onTeamActivityEnded === "function") {
+    Promise.resolve(onTeamActivityEnded(channelId)).catch(() => {});
+  }
+}
 
 function isTeamCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
@@ -204,6 +225,7 @@ async function createTeamLobby({ channel, replyMessage = null, host, hostName })
         components: [],
       });
     } catch {}
+    notifyTeamEnded(sent.channelId);
   }, LOBBY_TIMEOUT_MS);
   lobby.timer.unref?.();
 
@@ -396,6 +418,7 @@ function endTeamBattle(matchId) {
 async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
   const match = activeTeamBattles.get(matchId);
   if (!match) return;
+  const channelId = match.message?.channelId || null;
 
   const winners = winningTeamKey === "A" ? match.teamA : match.teamB;
   const losers = winningTeamKey === "A" ? match.teamB : match.teamA;
@@ -416,6 +439,7 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
     ],
     components: [],
   });
+  notifyTeamEnded(channelId);
 }
 
 // หาผู้เล่นคนถัดไปแบบสลับทีมแดง/น้ำเงิน (ข้ามคนหมดสติ และเช็กติดแข็งค้าง)
@@ -778,6 +802,7 @@ async function handleTeamInteraction(interaction) {
         ],
         components: [],
       });
+      notifyTeamEnded(interaction.channelId);
       return true;
     }
 
@@ -1145,4 +1170,6 @@ module.exports = {
   handleTeamCommand,
   handleTeamInteraction,
   cleanupTeamBattlesOnShutdown,
+  setOnTeamActivityEnded,
+  hasActiveTeamInChannel,
 };

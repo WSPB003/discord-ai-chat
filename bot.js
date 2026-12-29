@@ -12,12 +12,16 @@ const {
   handleDuelCommand,
   handleDuelInteraction,
   cleanupActiveDuelsOnShutdown,
+  setOnPvpActivityEnded,
+  hasActivePvpInChannel,
 } = require("./pvp");
 const {
   isTeamCommand,
   handleTeamCommand,
   handleTeamInteraction,
   cleanupTeamBattlesOnShutdown,
+  setOnTeamActivityEnded,
+  hasActiveTeamInChannel,
 } = require("./teamPvp");
 const {
   isShopCommand,
@@ -513,6 +517,9 @@ function getShopChannelId() {
   )?.trim();
 }
 
+const panelSyncLocks = new Map();
+const panelDebounceTimers = new Map();
+
 async function syncPanelMessage(
   readyClient,
   channelId,
@@ -521,33 +528,79 @@ async function syncPanelMessage(
   { forceRepost = false } = {}
 ) {
   if (!channelId) return;
-  try {
-    const channel = await readyClient.channels.fetch(channelId);
-    if (!channel || !channel.isTextBased()) return;
 
-    const panels = loadPanels();
-    const saved = panels[panelKey];
+  const prev = panelSyncLocks.get(panelKey) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const channel = await readyClient.channels.fetch(channelId);
+        if (!channel || !channel.isTextBased()) return;
 
-    if (saved && saved.channelId === channelId && saved.messageId) {
-      const existing = await channel.messages
-        .fetch(saved.messageId)
-        .catch(() => null);
-      if (existing) {
-        if (!forceRepost) {
-          await existing.edit(payload);
-          return;
+        const panels = loadPanels();
+        const saved = panels[panelKey];
+
+        // เช็กว่าข้อความล่าสุดในห้องตอนนี้คือแผงเมนูอยู่แล้วหรือเปล่า
+        const latestMsgs = await channel.messages
+          .fetch({ limit: 1 })
+          .catch(() => null);
+        const latestMsgId = latestMsgs?.first()?.id || null;
+
+        if (saved && saved.channelId === channelId && saved.messageId) {
+          const existing = await channel.messages
+            .fetch(saved.messageId)
+            .catch(() => null);
+          if (existing) {
+            if (!forceRepost && latestMsgId === existing.id) {
+              await existing.edit(payload);
+              return;
+            }
+            // ถ้าแผงเก่าโดนข้อความใหม่ดันขึ้นไปข้างบนแล้ว ให้ลบอันเก่าแล้วส่งลงล่างสุดแทน
+            await existing.delete().catch(() => {});
+          }
         }
-        await existing.delete().catch(() => {});
-      }
-    }
 
-    const sent = await channel.send(payload);
-    panels[panelKey] = { channelId, messageId: sent.id };
-    savePanels(panels);
-  } catch (err) {
-    console.error(`[Panel Sync Error: ${panelKey}]`, err.message);
-  }
+        const sent = await channel.send(payload);
+        panels[panelKey] = { channelId, messageId: sent.id };
+        savePanels(panels);
+      } catch (err) {
+        console.error(`[Panel Sync Error: ${panelKey}]`, err.message);
+      }
+    });
+
+  panelSyncLocks.set(panelKey, next);
+  return next;
 }
+
+function scheduleStickyPanel(panelKey, channelId, payloadFn, delayMs = 1500) {
+  if (!channelId) return;
+  const oldTimer = panelDebounceTimers.get(panelKey);
+  if (oldTimer) clearTimeout(oldTimer);
+
+  const timer = setTimeout(async () => {
+    panelDebounceTimers.delete(panelKey);
+    if (
+      panelKey === "pvp" &&
+      (hasActivePvpInChannel(channelId) || hasActiveTeamInChannel(channelId))
+    ) {
+      return;
+    }
+    await syncPanelMessage(client, channelId, panelKey, payloadFn());
+  }, delayMs);
+  timer.unref?.();
+  panelDebounceTimers.set(panelKey, timer);
+}
+
+// หลังจบศึก 1v1 หรือแข่งทีม (และไม่มีแมตช์ค้างอยู่ในห้อง) ให้ดึงแผงปุ่ม PvP ลงมาล่างสุดอัตโนมัติ
+function handlePvpRoomIdle(channelId) {
+  const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
+  if (!pvpChannelId) return;
+  if (channelId && channelId !== pvpChannelId) return;
+  scheduleStickyPanel("pvp", pvpChannelId, () => buildPvpPanelPayload(), 1200);
+}
+
+setOnPvpActivityEnded(handlePvpRoomIdle);
+setOnTeamActivityEnded(handlePvpRoomIdle);
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
@@ -680,6 +733,20 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
+  // ถ้ามีคนพิมพ์ข้อความในห้อง Shop หรือ Bank ให้ดึงแผงปุ่มกดไหลลงมาล่างสุดอัตโนมัติ
+  const maybeStickyShopOrBank = () => {
+    if (shopChannelId && message.channelId === shopChannelId) {
+      scheduleStickyPanel(
+        "shop",
+        shopChannelId,
+        () => buildShopPanelPayload({ includeBankButtons: !bankChannelId }),
+        1800
+      );
+    } else if (bankChannelId && message.channelId === bankChannelId) {
+      scheduleStickyPanel("bank", bankChannelId, () => buildBankPanelPayload(), 1800);
+    }
+  };
+
   // จัดการระบบเงิน & ธนาคารกริงกอตส์ (bank.js)
   // ถ้าตั้ง BANK_CHANNEL_ID จะล็อกไว้ห้องธนาคาร ถ้าไม่ตั้งจะใช้ห้อง SHOP_CHANNEL_ID
   // (คำสั่งแอดมิน !addmoney / !add / !removemoney / !remove / !setmoney ใช้ได้ทุกห้อง)
@@ -709,6 +776,7 @@ client.on(Events.MessageCreate, async (message) => {
     await handleBankCommand(message).catch((err) => {
       console.error("[Bank Command Error]", err);
     });
+    maybeStickyShopOrBank();
     return;
   }
 
@@ -733,7 +801,18 @@ client.on(Events.MessageCreate, async (message) => {
     await handleShopCommand(message).catch((err) => {
       console.error("[Shop Command Error]", err);
     });
+    maybeStickyShopOrBank();
     return;
+  }
+
+  // ถ้ามีคนพิมพ์คุยปกติในห้อง Shop/Bank หรือห้อง PvP (ตอนไม่มีแมตช์ค้าง) ให้เมนูไหลลงล่างสุด
+  if (
+    (shopChannelId && message.channelId === shopChannelId) ||
+    (bankChannelId && message.channelId === bankChannelId)
+  ) {
+    maybeStickyShopOrBank();
+  } else if (pvpChannelId && message.channelId === pvpChannelId) {
+    handlePvpRoomIdle(pvpChannelId);
   }
 
   const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
