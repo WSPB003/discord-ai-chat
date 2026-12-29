@@ -56,6 +56,7 @@ const {
   handleCasinoCommand,
   handleCasinoInteraction,
   setOnCasinoPublicEvent,
+  hasActiveCasinoTableInChannel,
   cleanupCasinoOnShutdown,
 } = require("./casino");
 const { DATA_DIR, loadPanels, savePanels } = require("./storage");
@@ -609,6 +610,9 @@ function scheduleStickyPanel(panelKey, channelId, payloadFn, delayMs = 1500) {
       panelKey === "pvp" &&
       (hasActivePvpInChannel(channelId) || hasActiveTeamInChannel(channelId))
     ) {
+      return;
+    }
+    if (panelKey === "casino" && hasActiveCasinoTableInChannel(channelId)) {
       return;
     }
     await syncPanelMessage(client, channelId, panelKey, payloadFn());

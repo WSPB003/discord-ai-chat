@@ -27,19 +27,32 @@ const QUICK_BETS = [50, 100, 300, 500, 1000];
 const SPIN_COOLDOWN_MS = 2500;
 const BLACKJACK_TTL_MS = 5 * 60 * 1000;
 const COINFLIP_TTL_MS = 2 * 60 * 1000;
+const BJ_LOBBY_MAX_PLAYERS = 5;
+const BJ_LOBBY_TTL_MS = 2 * 60 * 1000;
+const BJ_TURN_TIMEOUT_MS = 15 * 1000;
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 const CASINO_BANNER_FILE = path.join(ASSETS_DIR, "casino-banner.png");
 const CASINO_BANNER_NAME = "casino-banner.png";
 
 const activeBlackjack = new Map(); // userId -> session
-const pendingCoinflips = new Map(); // flipId -> { id, creatorId, creatorName, bet, creatorSide, channelId, messageId, timeout }
+const bjTables = new Map(); // tableId -> lobby/game table
+const pendingCoinflips = new Map(); // flipId -> { id, creatorId, creatorName, bet, creatorSide, channelId, message, timeout }
 const actionCooldowns = new Map(); // userId -> timestampMs
 let flipSeq = 1;
+let tableSeq = 1;
 let onCasinoPublicEvent = null;
 
 function setOnCasinoPublicEvent(cb) {
   onCasinoPublicEvent = typeof cb === "function" ? cb : null;
+}
+
+function hasActiveCasinoTableInChannel(channelId) {
+  if (!channelId) return false;
+  for (const t of bjTables.values()) {
+    if (t.channelId === channelId) return true;
+  }
+  return false;
 }
 
 const DOOBBY_WIN_QUOTES = [
@@ -145,7 +158,7 @@ function buildCasinoPanelPayload() {
     .setTitle("🎰 คาสิโนพ่อมดฮอกวอตส์ | Wizarding Casino")
     .setDescription(
       "ยินดีต้อนรับสู่บ่อนลับหลังโรงเรียน! ใช้เหรียญ **Galleons** จากธนาคารกริงกอตส์วัดดวงได้เลย\n\n" +
-        "• 🃏 **แบล็กแจ็ก 21** — รวมแต้มไพ่ให้ใกล้ **21** สู้เจ้ามือ `doobby` *(ห้ามเกิน 21 • ชนะ `×2` • ป๊อก 21 `×2.5`)*\n" +
+        "• 🃏 **แบล็กแจ็ก 21 (เดี่ยว / โต๊ะเพื่อน 2–5 คน)** — รวมแต้มไพ่ให้ใกล้ **21** สู้เจ้ามือ `doobby` *(ห้ามเกิน 21 • ชนะ `×2` • ป๊อก 21 `×2.5`)*\n" +
         "• 🎰 **สล็อตเวทมนตร์** — หมุนลุ้น 3 สัญลักษณ์ *(แจ็กพอตสูงสุด `×25`!)*\n" +
         "• 🎲 **ไฮโลพ่อมด** — แทง `ต่ำ/สูง (×2)` • `11 ไฮโล (×7)` • `ตอง (×25)`\n" +
         "• 🪙 **โยนเหรียญท้าเพื่อน** — วางเดิมพันดวล 1v1 แย่งเงินกันสดๆ ในห้อง!\n\n" +
@@ -160,8 +173,13 @@ function buildCasinoPanelPayload() {
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("casino:menu:bj")
-      .setLabel("แบล็กแจ็ก 21")
+      .setLabel("แบล็กแจ็ก (เดี่ยว)")
       .setEmoji("🃏")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("casino:menu:bj_lobby")
+      .setLabel("โต๊ะแบล็กแจ็ก (เพื่อน)")
+      .setEmoji("👥")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("casino:menu:slots")
@@ -258,6 +276,15 @@ function buildBetPickerPayload(gameKey, userId) {
       .setEmoji("✏️")
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(bal.galleons < MIN_BET),
+    ...(gameKey === "bj"
+      ? [
+          new ButtonBuilder()
+            .setCustomId("casino:menu:bj_lobby")
+            .setLabel("เปิดโต๊ะชวนเพื่อน (2–5 คน)")
+            .setEmoji("👥")
+            .setStyle(ButtonStyle.Primary),
+        ]
+      : []),
     new ButtonBuilder()
       .setCustomId("casino:exit")
       .setLabel("จบเกม")
@@ -271,6 +298,7 @@ function buildBetPickerPayload(gameKey, userId) {
 function buildCustomBetModal(gameKey) {
   const titles = {
     bj: "🃏 กรอกยอดเดิมพัน แบล็กแจ็ก 21",
+    bj_lobby: "👥 เปิดโต๊ะแบล็กแจ็ก (ชวนเพื่อน)",
     slots: "🎰 กรอกยอดเดิมพัน สล็อตเวทมนตร์",
     hilo: "🎲 กรอกยอดเดิมพัน ไฮโลพ่อมด",
     cf_heads: "🪙 โยนเหรียญท้าเพื่อน (เลือกฝั่ง หัว 🐉)",
@@ -845,6 +873,350 @@ async function startBlackjackRound(interaction, bet, { isUpdate = false } = {}) 
 }
 
 // =========================================================
+// 3B. โต๊ะแบล็กแจ็กเล่นกับเพื่อน (Multiplayer Lobby 2-5 คน vs doobby)
+// =========================================================
+function isUserInAnyBjTable(userId) {
+  for (const t of bjTables.values()) {
+    if (t.players.some((p) => p.id === userId)) return t;
+  }
+  return null;
+}
+
+function buildBjLobbyPayload(table) {
+  const playerLines = table.players.map(
+    (p, idx) => `${idx + 1}. <@${p.id}>${p.id === table.hostId ? " *(หัวโต๊ะ)*" : ""}`
+  );
+
+  const embed = new EmbedBuilder()
+    .setTitle(`👥 โต๊ะแบล็กแจ็ก 21 (เล่นกับเพื่อน) — เดิมพัน ${fmt(table.bet)} G`)
+    .setDescription(
+      `🎩 **เจ้ามือ:** \`doobby\` | 💵 **เดิมพันต่อคน:** **${fmt(table.bet)} G**\n` +
+        `🏆 ชนะรับ **×2** • ป๊อก 21 รับ **×2.5** • เสมอคืนทุน *(เวลาเลือกคิวละ 15 วิ)*\n\n` +
+        `🪑 **ผู้เล่นในโต๊ะ (${table.players.length}/${BJ_LOBBY_MAX_PLAYERS}):**\n` +
+        `${playerLines.join("\n")}\n\n` +
+        "⏱️ *รอเพื่อนเข้าร่วมแล้วให้หัวโต๊ะกด **🚀 เริ่มแจกไพ่!** (หมดอายุใน 2 นาที)*"
+    )
+    .setColor(0x3498db)
+    .setFooter({
+      text: "กติกา: 2-10 ตามหน้าไพ่ • J/Q/K = 10 • A = 1 หรือ 11 • ห้ามเกิน 21 • เจ้ามือจั่วถึง 17",
+    });
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:bjl:join:${table.id}`)
+      .setLabel(`เข้าร่วมโต๊ะ (${fmt(table.bet)} G)`)
+      .setEmoji("🪑")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(table.players.length >= BJ_LOBBY_MAX_PLAYERS),
+    new ButtonBuilder()
+      .setCustomId(`casino:bjl:start:${table.id}`)
+      .setLabel("เริ่มแจกไพ่!")
+      .setEmoji("🚀")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(table.players.length < 2),
+    new ButtonBuilder()
+      .setCustomId(`casino:bjl:leave:${table.id}`)
+      .setLabel("ออกจากโต๊ะ")
+      .setEmoji("🚪")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`casino:bjl:cancel:${table.id}`)
+      .setLabel("ยกเลิกโต๊ะ")
+      .setEmoji("❌")
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  return { content: "", embeds: [embed], components: [row] };
+}
+
+function buildBjTableGamePayload(table, { notice = "" } = {}) {
+  const current = table.players[table.turnIndex];
+  const dealerText = `${formatHand(table.dealer, true)} *(แต้มที่เห็น: **${table.dealer[0].val}**)*`;
+
+  const lines = table.players.map((p, idx) => {
+    const score = scoreHand(p.hand);
+    let badge = "⏳ รอคิว";
+    if (p.status === "blackjack") badge = "🌟 ป๊อก 21!";
+    else if (p.status === "bust") badge = "💥 ทะลุ 21";
+    else if (p.status === "stand") badge = "✋ อยู่แล้ว";
+    else if (idx === table.turnIndex) badge = "👉 **ถึงคิวคุณ!**";
+    const betTag = p.doubled ? ` *(เบิ้ล ${fmt(p.bet)} G)*` : "";
+    return `${idx === table.turnIndex ? "▶ " : ""}<@${p.id}>${betTag} — ${formatHand(p.hand)} (**${score}**) • ${badge}`;
+  });
+
+  const headerNotice = notice ? `> ${notice}\n\n` : "";
+  const embed = new EmbedBuilder()
+    .setTitle(`🃏 โต๊ะแบล็กแจ็ก 21 (เพื่อน ${table.players.length} คน) — เดิมพัน ${fmt(table.bet)} G`)
+    .setDescription(
+      `${headerNotice}🎩 **เจ้ามือ doobby:** ${dealerText}\n\n` +
+        `👉 **คิวตอนนี้:** <@${current.id}> *(มีเวลาเลือก **15 วิ** หมดเวลาอยู่ให้อัตโนมัติ)*\n\n` +
+        `${lines.join("\n")}`
+    )
+    .setColor(0x3498db)
+    .setFooter({
+      text: "กติกา: 2-10 ตามหน้าไพ่ • J/Q/K = 10 • A = 1 หรือ 11 • ห้ามเกิน 21 • เจ้ามือจั่วถึง 17",
+    });
+
+  const curBal = getBalance(current.id).galleons;
+  const canDouble = current.hand.length === 2 && !current.doubled && curBal >= current.bet;
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:bjl:hit:${table.id}`)
+      .setLabel("จั่วเพิ่ม (Hit)")
+      .setEmoji("🃏")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(`casino:bjl:stand:${table.id}`)
+      .setLabel("อยู่ (Stand)")
+      .setEmoji("✋")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`casino:bjl:double:${table.id}`)
+      .setLabel(`เบิ้ล ×2 (+${fmt(current.bet)} G)`)
+      .setEmoji("💰")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(!canDouble)
+  );
+
+  return {
+    content: `👉 ตาของ <@${current.id}> เลือกจั่วไพ่หรืออยู่ด้านล่าง!`,
+    embeds: [embed],
+    components: [row],
+  };
+}
+
+function clearBjTableTimers(table) {
+  if (table.lobbyTimeout) {
+    clearTimeout(table.lobbyTimeout);
+    table.lobbyTimeout = null;
+  }
+  if (table.turnTimeout) {
+    clearTimeout(table.turnTimeout);
+    table.turnTimeout = null;
+  }
+}
+
+async function finishBjTableGame(table, interaction = null) {
+  clearBjTableTimers(table);
+  bjTables.delete(table.id);
+  table.status = "finished";
+
+  // เจ้ามือจั่วไพ่ถึง 17 เฉพาะเมื่อมีผู้เล่นที่ยังไม่ Bust และไม่ใช่ป๊อก 21 ทุกคน
+  const needDealerDraw = table.players.some(
+    (p) => p.status !== "bust" && p.status !== "blackjack"
+  );
+  if (needDealerDraw) {
+    while (scoreHand(table.dealer) < 17) {
+      table.dealer.push(table.deck.pop());
+    }
+  }
+
+  const dScore = scoreHand(table.dealer);
+  const dNatural = table.dealer.length === 2 && dScore === 21;
+
+  const eco = loadEconomy();
+  const resultLines = [];
+  let anyWinner = false;
+
+  for (const p of table.players) {
+    const pScore = scoreHand(p.hand);
+    const pNatural = p.hand.length === 2 && pScore === 21;
+    let payout = 0;
+    let statusStr = "";
+    let isJackpot = false;
+
+    if (pScore > 21) {
+      payout = 0;
+      statusStr = `💥 ทะลุ 21 (เสีย **-${fmt(p.bet)} G**)`;
+    } else if (pNatural && !dNatural) {
+      payout = Math.floor(p.bet * 2.5);
+      isJackpot = p.bet >= 1000;
+      anyWinner = true;
+      statusStr = `🌟 **ป๊อก 21!** รับ **+${fmt(payout)} G** *(กำไร +${fmt(payout - p.bet)} G)*`;
+    } else if (dNatural && !pNatural) {
+      payout = 0;
+      statusStr = `😈 เจ้ามือป๊อก 21 (เสีย **-${fmt(p.bet)} G**)`;
+    } else if (dScore > 21 || pScore > dScore) {
+      payout = p.bet * 2;
+      anyWinner = true;
+      statusStr = `✅ **ชนะ!** รับ **+${fmt(payout)} G** *(กำไร +${fmt(p.bet)} G)*`;
+    } else if (pScore === dScore) {
+      payout = p.bet;
+      statusStr = `🤝 **เสมอ** (คืนทุน ${fmt(p.bet)} G)`;
+    } else {
+      payout = 0;
+      statusStr = `❌ แพ้เจ้ามือ (เสีย **-${fmt(p.bet)} G**)`;
+    }
+
+    if (payout > 0) {
+      const uEco = getEconomyUser(eco, p.id);
+      uEco.galleons += payout;
+    }
+    recordCasinoResult(p.id, p.bet, payout, { isJackpot });
+    resultLines.push(
+      `• <@${p.id}> — ${formatHand(p.hand)} (**${pScore}**) ➜ ${statusStr}`
+    );
+  }
+  saveEconomy(eco);
+
+  const dealerBustNote = dScore > 21 ? " 💥 *(เจ้ามือแต้มทะลุ!)*" : dNatural ? " 😈 *(ป๊อก 21!)*" : "";
+  const quote = anyWinner
+    ? pickQuote(DOOBBY_WIN_QUOTES)
+    : pickQuote(DOOBBY_LOSE_QUOTES);
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🏆 สรุปผลโต๊ะแบล็กแจ็ก 21 — เดิมพัน ${fmt(table.bet)} G`)
+    .setDescription(
+      `🎩 **เจ้ามือ doobby:** ${formatHand(table.dealer)} *(แต้ม: **${dScore}**)*${dealerBustNote}\n\n` +
+        `${resultLines.join("\n")}\n\n` +
+        `💬 *doobby: "${quote}"*`
+    )
+    .setColor(anyWinner ? 0x2ecc71 : 0xe74c3c);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`casino:bjl:rematch:${table.bet}`)
+      .setLabel(`เปิดโต๊ะรอบใหม่ (${fmt(table.bet)} G)`)
+      .setEmoji("🔁")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("casino:bjl:close")
+      .setLabel("จบเกม")
+      .setEmoji("🚪")
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  const payload = { content: "", embeds: [embed], components: [row] };
+  if (interaction && !interaction.replied && !interaction.deferred) {
+    await interaction.update(payload).catch(async () => {
+      await table.message?.edit(payload).catch(() => {});
+    });
+  } else {
+    await table.message?.edit(payload).catch(() => {});
+  }
+
+  if (onCasinoPublicEvent) onCasinoPublicEvent(table.channelId);
+}
+
+function scheduleBjTableTurnTimeout(table) {
+  if (table.turnTimeout) clearTimeout(table.turnTimeout);
+  const expectedTurn = table.turnIndex;
+  const expectedPlayerId = table.players[expectedTurn]?.id;
+
+  table.turnTimeout = setTimeout(async () => {
+    const live = bjTables.get(table.id);
+    if (!live || live.status !== "playing" || live.turnIndex !== expectedTurn) return;
+    const p = live.players[expectedTurn];
+    if (!p || p.id !== expectedPlayerId || p.status !== "playing") return;
+
+    p.status = "stand";
+    await advanceBjTableTurn(
+      live,
+      null,
+      `⏱️ <@${p.id}> หมดเวลาเลือก (15 วิ) — ระบบกด **อยู่ (Stand)** ให้อัตโนมัติ`
+    );
+  }, BJ_TURN_TIMEOUT_MS);
+  table.turnTimeout.unref?.();
+}
+
+async function advanceBjTableTurn(table, interaction = null, notice = "") {
+  let nextIdx = -1;
+  for (let i = 0; i < table.players.length; i++) {
+    if (table.players[i].status === "playing") {
+      nextIdx = i;
+      break;
+    }
+  }
+
+  if (nextIdx === -1) {
+    await finishBjTableGame(table, interaction);
+    return;
+  }
+
+  table.turnIndex = nextIdx;
+  const payload = buildBjTableGamePayload(table, { notice });
+  if (interaction && !interaction.replied && !interaction.deferred) {
+    await interaction.update(payload).catch(async () => {
+      await table.message?.edit(payload).catch(() => {});
+    });
+  } else {
+    await table.message?.edit(payload).catch(() => {});
+  }
+  scheduleBjTableTurnTimeout(table);
+}
+
+async function createBjLobbyTable(interaction, bet) {
+  const userId = interaction.user.id;
+  const displayName =
+    interaction.member?.displayName ||
+    interaction.user.displayName ||
+    interaction.user.username;
+
+  if (isUserInAnyBjTable(userId)) {
+    return interaction.reply({
+      content: "⚠️ มึงนั่งอยู่ในโต๊ะแบล็กแจ็กอื่นอยู่แล้วเพื่อน เล่นให้จบหรือกดออกก่อนนะ",
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const bal = getBalance(userId);
+  if (bal.galleons < bet) {
+    return interaction.reply({
+      content: `❌ เงินไม่พอเปิดโต๊ะเพื่อน! ต้องการ **${fmt(bet)} G** (ตอนนี้มี **${fmt(bal.galleons)} G**)`,
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const tableId = `${Date.now()}_${tableSeq++}`;
+  const table = {
+    id: tableId,
+    hostId: userId,
+    bet,
+    status: "lobby",
+    players: [{ id: userId, name: displayName, bet, hand: [], status: "waiting", doubled: false }],
+    dealer: [],
+    deck: [],
+    turnIndex: 0,
+    channelId: interaction.channelId,
+    message: null,
+    lobbyTimeout: null,
+    turnTimeout: null,
+  };
+
+  await interaction.reply({
+    content: "✅ เปิดโต๊ะแบล็กแจ็กชวนเพื่อนในห้องแล้ว!",
+    flags: MessageFlags.Ephemeral,
+  });
+
+  const sent = await interaction.channel?.send(buildBjLobbyPayload(table));
+  if (!sent) return;
+  table.message = sent;
+  table.channelId = sent.channelId;
+
+  table.lobbyTimeout = setTimeout(async () => {
+    const live = bjTables.get(tableId);
+    if (!live || live.status !== "lobby") return;
+    bjTables.delete(tableId);
+    await sent
+      .edit({
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("⌛ โต๊ะแบล็กแจ็กหมดเวลา")
+            .setDescription(`ไม่มีใครเริ่มเกมภายใน 2 นาที ปิดโต๊ะของ <@${live.hostId}> แล้ว`)
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      })
+      .catch(() => {});
+    if (onCasinoPublicEvent) onCasinoPublicEvent(sent.channelId);
+  }, BJ_LOBBY_TTL_MS);
+  table.lobbyTimeout.unref?.();
+
+  bjTables.set(tableId, table);
+}
+
+// =========================================================
 // 4. โยนเหรียญท้าเพื่อน (PvP Coinflip 1v1 ในห้อง #คาสิโน)
 // =========================================================
 function buildCoinflipSidePicker(userId) {
@@ -1066,6 +1438,10 @@ async function handleCasinoInteraction(interaction) {
       await startBlackjackRound(interaction, check.bet, { isUpdate: false });
       return true;
     }
+    if (target === "bj_lobby") {
+      await createBjLobbyTable(interaction, check.bet);
+      return true;
+    }
     if (target === "hilo") {
       await interaction.reply({
         ...buildHiLoChoicePayload(userId, check.bet),
@@ -1113,6 +1489,17 @@ async function handleCasinoInteraction(interaction) {
         content: "",
         ...buildBetPickerPayload(gameKey, userId),
       });
+      return true;
+    }
+    if (sub === "bj_lobby") {
+      if (isUserInAnyBjTable(userId)) {
+        await interaction.reply({
+          content: "⚠️ มึงนั่งอยู่ในโต๊ะแบล็กแจ็กอื่นอยู่แล้วเพื่อน เล่นให้จบหรือกดออกก่อนนะ",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      await interaction.showModal(buildCustomBetModal("bj_lobby"));
       return true;
     }
     if (sub === "cf") {
@@ -1269,6 +1656,312 @@ async function handleCasinoInteraction(interaction) {
     return false;
   }
 
+  // ===== โต๊ะแบล็กแจ็กเล่นกับเพื่อน (Lobby & Turn Actions) =====
+  if (action === "bjl") {
+    const sub = parts[2];
+
+    if (sub === "close") {
+      await interaction.update({ components: [] });
+      if (onCasinoPublicEvent) onCasinoPublicEvent(interaction.channelId);
+      return true;
+    }
+
+    if (sub === "rematch") {
+      const check = validateBet(parts[3]);
+      if (!check.ok) {
+        await interaction.reply({ content: check.error, flags: MessageFlags.Ephemeral });
+        return true;
+      }
+      await createBjLobbyTable(interaction, check.bet);
+      return true;
+    }
+
+    const tableId = parts[3];
+    const table = bjTables.get(tableId);
+    if (!table) {
+      await interaction.reply({
+        content: "⌛ โต๊ะแบล็กแจ็กนี้จบเกมไปแล้วหรือหมดเวลาแล้วเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (sub === "join") {
+      if (table.status !== "lobby") {
+        await interaction.reply({
+          content: "⚠️ โต๊ะนี้เริ่มแจกไพ่ไปแล้วเพื่อน รอตาหน้านะ",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (table.players.some((p) => p.id === userId)) {
+        await interaction.reply({
+          content: "🪑 มึงนั่งอยู่ในโต๊ะนี้อยู่แล้วเพื่อน รอหัวโต๊ะกดเริ่มได้เลย",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (isUserInAnyBjTable(userId)) {
+        await interaction.reply({
+          content: "⚠️ มึงติดอยู่ที่โต๊ะแบล็กแจ็กอื่นอยู่เพื่อน ออกจากโต๊ะเดิมก่อนนะ",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (table.players.length >= BJ_LOBBY_MAX_PLAYERS) {
+        await interaction.reply({
+          content: `❌ โต๊ะเต็มแล้ว (${BJ_LOBBY_MAX_PLAYERS}/${BJ_LOBBY_MAX_PLAYERS} คน)`,
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      const bal = getBalance(userId);
+      if (bal.galleons < table.bet) {
+        await interaction.reply({
+          content: `❌ เงินไม่พอเข้าโต๊ะเพื่อน! ต้องการ **${fmt(table.bet)} G** (ตอนนี้มี **${fmt(bal.galleons)} G**)`,
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+
+      table.players.push({
+        id: userId,
+        name: displayName,
+        bet: table.bet,
+        hand: [],
+        status: "waiting",
+        doubled: false,
+      });
+      await interaction.update(buildBjLobbyPayload(table));
+      return true;
+    }
+
+    if (sub === "leave") {
+      if (table.status !== "lobby") {
+        await interaction.reply({
+          content: "⚠️ แจกไพ่ไปแล้ว ลุกหนีกลางเกมไม่ได้นะเพื่อน!",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      const idx = table.players.findIndex((p) => p.id === userId);
+      if (idx === -1) {
+        await interaction.reply({
+          content: "❓ มึงไม่ได้นั่งอยู่ในโต๊ะนี้นะเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      table.players.splice(idx, 1);
+      if (table.players.length === 0) {
+        clearBjTableTimers(table);
+        bjTables.delete(table.id);
+        await interaction.update({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("❌ ปิดโต๊ะแบล็กแจ็กแล้ว")
+              .setDescription("ผู้เล่นออกจากโต๊ะหมดแล้ว")
+              .setColor(0x95a5a6),
+          ],
+          components: [],
+        });
+        if (onCasinoPublicEvent) onCasinoPublicEvent(table.channelId);
+        return true;
+      }
+      if (table.hostId === userId) {
+        table.hostId = table.players[0].id;
+      }
+      await interaction.update(buildBjLobbyPayload(table));
+      return true;
+    }
+
+    if (sub === "cancel") {
+      if (table.status !== "lobby") return true;
+      if (table.hostId !== userId) {
+        await interaction.reply({
+          content: "❌ เฉพาะหัวโต๊ะเท่านั้นที่กดยกเลิกได้นะเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      clearBjTableTimers(table);
+      bjTables.delete(table.id);
+      await interaction.update({
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("❌ ยกเลิกโต๊ะแบล็กแจ็กแล้ว")
+            .setDescription(`ยกเลิกโดย <@${userId}>`)
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      });
+      if (onCasinoPublicEvent) onCasinoPublicEvent(table.channelId);
+      return true;
+    }
+
+    if (sub === "start") {
+      if (table.status !== "lobby") return true;
+      if (table.hostId !== userId) {
+        await interaction.reply({
+          content: "❌ ให้หัวโต๊ะเป็นคนกด **🚀 เริ่มแจกไพ่!** นะเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (table.players.length < 2) {
+        await interaction.reply({
+          content: "⚠️ ต้องมีผู้เล่นอย่างน้อย **2 คน** ถึงจะเริ่มโต๊ะเพื่อนได้นะ (ถ้าจะเล่นคนเดียวกดปุ่ม **🃏 แบล็กแจ็ก (เดี่ยว)** ด้านบนได้เลย)",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+
+      // เช็กเงินทุกคนพร้อมกันแบบ Atomic ก่อนหัก
+      const eco = loadEconomy();
+      const brokeUsers = [];
+      for (const p of table.players) {
+        const uEco = getEconomyUser(eco, p.id);
+        if (uEco.galleons < table.bet) {
+          brokeUsers.push(p.id);
+        }
+      }
+      if (brokeUsers.length > 0) {
+        table.players = table.players.filter((p) => !brokeUsers.includes(p.id));
+        if (table.players.length > 0 && !table.players.some((p) => p.id === table.hostId)) {
+          table.hostId = table.players[0].id;
+        }
+        await interaction.reply({
+          content: `❌ มีคนเงินไม่พอวางเดิมพัน **${fmt(table.bet)} G** (${brokeUsers.map((id) => `<@${id}>`).join(", ")}) ระบบคัดชื่อออกจากโต๊ะให้แล้ว`,
+          flags: MessageFlags.Ephemeral,
+        });
+        if (table.players.length === 0) {
+          clearBjTableTimers(table);
+          bjTables.delete(table.id);
+          await table.message?.edit({
+            embeds: [
+              new EmbedBuilder()
+                .setTitle("❌ ปิดโต๊ะแบล็กแจ็กอัตโนมัติ")
+                .setDescription("ไม่มีผู้เล่นที่มีเงินพอวางเดิมพัน")
+                .setColor(0xe74c3c),
+            ],
+            components: [],
+          }).catch(() => {});
+          if (onCasinoPublicEvent) onCasinoPublicEvent(table.channelId);
+        } else {
+          await table.message?.edit(buildBjLobbyPayload(table)).catch(() => {});
+        }
+        return true;
+      }
+
+      // หักเงินทุกคนพร้อมกันแล้วเริ่มแจกไพ่
+      clearBjTableTimers(table);
+      table.status = "playing";
+      for (const p of table.players) {
+        const uEco = getEconomyUser(eco, p.id);
+        uEco.galleons -= table.bet;
+      }
+      saveEconomy(eco);
+
+      table.deck = createShuffledDeck();
+      table.dealer = [table.deck.pop(), table.deck.pop()];
+      for (const p of table.players) {
+        p.hand = [table.deck.pop(), table.deck.pop()];
+        p.bet = table.bet;
+        p.doubled = false;
+        p.status = scoreHand(p.hand) === 21 ? "blackjack" : "playing";
+      }
+
+      // ถ้าเจ้ามือป๊อก 21 ตั้งแต่แรก จบเกมวัดผลทั้งโต๊ะทันที!
+      if (scoreHand(table.dealer) === 21) {
+        await finishBjTableGame(table, interaction);
+        return true;
+      }
+
+      await advanceBjTableTurn(table, interaction, "🃏 แจกไพ่ครบทุกคนแล้ว! ลุยกันเลย!");
+      return true;
+    }
+
+    // ปุ่มเล่นระหว่างเกม (Hit / Stand / Double)
+    if (sub === "hit" || sub === "stand" || sub === "double") {
+      if (table.status !== "playing") return true;
+      const current = table.players[table.turnIndex];
+      if (!current || current.id !== userId) {
+        await interaction.reply({
+          content: `⏳ ยังไม่ถึงคิวมึงเพื่อน ตอนนี้เป็นคิวของ <@${current?.id}>`,
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+
+      if (sub === "hit") {
+        current.hand.push(table.deck.pop());
+        const sc = scoreHand(current.hand);
+        if (sc > 21) {
+          current.status = "bust";
+          await advanceBjTableTurn(
+            table,
+            interaction,
+            `💥 <@${userId}> จั่วได้ \`${current.hand[current.hand.length - 1].label}\` แต้มทะลุ **${sc}** (Bust)!`
+          );
+        } else if (sc === 21) {
+          current.status = "stand";
+          await advanceBjTableTurn(
+            table,
+            interaction,
+            `✨ <@${userId}> จั่วครบ **21 แต้มเป๊ะ!**`
+          );
+        } else {
+          const payload = buildBjTableGamePayload(table, {
+            notice: `🃏 <@${userId}> จั่วได้ \`${current.hand[current.hand.length - 1].label}\` (รวม **${sc} แต้ม**)`,
+          });
+          await interaction.update(payload);
+          scheduleBjTableTurnTimeout(table);
+        }
+        return true;
+      }
+
+      if (sub === "stand") {
+        current.status = "stand";
+        await advanceBjTableTurn(
+          table,
+          interaction,
+          `✋ <@${userId}> เลือก **อยู่ (Stand)** ที่ **${scoreHand(current.hand)} แต้ม**`
+        );
+        return true;
+      }
+
+      if (sub === "double") {
+        if (current.hand.length !== 2 || current.doubled) {
+          await interaction.reply({
+            content: "❌ เบิ้ล ×2 ได้เฉพาะตอนมีไพ่ 2 ใบแรกเท่านั้นเพื่อน",
+            flags: MessageFlags.Ephemeral,
+          });
+          return true;
+        }
+        const extra = tryDebitBet(userId, current.bet);
+        if (!extra.ok) {
+          await interaction.reply({
+            content: `❌ เงินไม่พอเบิ้ล ×2 เพื่อน (ต้องการอีก **${fmt(current.bet)} G** ตอนนี้มี **${fmt(extra.galleons)} G**)`,
+            flags: MessageFlags.Ephemeral,
+          });
+          return true;
+        }
+        current.bet *= 2;
+        current.doubled = true;
+        current.hand.push(table.deck.pop());
+        const sc = scoreHand(current.hand);
+        current.status = sc > 21 ? "bust" : "stand";
+        await advanceBjTableTurn(
+          table,
+          interaction,
+          `💰 <@${userId}> **เบิ้ล ×2 (${fmt(current.bet)} G)** จั่วได้ \`${current.hand[current.hand.length - 1].label}\` รวม **${sc} แต้ม**${sc > 21 ? " 💥 (Bust!)" : ""}`
+        );
+        return true;
+      }
+    }
+    return false;
+  }
+
   // ===== โยนเหรียญท้าเพื่อน (เลือกฝั่ง / รับคำท้า / ยกเลิก) =====
   if (action === "cf") {
     const sub = parts[2];
@@ -1409,6 +2102,36 @@ async function cleanupCasinoOnShutdown() {
       .catch(() => {});
   }
   pendingCoinflips.clear();
+
+  // คืนเงินเดิมพันให้ผู้เล่นในโต๊ะแบล็กแจ็กเพื่อนที่กำลังเล่นค้างตอนบอทรีสตาร์ท
+  for (const table of bjTables.values()) {
+    clearBjTableTimers(table);
+    if (table.status === "playing") {
+      const eco = loadEconomy();
+      for (const p of table.players) {
+        const uEco = getEconomyUser(eco, p.id);
+        uEco.galleons += p.bet;
+      }
+      saveEconomy(eco);
+    }
+    await table.message
+      ?.edit({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("🔄 ปิดโต๊ะแบล็กแจ็กชั่วคราว")
+            .setDescription(
+              table.status === "playing"
+                ? "บอทกำลังรีสตาร์ทอัปเดตระบบ คืนเงินเดิมพันให้ผู้เล่นทุกคนในโต๊ะเรียบร้อยแล้ว!"
+                : "บอทกำลังรีสตาร์ทอัปเดตระบบ เปิดโต๊ะใหม่ได้เลยหลังบอทออนไลน์!"
+            )
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      })
+      .catch(() => {});
+  }
+  bjTables.clear();
   activeBlackjack.clear();
 }
 
@@ -1420,5 +2143,6 @@ module.exports = {
   handleCasinoCommand,
   handleCasinoInteraction,
   setOnCasinoPublicEvent,
+  hasActiveCasinoTableInChannel,
   cleanupCasinoOnShutdown,
 };
