@@ -19,7 +19,7 @@ const {
 } = require("./storage");
 const { SHOP_ITEMS } = require("./shop");
 
-const MINE_COOLDOWN_MS = 5 * 60 * 1000; // คูลดาวน์ขุดแร่ 5 นาที
+const MINE_COOLDOWN_MS = 10 * 1000; // คูลดาวน์ขุดแร่ 10 วินาที
 const TRAINING_WAND_KEY = "wand_training";
 
 const ASSETS_DIR = path.join(__dirname, "assets");
@@ -321,7 +321,7 @@ function buildMinePanelPayload() {
         "⚠️ **เงื่อนไขเข้าเหมือง:** ต้องซื้อ **ที่ขุดแร่ (อีเต้อ)** ก่อนเริ่มขุด *(เริ่มต้นเพียง `200 G` ที่ปุ่ม **🛠️ ซื้อ/อัปเกรดที่ขุด**)*\n" +
         "• 🪨 ควอตซ์ (`25 G`) • 🟢 มรกต (`60 G`) • 🔵 ไพลิน (`140 G`) • 🟣 อเมทิสต์ (`320 G`) • 🔴 ทับทิม (`800 G`)\n" +
         "• ✨ ตีบวกไม้กายสิทธิ์สูงสุด **`+5`** *(ดาเมจสูงสุด `+12` + แรงเริ่มต้น `+5` • ตีพลาดไม้ไม่แตก/ไม่ลดขั้น!)*\n\n" +
-        "⏱️ *คูลดาวน์ขุดแร่ **5 นาที/รอบ** • อีเต้อยิ่งดี ยิ่งขุดได้เยอะและมีโอกาสเจอแร่ตำนานสูงขึ้น!*"
+        "⏱️ *คูลดาวน์ขุดแร่ **10 วินาที/รอบ** • อีเต้อยิ่งดี ยิ่งขุดได้เยอะและมีโอกาสเจอแร่ตำนานสูงขึ้น!*"
     )
     .setColor(0x1abc9c);
 
@@ -883,11 +883,16 @@ async function handleMineInteraction(interaction) {
         `คุณเหวี่ยงอีเต้อลงไปในเหมืองคริสตัลต้องห้ามและพบ:\n\n` +
           `${foundLines.join("\n")}\n\n` +
           `💵 มูลค่ารวมรอบนี้: **~${fmt(estVal)} G** *(เก็บเข้ากระเป๋าอัญมณีแล้ว!)*\n` +
-          `⏱️ คูลดาวน์ขุดรอบถัดไป: **5 นาที**`
+          `⏱️ คูลดาวน์ขุดรอบถัดไป: **10 วินาที**`
       )
       .setColor(foundRare.length > 0 ? 0xe74c3c : 0x2ecc71);
 
     const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("mine:dig")
+        .setLabel("ขุดต่อ")
+        .setEmoji("⛏️")
+        .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId("mine:sell_menu")
         .setLabel("ขายอัญมณี")
