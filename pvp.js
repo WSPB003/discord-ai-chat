@@ -1141,11 +1141,11 @@ function buildPvpPanelPayload() {
   const embed = new EmbedBuilder()
     .setTitle("⚡ ลานประลองเวทมนตร์")
     .setDescription(
-      "กดปุ่มด้านล่างเพื่อท้าดวล 1v1, แข่งทีม (2v2 / 3v3) หรือดูสถิติได้เลย ไม่ต้องพิมพ์คำสั่ง!\n" +
-        `• 💰 **เงินเดิมพัน:** 1v1 ชนะ **+${WIN_REWARD} G** | แข่งทีม ชนะ **+300 G** | 💸 แพ้เสีย **-${LOSE_PENALTY} G** ต่อคน\n` +
-        "• สุ่มคาถาขึ้นมือเทิร์นละ 3 ใบ + `เกราะเวท (+25 แรง)` + ใช้น้ำยา & ม้วนคาถาจากร้านค้าได้\n" +
-        `• ⏱️ เวลาเลือกเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กดสุ่มออกท่าให้ / ไม่กด **${MAX_MISSED_TURNS} ตาติด** ตัดสินให้ฝั่งเลือดเยอะกว่าชนะทันที!)\n` +
-        "• ระวัง! ยิ่งมีหนี้ธนาคารกริงกอตส์เยอะ แรงเริ่มต้นในสนามจะยิ่งลดลง\n\n" +
+      "กดปุ่มด้านล่างเพื่อท้าดวล 1v1, แข่งทีม 3v3, ศึกใหญ่ 5v5 หรือดูสถิติได้เลย!\n" +
+        `• 💰 **1v1:** ชนะ **+${WIN_REWARD} G** / แพ้ **-${LOSE_PENALTY} G**\n` +
+        `• 👥 **แข่งทีม (สูงสุด 3v3):** ชนะ **+300 G** / แพ้ **-${LOSE_PENALTY} G** ต่อคน\n` +
+        "• 🔥 **ศึกใหญ่ 5v5:** ชนะ **+500 G** / แพ้ **-200 G** ต่อคน\n" +
+        `• ⏱️ เวลาเลือกเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กดสุ่มออกท่าให้ / ไม่กด **${MAX_MISSED_TURNS} ตาติด** ตัดสินจากเลือดทันที)\n\n` +
         "*(ถ้าเมนูเลื่อนขึ้นไปไกล พิมพ์ `!menu` เพื่อเรียกเมนูใหม่ด้านล่างได้)*"
     )
     .setColor(0x9b59b6);
@@ -1162,13 +1162,18 @@ function buildPvpPanelPayload() {
       .setEmoji("🎯")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
-      .setCustomId("team:menu:create")
-      .setLabel("แข่งทีม (2v2 / 3v3)")
+      .setCustomId("team:menu:create:3")
+      .setLabel("แข่งทีม (3v3)")
       .setEmoji("👥")
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
+      .setCustomId("team:menu:create:5")
+      .setLabel("ศึกใหญ่ 5v5")
+      .setEmoji("🔥")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
       .setCustomId("pvp:menu:stats")
-      .setLabel("ดูสถิติ / ส่องเพื่อน")
+      .setLabel("ดูสถิติ")
       .setEmoji("📊")
       .setStyle(ButtonStyle.Secondary)
   );

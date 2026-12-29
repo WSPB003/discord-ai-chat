@@ -37,9 +37,32 @@ const {
   executeSpellEffect,
 } = require("./pvp");
 
-const MAX_PER_TEAM = 3;
 const LOBBY_TIMEOUT_MS = 120_000; // รอรวมทีม 2 นาที
-const TEAM_WIN_REWARD = 300; // ชนะแบบทีมรับคนละ 300 G
+
+const TEAM_MODES = {
+  3: {
+    key: "3",
+    maxPerTeam: 3,
+    winReward: 300,
+    losePenalty: 100,
+    title: "👥 แข่งทีม (สูงสุด 3v3)",
+    battleTitle: "👥 ลานประลองทีม",
+    curseUses: 1,
+  },
+  5: {
+    key: "5",
+    maxPerTeam: 5,
+    winReward: 500,
+    losePenalty: 200,
+    title: "🔥 ศึกใหญ่ 5v5 (สูงสุดทีมละ 5 คน)",
+    battleTitle: "🔥 ลานประลองศึกใหญ่ 5v5",
+    curseUses: 2,
+  },
+};
+
+function getTeamMode(modeKey) {
+  return String(modeKey) === "5" ? TEAM_MODES[5] : TEAM_MODES[3];
+}
 
 const teamLobbies = new Map(); // lobbyId -> { hostId, hostName, teamA: [], teamB: [], message, timer }
 const activeTeamBattles = new Map(); // matchId -> { teamA, teamB, activeTeamKey, turnPlayerId, round, turnTimer, turnToken, busy, message }
@@ -136,7 +159,12 @@ registerExternalBusyChecker(
 
 function isTeamCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
-  return cmd === "!team" || cmd === "!teamduel";
+  return (
+    cmd === "!team" ||
+    cmd === "!teamduel" ||
+    cmd === "!team5" ||
+    cmd === "!5v5"
+  );
 }
 
 function getTeamLabel(teamKey) {
@@ -144,7 +172,7 @@ function getTeamLabel(teamKey) {
 }
 
 // สร้างทีมแบบ "หลอดเลือด & หลอดแรงรวมทั้งทีม"
-function createTeamEntity(teamKey, rawMembers) {
+function createTeamEntity(teamKey, rawMembers, mode) {
   const members = rawMembers.map((m) => {
     const profile = createPlayer(m.id, m.name);
     return {
@@ -159,6 +187,7 @@ function createTeamEntity(teamKey, rawMembers) {
 
   const maxHp = 100 * members.length;
   const maxStamina = members.reduce((sum, m) => sum + m.maxStamina, 0);
+  const curseUses = mode?.curseUses || 1;
 
   return {
     key: teamKey,
@@ -184,10 +213,10 @@ function createTeamEntity(teamKey, rawMembers) {
     hand: [],
     usesLeft: {
       episkey: 2 * members.length,
-      sectumsempra: 1,
-      crucio: 1,
-      imperio: 1,
-      avada: 1,
+      sectumsempra: curseUses,
+      crucio: curseUses,
+      imperio: curseUses,
+      avada: curseUses,
     },
   };
 }
@@ -208,7 +237,7 @@ function getActiveMember(match) {
   );
 }
 
-function recordTeamResult(winnerMembers, loserMembers) {
+function recordTeamResult(winnerMembers, loserMembers, mode) {
   const pvpStats = loadPvpStats();
   const winnerSummaries = [];
   const loserSummaries = [];
@@ -218,9 +247,9 @@ function recordTeamResult(winnerMembers, loserMembers) {
     stats.wins += 1;
     stats.streak += 1;
     if (stats.streak > stats.bestStreak) stats.bestStreak = stats.streak;
-    const balance = addMoney(w.id, TEAM_WIN_REWARD);
+    const balance = addMoney(w.id, mode.winReward);
     winnerSummaries.push(
-      `• <@${w.id}> (**+${TEAM_WIN_REWARD} G** | รวม **${balance} G** | 🔥 Streak ${stats.streak})`
+      `• <@${w.id}> (**+${mode.winReward} G** | รวม **${balance} G** | 🔥 Streak ${stats.streak})`
     );
   }
 
@@ -228,7 +257,7 @@ function recordTeamResult(winnerMembers, loserMembers) {
     const stats = getPvpUser(pvpStats, l.id);
     stats.losses += 1;
     stats.streak = 0;
-    const moneyRes = removeMoney(l.id, LOSE_PENALTY);
+    const moneyRes = removeMoney(l.id, mode.losePenalty);
     loserSummaries.push(
       `• <@${l.id}> (**-${moneyRes.removed} G** | คงเหลือ **${moneyRes.galleons} G**)`
     );
@@ -240,34 +269,36 @@ function recordTeamResult(winnerMembers, loserMembers) {
 
 // ===== สร้าง Lobby รวมทีม =====
 function buildLobbyEmbed(lobby) {
+  const { mode } = lobby;
   const formatList = (list) =>
     list.length > 0
       ? list.map((m, idx) => `${idx + 1}. <@${m.id}> (${m.name})`).join("\n")
       : "*ยังไม่มีผู้เล่น*";
 
   return new EmbedBuilder()
-    .setTitle("👥 เปิดห้องประลองแบบทีม! (หลอดเลือด-แรงรวมทั้งทีม)")
+    .setTitle(`${mode.title} — หลอดเลือด-แรงรวมทั้งทีม`)
     .setDescription(
       `หัวห้อง: <@${lobby.hostId}> • กดเลือกทีมด้านล่างได้เลย!\n` +
-        `💰 **ชนะรับคนละ +${TEAM_WIN_REWARD} G** | 💸 **แพ้เสียคนละ -${LOSE_PENALTY} G**\n` +
+        `💰 **ชนะรับคนละ +${mode.winReward} G** | 💸 **แพ้เสียคนละ -${mode.losePenalty} G**\n` +
         `⏱️ เวลาเดินเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กด 2 ตาติด ตัดสินจากเลือดทีมทันที!)`
     )
     .addFields(
       {
-        name: `🔴 ทีมแดง (${lobby.teamA.length}/${MAX_PER_TEAM})`,
+        name: `🔴 ทีมแดง (${lobby.teamA.length}/${mode.maxPerTeam})`,
         value: formatList(lobby.teamA),
         inline: true,
       },
       {
-        name: `🔵 ทีมน้ำเงิน (${lobby.teamB.length}/${MAX_PER_TEAM})`,
+        name: `🔵 ทีมน้ำเงิน (${lobby.teamB.length}/${mode.maxPerTeam})`,
         value: formatList(lobby.teamB),
         inline: true,
       }
     )
-    .setColor(0xe67e22);
+    .setColor(mode.maxPerTeam === 5 ? 0xe74c3c : 0xe67e22);
 }
 
 function buildLobbyRow(lobby, lobbyId) {
+  const { mode } = lobby;
   const canStart = lobby.teamA.length >= 1 && lobby.teamB.length >= 1;
   return [
     new ActionRowBuilder().addComponents(
@@ -276,13 +307,13 @@ function buildLobbyRow(lobby, lobbyId) {
         .setLabel("เข้าทีมแดง")
         .setEmoji("🔴")
         .setStyle(ButtonStyle.Danger)
-        .setDisabled(lobby.teamA.length >= MAX_PER_TEAM),
+        .setDisabled(lobby.teamA.length >= mode.maxPerTeam),
       new ButtonBuilder()
         .setCustomId(`team:join:${lobbyId}:B`)
         .setLabel("เข้าทีมน้ำเงิน")
         .setEmoji("🔵")
         .setStyle(ButtonStyle.Primary)
-        .setDisabled(lobby.teamB.length >= MAX_PER_TEAM),
+        .setDisabled(lobby.teamB.length >= mode.maxPerTeam),
       new ButtonBuilder()
         .setCustomId(`team:start:${lobbyId}`)
         .setLabel("เริ่มแข่ง!")
@@ -303,7 +334,13 @@ function buildLobbyRow(lobby, lobbyId) {
   ];
 }
 
-async function createTeamLobby({ channel, replyMessage = null, host, hostName }) {
+async function createTeamLobby({
+  channel,
+  replyMessage = null,
+  host,
+  hostName,
+  modeKey = "3",
+}) {
   const hostBusy = buildBusyReplyPayload(host.id);
   if (hostBusy) {
     return {
@@ -313,8 +350,10 @@ async function createTeamLobby({ channel, replyMessage = null, host, hostName })
     };
   }
 
+  const mode = getTeamMode(modeKey);
   const lobbyId = generateMatchId();
   const lobby = {
+    mode,
     hostId: host.id,
     hostName,
     teamA: [{ id: host.id, name: hostName }],
@@ -381,7 +420,7 @@ function buildTeamBattleEmbed(match, lastLog) {
   const bTurn = match.activeTeamKey === "B" ? "👉 " : "";
 
   return new EmbedBuilder()
-    .setTitle(`👥 ลานประลองทีม — เทิร์นที่ ${match.round}`)
+    .setTitle(`${match.mode.battleTitle} — เทิร์นที่ ${match.round}`)
     .setDescription(
       `## 👉 ${teamTag} ตาของ: <@${activeMember.id}>\n${formatLogBlock(lastLog)}`
     )
@@ -527,12 +566,17 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
   const match = activeTeamBattles.get(matchId);
   if (!match) return;
   const channelId = match.message?.channelId || null;
+  const { mode } = match;
 
   const winners =
     winningTeamKey === "A" ? match.teamA.members : match.teamB.members;
   const losers =
     winningTeamKey === "A" ? match.teamB.members : match.teamA.members;
-  const { winnerSummaries, loserSummaries } = recordTeamResult(winners, losers);
+  const { winnerSummaries, loserSummaries } = recordTeamResult(
+    winners,
+    losers,
+    mode
+  );
 
   endTeamBattle(matchId);
 
@@ -542,8 +586,8 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
         .setTitle(`🏆 จบศึกแข่งทีม! ${getTeamLabel(winningTeamKey)} เป็นฝ่ายชนะ!`)
         .setDescription(
           `${summaryLog}\n\n` +
-            `💰 **ฝั่งชนะ (+${TEAM_WIN_REWARD} G/คน):**\n${winnerSummaries.join("\n")}\n\n` +
-            `💸 **ฝั่งแพ้ (-${LOSE_PENALTY} G/คน):**\n${loserSummaries.join("\n")}`
+            `💰 **ฝั่งชนะ (+${mode.winReward} G/คน):**\n${winnerSummaries.join("\n")}\n\n` +
+            `💸 **ฝั่งแพ้ (-${mode.losePenalty} G/คน):**\n${loserSummaries.join("\n")}`
         )
         .setColor(winningTeamKey === "A" ? 0xe74c3c : 0x3498db),
     ],
@@ -699,8 +743,10 @@ async function resolveTeamTurn(
   resetTeamTurnTimeout(matchId, match.message);
 }
 
-// ===== คำสั่งพิมพ์ !team / !teamduel =====
+// ===== คำสั่งพิมพ์ !team / !teamduel / !5v5 / !team5 =====
 async function handleTeamCommand(message) {
+  const cmd = message.content.trim().split(/\s+/)[0]?.toLowerCase();
+  const modeKey = cmd === "!5v5" || cmd === "!team5" ? "5" : "3";
   const hostName =
     message.member?.displayName ||
     message.author.displayName ||
@@ -711,6 +757,7 @@ async function handleTeamCommand(message) {
     replyMessage: message,
     host: message.author,
     hostName,
+    modeKey,
   });
 
   if (!result.ok) {
@@ -730,8 +777,10 @@ async function handleTeamInteraction(interaction) {
   const type = parts[1];
   const id = parts[2];
 
-  // ปุ่มเปิดห้องแข่งทีมจาก PvP Panel
+  // ปุ่มเปิดห้องแข่งทีมจาก PvP Panel (team:menu:create / team:menu:create:3 / team:menu:create:5)
   if (type === "menu" && id === "create") {
+    const modeKey = parts[3] || "3";
+    const mode = getTeamMode(modeKey);
     const hostName =
       interaction.member?.displayName ||
       interaction.user.displayName ||
@@ -740,10 +789,11 @@ async function handleTeamInteraction(interaction) {
       channel: interaction.channel,
       host: interaction.user,
       hostName,
+      modeKey,
     });
     await interaction.reply({
       content: result.ok
-        ? "👥 เปิดห้องแข่งทีมให้แล้ว! ชวนเพื่อนมากดเลือกทีมแดง/น้ำเงินเลย"
+        ? `${mode.title} เปิดห้องให้แล้ว! ชวนเพื่อนมากดเลือกทีมแดง/น้ำเงินเลย`
         : result.error,
       components: result.ok ? [] : result.components || [],
       flags: MessageFlags.Ephemeral,
@@ -797,9 +847,9 @@ async function handleTeamInteraction(interaction) {
       }
 
       const destList = targetTeam === "A" ? lobby.teamA : lobby.teamB;
-      if (destList.length >= MAX_PER_TEAM) {
+      if (destList.length >= lobby.mode.maxPerTeam) {
         return interaction.reply({
-          content: `${getTeamLabel(targetTeam)} เต็มแล้ว (${MAX_PER_TEAM} คน)`,
+          content: `${getTeamLabel(targetTeam)} เต็มแล้ว (${lobby.mode.maxPerTeam} คน)`,
           flags: MessageFlags.Ephemeral,
         });
       }
@@ -887,14 +937,15 @@ async function handleTeamInteraction(interaction) {
       if (lobby.timer) clearTimeout(lobby.timer);
       teamLobbies.delete(id);
 
-      const teamA = createTeamEntity("A", lobby.teamA);
-      const teamB = createTeamEntity("B", lobby.teamB);
+      const teamA = createTeamEntity("A", lobby.teamA, lobby.mode);
+      const teamB = createTeamEntity("B", lobby.teamB, lobby.mode);
       const firstTeamKey = Math.random() < 0.5 ? "A" : "B";
       const firstTeam = firstTeamKey === "A" ? teamA : teamB;
       const firstMember = pickNextMember(firstTeam);
       drawRandomSpells(firstTeam, 3);
 
       const match = {
+        mode: lobby.mode,
         teamA,
         teamB,
         activeTeamKey: firstTeamKey,
