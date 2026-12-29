@@ -372,26 +372,36 @@ function drawRandomSpells(player, count = 3) {
   return drawn;
 }
 
+function getActorTag(actor) {
+  return actor.casterTag || actor.displayTag || `<@${actor.id}>`;
+}
+
+function getTargetTag(actor) {
+  return actor.displayTag || `<@${actor.id}>`;
+}
+
 // สุ่มอีเวนต์สนามประลอง (โอกาสเกิด 20% ตอนเริ่มเทิร์น)
 function rollTurnEvent(player) {
   if (Math.random() > 0.2) return null;
+  const tag = getTargetTag(player);
+  const maxHp = player.maxHp || 100;
 
   const events = [
     () => {
       player.stamina = Math.min(player.maxStamina, player.stamina + 15);
-      return `✨ **อีเวนต์สุ่ม:** ลมเวทมนตร์พัดผ่าน! <@${player.id}> ฟื้นแรง **+15**`;
+      return `✨ **อีเวนต์สุ่ม:** ลมเวทมนตร์พัดผ่าน! ${tag} ฟื้นแรง **+15**`;
     },
     () => {
-      player.hp = Math.min(100, player.hp + 10);
-      return `🧪 **อีเวนต์สุ่ม:** เจอขวดน้ำยาตกอยู่! <@${player.id}> ฟื้นเลือด **+10**`;
+      player.hp = Math.min(maxHp, player.hp + 10);
+      return `🧪 **อีเวนต์สุ่ม:** เจอขวดน้ำยาตกอยู่! ${tag} ฟื้นเลือด **+10**`;
     },
     () => {
       player.stamina = Math.max(0, player.stamina - 10);
-      return `🌩️ **อีเวนต์สุ่ม:** พายุเวทมนตร์ปะทุ! <@${player.id}> เสียแรง **-10**`;
+      return `🌩️ **อีเวนต์สุ่ม:** พายุเวทมนตร์ปะทุ! ${tag} เสียแรง **-10**`;
     },
     () => {
       player.hp = Math.max(0, player.hp - 8);
-      return `💥 **อีเวนต์สุ่ม:** เศษหินจากสนามประลองกระเด็นโดน! <@${player.id}> เสียเลือด **-8**`;
+      return `💥 **อีเวนต์สุ่ม:** เศษหินจากสนามประลองกระเด็นโดน! ${tag} เสียเลือด **-8**`;
     },
   ];
 
@@ -687,15 +697,16 @@ function applyDamage(
 
 function applyDotOnTurnStart(player) {
   const logs = [];
+  const tag = getTargetTag(player);
   if (player.burn > 0) {
     player.hp = Math.max(0, player.hp - 7);
     player.burn -= 1;
-    logs.push(`🔥 <@${player.id}> โดนไฟไหม้ **-7 เลือด**`);
+    logs.push(`🔥 ${tag} โดนไฟไหม้ **-7 เลือด**`);
   }
   if (player.bleed > 0) {
     player.hp = Math.max(0, player.hp - 10);
     player.bleed -= 1;
-    logs.push(`🩸 <@${player.id}> เสียเลือด **-10 เลือด**`);
+    logs.push(`🩸 ${tag} เสียเลือด **-10 เลือด**`);
   }
   return logs;
 }
@@ -882,7 +893,11 @@ function executeSpellEffect(
     attacker.usesLeft[action] -= 1;
   }
 
-  const scrollPrefix = fromScroll ? "📜 *(ใช้ม้วนคาถา)* " : "";
+  const scrollPrefix = fromScroll ? "📜 *(ม้วนคาถา)* " : "";
+  const atkTag = getActorTag(attacker);
+  const defTag = getTargetTag(defender);
+  const atkMaxHp = attacker.maxHp || 100;
+  const defMaxHp = defender.maxHp || 100;
 
   // เช็กสถานะสับสน
   let confusedFail = false;
@@ -893,7 +908,7 @@ function executeSpellEffect(
       const selfDmg = randInt(8, 14);
       attacker.hp = Math.max(0, attacker.hp - selfDmg);
       logs.push(
-        `🌀 ${scrollPrefix}<@${attacker.id}> ยังสับสน! ร่าย **${spell.name}** พลาดโดนตัวเอง **-${selfDmg} เลือด**`
+        `🌀 ${scrollPrefix}${atkTag} สับสน! ร่าย **${spell.name}** พลาดโดนฝั่งตัวเอง **-${selfDmg} เลือด**`
       );
     }
   }
@@ -909,10 +924,10 @@ function executeSpellEffect(
         let extra = "";
         if (Math.random() < 0.35) {
           defender.weaken = 1;
-          extra = " + อีกฝ่ายติด **อ่อนแรง**!";
+          extra = " + **อ่อนแรง**!";
         }
         logs.push(
-          `⚡ <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}${extra}`
+          `⚡ ${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${critNote}${shieldNote}${extra}`
         );
         break;
       }
@@ -923,7 +938,7 @@ function executeSpellEffect(
           { pierce: "half", attacker }
         );
         logs.push(
-          `🗡️ <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
+          `🗡️ ${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -935,7 +950,7 @@ function executeSpellEffect(
         );
         defender.burn = 2;
         logs.push(
-          `🔥 <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote} + ติด **ไฟไหม้ 2 เทิร์น**`
+          `🔥 ${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${critNote}${shieldNote} + **ไฟไหม้ 2 เทิร์น**`
         );
         break;
       }
@@ -946,7 +961,7 @@ function executeSpellEffect(
           { attacker }
         );
         logs.push(
-          `💥 <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
+          `💥 ${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -957,23 +972,21 @@ function executeSpellEffect(
           { attacker }
         );
         logs.push(
-          `💣 <@${attacker.id}> ร่าย **${spell.name}** ระเบิดใส่ <@${defender.id}> **${dmg} ดาเมจ**${critNote}${shieldNote}`
+          `💣 ${atkTag} ใช้ **${spell.name}** ระเบิดใส่ ${defTag} **-${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
       case "protego": {
         attacker.shield = true;
         logs.push(
-          `🛡️ <@${attacker.id}> กาง **${spell.name}** (ลดดาเมจครั้งหน้า 50%) และฟื้นแรง **+25**`
+          `🛡️ ${atkTag} กาง **${spell.name}** (ลดดาเมจ 50% + แรง +25)`
         );
         break;
       }
       case "episkey": {
         const heal = randInt(18, 25);
-        attacker.hp = Math.min(100, attacker.hp + heal);
-        logs.push(
-          `💚 <@${attacker.id}> ร่าย **${spell.name}** ฟื้นเลือด **+${heal}**`
-        );
+        attacker.hp = Math.min(atkMaxHp, attacker.hp + heal);
+        logs.push(`💚 ${atkTag} ใช้ **${spell.name}** ฟื้นเลือด **+${heal}**`);
         break;
       }
       case "patronum": {
@@ -982,9 +995,9 @@ function executeSpellEffect(
         attacker.weaken = 0;
         attacker.stun = 0;
         attacker.confuse = 0;
-        attacker.hp = Math.min(100, attacker.hp + 10);
+        attacker.hp = Math.min(atkMaxHp, attacker.hp + 10);
         logs.push(
-          `🦌 <@${attacker.id}> เสก **${spell.name}** ล้างสถานะผิดปกติทั้งหมด ฟื้นเลือด **+10** และแรง **+15**`
+          `🦌 ${atkTag} เสก **${spell.name}** ล้างดีบัฟ + เลือด **+10** + แรง **+15**`
         );
         break;
       }
@@ -997,17 +1010,17 @@ function executeSpellEffect(
         let extra = "";
         if (Math.random() < 0.45) {
           defender.stun = 1;
-          extra = " + อีกฝ่าย **แข็งค้างเสีย 1 เทิร์น**!";
+          extra = " + **แข็งค้าง 1 เทิร์น**!";
         }
         logs.push(
-          `🧊 <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}${extra}`
+          `🧊 ${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${critNote}${shieldNote}${extra}`
         );
         break;
       }
       case "confundo": {
         defender.confuse = 1;
         logs.push(
-          `🌀 <@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> (เทิร์นหน้ามีโอกาส 50% ร่ายพลาดโดนตัวเอง!)`
+          `🌀 ${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} *(โอกาส 50% ร่ายพลาด!)*`
         );
         break;
       }
@@ -1019,7 +1032,7 @@ function executeSpellEffect(
         );
         defender.bleed = 2;
         logs.push(
-          `🩸 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote} + ติด **เลือดออก 2 เทิร์น**`
+          `🩸 ${scrollPrefix}${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${critNote}${shieldNote} + **เลือดออก 2 เทิร์น**`
         );
         break;
       }
@@ -1030,7 +1043,7 @@ function executeSpellEffect(
           { pierce: "full", attacker }
         );
         logs.push(
-          `💀 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}> ทำดาเมจ **${dmg}**${critNote}${shieldNote}`
+          `💀 ${scrollPrefix}${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${critNote}${shieldNote}`
         );
         break;
       }
@@ -1038,14 +1051,14 @@ function executeSpellEffect(
         const selfDmg = randInt(spell.minDmg, spell.maxDmg) + attacker.wandDmg;
         defender.hp = Math.max(0, defender.hp - selfDmg);
         logs.push(
-          `🎭 ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** บังคับให้ <@${defender.id}> โจมตีตัวเอง **-${selfDmg} เลือด**`
+          `🎭 ${scrollPrefix}${atkTag} ใช้ **${spell.name}** บังคับ ${defTag} ตีตัวเอง **-${selfDmg}**`
         );
         break;
       }
       case "avada": {
-        if (defender.hp > 50 && Math.random() < 0.25) {
+        if (defender.hp > defMaxHp * 0.5 && Math.random() < 0.25) {
           logs.push(
-            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ใส่ <@${defender.id}>... แต่ **พลาดเป้า!** (หมดแรงไป 95 ฟรีๆ!)`
+            `☠️ ${scrollPrefix}${atkTag} ใช้ **${spell.name}** ใส่ ${defTag}... **พลาดเป้า!**`
           );
         } else {
           const { dmg, shieldNote } = applyDamage(
@@ -1054,7 +1067,7 @@ function executeSpellEffect(
             { pierce: "full", attacker, allowCrit: false }
           );
           logs.push(
-            `☠️ ${scrollPrefix}<@${attacker.id}> ร่าย **${spell.name}** ปลิดชีพใส่ <@${defender.id}> **${dmg} ดาเมจ**${shieldNote}`
+            `☠️ ${scrollPrefix}${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${shieldNote}`
           );
         }
         break;

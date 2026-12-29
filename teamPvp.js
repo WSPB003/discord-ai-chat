@@ -41,7 +41,7 @@ const MAX_PER_TEAM = 3;
 const LOBBY_TIMEOUT_MS = 120_000; // รอรวมทีม 2 นาที
 
 const teamLobbies = new Map(); // lobbyId -> { hostId, hostName, teamA: [], teamB: [], message, timer }
-const activeTeamBattles = new Map(); // matchId -> { teamA, teamB, activeTeamKey, idxA, idxB, turnPlayerId, targetId, round, turnTimer, turnToken, busy, message }
+const activeTeamBattles = new Map(); // matchId -> { teamA, teamB, activeTeamKey, turnPlayerId, round, turnTimer, turnToken, busy, message }
 let onTeamActivityEnded = null;
 
 function setOnTeamActivityEnded(cb) {
@@ -69,8 +69,8 @@ registerExternalBusyChecker(
   (userId) => {
     for (const [id, match] of activeTeamBattles.entries()) {
       if (
-        match.teamA.some((p) => p.id === userId) ||
-        match.teamB.some((p) => p.id === userId)
+        match.teamA.members.some((m) => m.id === userId) ||
+        match.teamB.members.some((m) => m.id === userId)
       ) {
         return { type: "team_match", id, label: "ศึกแข่งทีม", canCancel: false };
       }
@@ -142,28 +142,77 @@ function getTeamLabel(teamKey) {
   return teamKey === "A" ? "🔴 ทีมแดง" : "🔵 ทีมน้ำเงิน";
 }
 
-function getTotalHp(team) {
-  return team.reduce((sum, p) => sum + Math.max(0, p.hp), 0);
+// สร้างทีมแบบ "หลอดเลือด & หลอดแรงรวมทั้งทีม"
+function createTeamEntity(teamKey, rawMembers) {
+  const members = rawMembers.map((m) => {
+    const profile = createPlayer(m.id, m.name);
+    return {
+      id: profile.id,
+      name: profile.name,
+      wandName: profile.wandName,
+      wandDmg: profile.wandDmg,
+      wandCrit: profile.wandCrit,
+      maxStamina: profile.maxStamina,
+    };
+  });
+
+  const maxHp = 100 * members.length;
+  const maxStamina = members.reduce((sum, m) => sum + m.maxStamina, 0);
+
+  return {
+    key: teamKey,
+    name: getTeamLabel(teamKey),
+    displayTag: `**${getTeamLabel(teamKey)}**`,
+    casterTag: null,
+    members,
+    nextMemberIdx: 0,
+    hp: maxHp,
+    maxHp,
+    stamina: maxStamina,
+    maxStamina,
+    wandDmg: 0,
+    wandCrit: 0,
+    shield: false,
+    luckyCrit: false,
+    burn: 0,
+    bleed: 0,
+    weaken: 0,
+    stun: 0,
+    confuse: 0,
+    missedTurns: 0,
+    hand: [],
+    usesLeft: {
+      episkey: 2 * members.length,
+      sectumsempra: 1,
+      crucio: 1,
+      imperio: 1,
+      avada: 1,
+    },
+  };
 }
 
-function getAliveMembers(team) {
-  return team.filter((p) => p.hp > 0);
+function pickNextMember(team) {
+  const member = team.members[team.nextMemberIdx % team.members.length];
+  team.nextMemberIdx = (team.nextMemberIdx + 1) % team.members.length;
+  team.wandDmg = member.wandDmg;
+  team.wandCrit = member.wandCrit;
+  team.casterTag = `<@${member.id}>`;
+  return member;
 }
 
-function findPlayerInMatch(match, userId) {
+function getActiveMember(match) {
+  const team = match.activeTeamKey === "A" ? match.teamA : match.teamB;
   return (
-    match.teamA.find((p) => p.id === userId) ||
-    match.teamB.find((p) => p.id === userId) ||
-    null
+    team.members.find((m) => m.id === match.turnPlayerId) || team.members[0]
   );
 }
 
-function recordTeamResult(winners, losers) {
+function recordTeamResult(winnerMembers, loserMembers) {
   const pvpStats = loadPvpStats();
   const winnerSummaries = [];
   const loserSummaries = [];
 
-  for (const w of winners) {
+  for (const w of winnerMembers) {
     const stats = getPvpUser(pvpStats, w.id);
     stats.wins += 1;
     stats.streak += 1;
@@ -174,7 +223,7 @@ function recordTeamResult(winners, losers) {
     );
   }
 
-  for (const l of losers) {
+  for (const l of loserMembers) {
     const stats = getPvpUser(pvpStats, l.id);
     stats.losses += 1;
     stats.streak = 0;
@@ -196,11 +245,11 @@ function buildLobbyEmbed(lobby) {
       : "*ยังไม่มีผู้เล่น*";
 
   return new EmbedBuilder()
-    .setTitle("👥 เปิดห้องประลองแบบทีม! (สูงสุดทีมละ 3 คน)")
+    .setTitle("👥 เปิดห้องประลองแบบทีม! (หลอดเลือด-แรงรวมทั้งทีม)")
     .setDescription(
       `หัวห้อง: <@${lobby.hostId}> • กดเลือกทีมด้านล่างได้เลย!\n` +
         `💰 **ชนะรับคนละ +${WIN_REWARD} G** | 💸 **แพ้เสียคนละ -${LOSE_PENALTY} G**\n` +
-        `⏱️ เวลาเดินเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กด 2 ตาติด ตัดสินจากผลรวมเลือดทั้งทีม!)`
+        `⏱️ เวลาเดินเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กด 2 ตาติด ตัดสินจากเลือดทีมทันที!)`
     )
     .addFields(
       {
@@ -310,79 +359,70 @@ async function createTeamLobby({ channel, replyMessage = null, host, hostName })
   }
 }
 
-// ===== UI สนามประลองทีม (กระชับ อ่านง่าย ตาใครเด่นชัดเจน พร้อมหลอดเลือด/แรงแบบ 1v1) =====
-function formatTeamField(team, currentTurnId, targetId) {
-  return team
-    .map((p) => {
-      if (p.hp <= 0) {
-        return `💀 ~~${p.name}~~`;
-      }
-      const marker =
-        p.id === currentTurnId ? "👉 " : p.id === targetId ? "🎯 " : "• ";
-      const status = formatStatuses(p);
-      return (
-        `${marker}**${p.name}**${status}\n` +
-        `❤️ **${p.hp}**/100 ${makeBar(p.hp, 100, "🟩")}\n` +
-        `💧 **${p.stamina}**/${p.maxStamina} ${makeBar(p.stamina, p.maxStamina, "🟦")}`
-      );
-    })
+// ===== UI สนามประลองทีม (หลอดเลือด-หลอดแรงรวมทั้งทีม สวยกระชับเหมือน 1v1!) =====
+function formatSharedTeamField(team, currentTurnId) {
+  const roster = team.members
+    .map((m) => (m.id === currentTurnId ? `👉 **${m.name}**` : `• ${m.name}`))
     .join("\n");
+
+  return (
+    `❤️ **${team.hp}**/${team.maxHp} ${makeBar(team.hp, team.maxHp, "🟩")}\n` +
+    `💧 **${team.stamina}**/${team.maxStamina} ${makeBar(team.stamina, team.maxStamina, "🟦")}\n` +
+    roster
+  );
 }
 
 function buildTeamBattleEmbed(match, lastLog) {
-  const current = findPlayerInMatch(match, match.turnPlayerId);
-  const target = findPlayerInMatch(match, match.targetId);
+  const activeTeam = match.activeTeamKey === "A" ? match.teamA : match.teamB;
+  const activeMember = getActiveMember(match);
   const teamTag = getTeamLabel(match.activeTeamKey);
-  const totalHpA = getTotalHp(match.teamA);
-  const totalHpB = getTotalHp(match.teamB);
+  const aTurn = match.activeTeamKey === "A" ? "👉 " : "";
+  const bTurn = match.activeTeamKey === "B" ? "👉 " : "";
 
   return new EmbedBuilder()
     .setTitle(`👥 ลานประลองทีม — เทิร์นที่ ${match.round}`)
     .setDescription(
-      `## 👉 ${teamTag} ตาของ: <@${current.id}>\n` +
-        `🎯 เป้าหมาย: **${target?.name || "-"}**\n\n` +
-        `${formatLogBlock(lastLog)}`
+      `## 👉 ${teamTag} ตาของ: <@${activeMember.id}>\n${formatLogBlock(lastLog)}`
     )
     .addFields(
       {
-        name: `🔴 ทีมแดง (รวม ${totalHpA})`,
-        value: formatTeamField(match.teamA, match.turnPlayerId, match.targetId),
+        name: `${aTurn}🔴 ทีมแดง${formatStatuses(match.teamA)}`,
+        value: formatSharedTeamField(match.teamA, match.turnPlayerId),
         inline: true,
       },
       {
-        name: `🔵 ทีมน้ำเงิน (รวม ${totalHpB})`,
-        value: formatTeamField(match.teamB, match.turnPlayerId, match.targetId),
+        name: `${bTurn}🔵 ทีมน้ำเงิน${formatStatuses(match.teamB)}`,
+        value: formatSharedTeamField(match.teamB, match.turnPlayerId),
         inline: true,
       },
       {
-        name: `🃏 คาถาของ ${current.name}`,
-        value: formatHandGuide(current),
+        name: `🃏 คาถาของ ${activeMember.name}`,
+        value: formatHandGuide(activeTeam),
       }
     )
     .setFooter({
-      text: `⏱️ เวลาเลือก ${TURN_TIMEOUT_MS / 1000} วิ • ไม่กดสุ่มท่าให้ • ไม่กด ${MAX_MISSED_TURNS} ตาติดตัดสินจากผลรวมเลือดทีม`,
+      text: `⏱️ เวลาเลือก ${TURN_TIMEOUT_MS / 1000} วิ • ไม่กดสุ่มท่าให้ • ไม่กด ${MAX_MISSED_TURNS} ตาติดตัดสินจากเลือดทีม`,
     })
     .setColor(match.activeTeamKey === "A" ? 0xe74c3c : 0x3498db);
 }
 
 function buildTeamBattleComponents(match, matchId) {
-  const player = findPlayerInMatch(match, match.turnPlayerId);
-  const enemyTeam = match.activeTeamKey === "A" ? match.teamB : match.teamA;
-  const aliveEnemies = getAliveMembers(enemyTeam);
+  const activeTeam = match.activeTeamKey === "A" ? match.teamA : match.teamB;
+  const activeMember = getActiveMember(match);
 
   const economy = loadEconomy();
-  const user = getEconomyUser(economy, player.id);
+  const user = getEconomyUser(economy, activeMember.id);
   const inv = user.inventory || {};
 
   // แถว 1: คาถาสุ่ม 3 ใบ + เกราะเวท (+25) + ยอมแพ้
   const handRow = new ActionRowBuilder();
-  for (const key of player.hand) {
+  for (const key of activeTeam.hand) {
     const spell = SPELLS[key];
     const costLabel =
       spell.cost < 0 ? `+${Math.abs(spell.cost)}` : `-${spell.cost}`;
     const hasLimit = typeof spell.limit === "number";
     const label = hasLimit
-      ? `${spell.name} (${costLabel}) [${player.usesLeft[key]}]`
+      ? `${spell.name} (${costLabel}) [${activeTeam.usesLeft[key]}]`
       : `${spell.name} (${costLabel})`;
 
     handRow.addComponents(
@@ -391,7 +431,7 @@ function buildTeamBattleComponents(match, matchId) {
         .setLabel(label)
         .setEmoji(spell.emoji)
         .setStyle(spell.style)
-        .setDisabled(spell.cost > 0 && player.stamina < spell.cost)
+        .setDisabled(spell.cost > 0 && activeTeam.stamina < spell.cost)
     );
   }
   handRow.addComponents(
@@ -409,7 +449,7 @@ function buildTeamBattleComponents(match, matchId) {
 
   const rows = [handRow];
 
-  // แถว 2: น้ำยาจากร้านค้า (ไม่เสียเทิร์น)
+  // แถว 2: น้ำยาจากกระเป๋าของคนถึงตา (เติมให้หลอดรวมของทีม ไม่เสียเทิร์น)
   const potionButtons = [];
   if ((inv.pepperup || 0) > 0) {
     potionButtons.push(
@@ -418,7 +458,7 @@ function buildTeamBattleComponents(match, matchId) {
         .setLabel(`น้ำยาชูกำลัง +40 แรง [${inv.pepperup}]`)
         .setEmoji("🧪")
         .setStyle(ButtonStyle.Primary)
-        .setDisabled(player.stamina >= player.maxStamina)
+        .setDisabled(activeTeam.stamina >= activeTeam.maxStamina)
     );
   }
   if ((inv.episkey_kit || 0) > 0) {
@@ -428,7 +468,7 @@ function buildTeamBattleComponents(match, matchId) {
         .setLabel(`น้ำยาฟื้นฟู +30 เลือด [${inv.episkey_kit}]`)
         .setEmoji("💚")
         .setStyle(ButtonStyle.Success)
-        .setDisabled(player.hp >= 100)
+        .setDisabled(activeTeam.hp >= activeTeam.maxHp)
     );
   }
   if ((inv.felix_felicis || 0) > 0) {
@@ -438,14 +478,14 @@ function buildTeamBattleComponents(match, matchId) {
         .setLabel(`น้ำยานำโชค คริ 100% [${inv.felix_felicis}]`)
         .setEmoji("🍀")
         .setStyle(ButtonStyle.Success)
-        .setDisabled(player.luckyCrit)
+        .setDisabled(activeTeam.luckyCrit)
     );
   }
   if (potionButtons.length > 0) {
     rows.push(new ActionRowBuilder().addComponents(potionButtons));
   }
 
-  // แถว 3: ม้วนคาถาต้องห้ามจากร้านค้า
+  // แถว 3: ม้วนคาถาต้องห้ามจากกระเป๋าของคนถึงตา
   const scrollKeys = [
     "sectum_scroll",
     "crucio_scroll",
@@ -464,32 +504,17 @@ function buildTeamBattleComponents(match, matchId) {
         .setLabel(`ม้วน ${spell.name} (-${spell.cost}) [${qty}]`)
         .setEmoji("📜")
         .setStyle(ButtonStyle.Danger)
-        .setDisabled(player.stamina < spell.cost)
+        .setDisabled(activeTeam.stamina < spell.cost)
     );
   }
   if (scrollButtons.length > 0) {
     rows.push(new ActionRowBuilder().addComponents(scrollButtons));
   }
 
-  // แถว 4: ปุ่มสลับเป้าหมาย (โผล่เมื่อศัตรูรอดอยู่ >= 2 คน กดฟรีไม่เสียเทิร์น)
-  if (aliveEnemies.length >= 2) {
-    const curIdx = aliveEnemies.findIndex((e) => e.id === match.targetId);
-    const nextEnemy = aliveEnemies[(curIdx + 1) % aliveEnemies.length];
-    rows.push(
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`team:target:${matchId}`)
-          .setLabel(`สลับเป้า → ${nextEnemy.name}`.slice(0, 80))
-          .setEmoji("🎯")
-          .setStyle(ButtonStyle.Secondary)
-      )
-    );
-  }
-
   return rows;
 }
 
-// ===== จบแมตช์ทีม + ล้างผู้เล่น =====
+// ===== จบแมตช์ทีม =====
 function endTeamBattle(matchId) {
   const match = activeTeamBattles.get(matchId);
   if (!match) return;
@@ -502,8 +527,10 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
   if (!match) return;
   const channelId = match.message?.channelId || null;
 
-  const winners = winningTeamKey === "A" ? match.teamA : match.teamB;
-  const losers = winningTeamKey === "A" ? match.teamB : match.teamA;
+  const winners =
+    winningTeamKey === "A" ? match.teamA.members : match.teamB.members;
+  const losers =
+    winningTeamKey === "A" ? match.teamB.members : match.teamA.members;
   const { winnerSummaries, loserSummaries } = recordTeamResult(winners, losers);
 
   endTeamBattle(matchId);
@@ -524,28 +551,7 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
   notifyTeamEnded(channelId);
 }
 
-// หาผู้เล่นคนถัดไปแบบสลับทีมแดง/น้ำเงิน (ข้ามคนหมดสติ และเช็กติดแข็งค้าง)
-function pickNextTeamMember(match, teamKey) {
-  const team = teamKey === "A" ? match.teamA : match.teamB;
-  const idxProp = teamKey === "A" ? "idxA" : "idxB";
-
-  for (let i = 0; i < team.length; i++) {
-    const candidateIdx = (match[idxProp] + i) % team.length;
-    if (team[candidateIdx].hp > 0) {
-      match[idxProp] = (candidateIdx + 1) % team.length;
-      return team[candidateIdx];
-    }
-  }
-  return null;
-}
-
-function pickDefaultTarget(match, attackingTeamKey) {
-  const enemyTeam = attackingTeamKey === "A" ? match.teamB : match.teamA;
-  const alive = getAliveMembers(enemyTeam);
-  return alive.length > 0 ? alive[0].id : null;
-}
-
-// ===== ระบบจับเวลาเทิร์นละ 6 วิ + ไม่กด 2 ตาติด ตัดสินจากผลรวมเลือดทีม =====
+// ===== ระบบจับเวลา 8 วิ + ไม่กด 2 ตาติดตัดสินจากเลือดทีม =====
 function resetTeamTurnTimeout(matchId, msg) {
   const match = activeTeamBattles.get(matchId);
   if (!match) return;
@@ -567,37 +573,37 @@ function resetTeamTurnTimeout(matchId, msg) {
 
     currentMatch.busy = true;
     try {
-      const attacker = findPlayerInMatch(
-        currentMatch,
-        currentMatch.turnPlayerId
-      );
-      const defender = findPlayerInMatch(currentMatch, currentMatch.targetId);
-      if (!attacker || !defender) {
-        endTeamBattle(matchId);
-        return;
-      }
+      const attackerTeam =
+        currentMatch.activeTeamKey === "A"
+          ? currentMatch.teamA
+          : currentMatch.teamB;
+      const defenderTeam =
+        currentMatch.activeTeamKey === "A"
+          ? currentMatch.teamB
+          : currentMatch.teamA;
+      const activeMember = getActiveMember(currentMatch);
 
-      attacker.missedTurns += 1;
+      attackerTeam.missedTurns += 1;
 
-      if (attacker.missedTurns >= MAX_MISSED_TURNS) {
-        const hpA = getTotalHp(currentMatch.teamA);
-        const hpB = getTotalHp(currentMatch.teamB);
+      if (attackerTeam.missedTurns >= MAX_MISSED_TURNS) {
+        const hpA = currentMatch.teamA.hp;
+        const hpB = currentMatch.teamB.hp;
         let winningTeamKey;
         let reason;
 
         if (hpA > hpB) {
           winningTeamKey = "A";
-          reason = `ตัดสินจากผลรวมเลือดทั้งทีม (🔴 ทีมแดง **${hpA}** vs 🔵 ทีมน้ำเงิน **${hpB}**)`;
+          reason = `ตัดสินจากเลือดทีม (🔴 ทีมแดง **${hpA}** vs 🔵 ทีมน้ำเงิน **${hpB}**)`;
         } else if (hpB > hpA) {
           winningTeamKey = "B";
-          reason = `ตัดสินจากผลรวมเลือดทั้งทีม (🔵 ทีมน้ำเงิน **${hpB}** vs 🔴 ทีมแดง **${hpA}**)`;
+          reason = `ตัดสินจากเลือดทีม (🔵 ทีมน้ำเงิน **${hpB}** vs 🔴 ทีมแดง **${hpA}**)`;
         } else {
           winningTeamKey = currentMatch.activeTeamKey === "A" ? "B" : "A";
-          reason = `ผลรวมเลือดเท่ากัน (**${hpA} vs ${hpB}**) แต่ <@${attacker.id}> ไม่กดครบ ${MAX_MISSED_TURNS} ตา จึงให้ ${getTeamLabel(winningTeamKey)} ชนะ`;
+          reason = `เลือดทีมเท่ากัน (**${hpA} vs ${hpB}**) แต่ฝั่ง ${attackerTeam.displayTag} ไม่กดครบ ${MAX_MISSED_TURNS} ตา`;
         }
 
         const summary =
-          `⌛ <@${attacker.id}> (${getTeamLabel(currentMatch.activeTeamKey)}) ไม่เลือกคาถาครบ **${MAX_MISSED_TURNS} ตาติดต่อกัน!**\n` +
+          `⌛ ${attackerTeam.displayTag} (<@${activeMember.id}>) ไม่กดครบ **${MAX_MISSED_TURNS} ตาติด!**\n` +
           `⚖️ ${reason}`;
 
         await finishTeamMatch(
@@ -609,16 +615,16 @@ function resetTeamTurnTimeout(matchId, msg) {
         return;
       }
 
-      const autoKey = pickAutoSpell(attacker);
+      const autoKey = pickAutoSpell(attackerTeam);
       const autoSpell = SPELLS[autoKey];
-      const autoNotice = `⏱️ หมดเวลา! สุ่มใช้ **${autoSpell.name}** แทน <@${attacker.id}> *(ไม่กด ${attacker.missedTurns}/${MAX_MISSED_TURNS})*`;
+      const autoNotice = `⏱️ หมดเวลา! สุ่มใช้ **${autoSpell.name}** แทน <@${activeMember.id}> *(ไม่กด ${attackerTeam.missedTurns}/${MAX_MISSED_TURNS})*`;
 
       await resolveTeamTurn(
         (payload) => msg.edit(payload),
         matchId,
         currentMatch,
-        attacker,
-        defender,
+        attackerTeam,
+        defenderTeam,
         autoKey,
         autoSpell,
         { autoNotice }
@@ -634,80 +640,12 @@ function resetTeamTurnTimeout(matchId, msg) {
   match.turnTimer.unref?.();
 }
 
-async function advanceToNextTeamTurn(updateUI, matchId, match, logs) {
-  // เช็กว่ามีทีมไหนหมดสติยกทีมหรือยัง
-  if (getAliveMembers(match.teamA).length === 0) {
-    await finishTeamMatch(updateUI, matchId, "B", logs.join("\n"));
-    return;
-  }
-  if (getAliveMembers(match.teamB).length === 0) {
-    await finishTeamMatch(updateUI, matchId, "A", logs.join("\n"));
-    return;
-  }
-
-  // สลับไปยังอีกทีม (ถ้าติดแช่แข็ง ให้วนหาคนถัดไป)
-  let nextTeamKey = match.activeTeamKey === "A" ? "B" : "A";
-  let nextPlayer = null;
-
-  for (let guard = 0; guard < 12; guard++) {
-    const candidate = pickNextTeamMember(match, nextTeamKey);
-    if (!candidate) break;
-
-    if (candidate.stun > 0) {
-      candidate.stun -= 1;
-      logs.push(`🧊 <@${candidate.id}> ยังแข็งค้างขยับไม่ได้! ข้ามเทิร์น`);
-      nextTeamKey = nextTeamKey === "A" ? "B" : "A";
-      continue;
-    }
-
-    // ดาเมจต่อเนื่อง + อีเวนต์สุ่มตอนเริ่มเทิร์น
-    logs.push(...applyDotOnTurnStart(candidate));
-    const eventLog = rollTurnEvent(candidate);
-    if (eventLog) logs.push(eventLog);
-
-    if (candidate.hp <= 0) {
-      logs.push(`💀 <@${candidate.id}> หมดสติจากดาเมจต้นเทิร์น!`);
-      if (getAliveMembers(match.teamA).length === 0) {
-        await finishTeamMatch(updateUI, matchId, "B", logs.join("\n"));
-        return;
-      }
-      if (getAliveMembers(match.teamB).length === 0) {
-        await finishTeamMatch(updateUI, matchId, "A", logs.join("\n"));
-        return;
-      }
-      nextTeamKey = nextTeamKey === "A" ? "B" : "A";
-      continue;
-    }
-
-    nextPlayer = candidate;
-    break;
-  }
-
-  if (!nextPlayer) {
-    const winKey = getTotalHp(match.teamA) >= getTotalHp(match.teamB) ? "A" : "B";
-    await finishTeamMatch(updateUI, matchId, winKey, logs.join("\n"));
-    return;
-  }
-
-  match.round += 1;
-  match.activeTeamKey = nextTeamKey;
-  match.turnPlayerId = nextPlayer.id;
-  match.targetId = pickDefaultTarget(match, nextTeamKey);
-  drawRandomSpells(nextPlayer, 3);
-
-  await updateUI({
-    embeds: [buildTeamBattleEmbed(match, logs.join("\n"))],
-    components: buildTeamBattleComponents(match, matchId),
-  });
-  resetTeamTurnTimeout(matchId, match.message);
-}
-
 async function resolveTeamTurn(
   updateUI,
   matchId,
   match,
-  attacker,
-  defender,
+  attackerTeam,
+  defenderTeam,
   action,
   spell,
   { fromScroll = false, autoNotice = "" } = {}
@@ -715,16 +653,49 @@ async function resolveTeamTurn(
   const logs = [];
   if (autoNotice) logs.push(autoNotice);
 
-  executeSpellEffect(action, spell, attacker, defender, logs, { fromScroll });
+  executeSpellEffect(action, spell, attackerTeam, defenderTeam, logs, {
+    fromScroll,
+  });
 
-  if (defender.hp <= 0) {
-    logs.push(`💀 <@${defender.id}> หมดสติลงไปแล้ว!`);
+  if (defenderTeam.hp <= 0) {
+    await finishTeamMatch(updateUI, matchId, attackerTeam.key, logs.join("\n"));
+    return;
   }
-  if (attacker.hp <= 0) {
-    logs.push(`💀 <@${attacker.id}> พลาดท่าหมดสติไปเอง!`);
+  if (attackerTeam.hp <= 0) {
+    await finishTeamMatch(updateUI, matchId, defenderTeam.key, logs.join("\n"));
+    return;
   }
 
-  await advanceToNextTeamTurn(updateUI, matchId, match, logs);
+  // สลับเทิร์นไปยังอีกทีม (เช็กสถานะแข็งค้าง)
+  let nextTeam = defenderTeam;
+  if (defenderTeam.stun > 0) {
+    defenderTeam.stun -= 1;
+    logs.push(`🧊 ${defenderTeam.displayTag} แข็งค้างขยับไม่ได้! ข้ามเทิร์น`);
+    nextTeam = attackerTeam;
+  }
+
+  // ดาเมจต่อเนื่อง + อีเวนต์สุ่มต้นเทิร์นของทีมที่กำลังจะเล่น
+  logs.push(...applyDotOnTurnStart(nextTeam));
+  const eventLog = rollTurnEvent(nextTeam);
+  if (eventLog) logs.push(eventLog);
+
+  if (nextTeam.hp <= 0) {
+    const winKey = nextTeam.key === "A" ? "B" : "A";
+    await finishTeamMatch(updateUI, matchId, winKey, logs.join("\n"));
+    return;
+  }
+
+  match.round += 1;
+  match.activeTeamKey = nextTeam.key;
+  const nextMember = pickNextMember(nextTeam);
+  match.turnPlayerId = nextMember.id;
+  drawRandomSpells(nextTeam, 3);
+
+  await updateUI({
+    embeds: [buildTeamBattleEmbed(match, logs.join("\n"))],
+    components: buildTeamBattleComponents(match, matchId),
+  });
+  resetTeamTurnTimeout(matchId, match.message);
 }
 
 // ===== คำสั่งพิมพ์ !team / !teamduel =====
@@ -780,7 +751,12 @@ async function handleTeamInteraction(interaction) {
   }
 
   // ปุ่มใน Lobby: join / leave / cancel / start
-  if (type === "join" || type === "leave" || type === "cancel" || type === "start") {
+  if (
+    type === "join" ||
+    type === "leave" ||
+    type === "cancel" ||
+    type === "start"
+  ) {
     const lobby = teamLobbies.get(id);
     if (!lobby) {
       await interaction.message?.edit({ components: [] }).catch(() => {});
@@ -797,7 +773,7 @@ async function handleTeamInteraction(interaction) {
       interaction.user.username;
 
     if (type === "join") {
-      const targetTeam = parts[3]; // 'A' or 'B'
+      const targetTeam = parts[3];
       const inA = lobby.teamA.some((m) => m.id === userId);
       const inB = lobby.teamB.some((m) => m.id === userId);
       const alreadyInThisLobby = inA || inB;
@@ -827,7 +803,6 @@ async function handleTeamInteraction(interaction) {
         });
       }
 
-      // ย้ายทีมหรือเข้าใหม่
       lobby.teamA = lobby.teamA.filter((m) => m.id !== userId);
       lobby.teamB = lobby.teamB.filter((m) => m.id !== userId);
       if (targetTeam === "A") {
@@ -911,29 +886,24 @@ async function handleTeamInteraction(interaction) {
       if (lobby.timer) clearTimeout(lobby.timer);
       teamLobbies.delete(id);
 
-      const teamA = lobby.teamA.map((m) => createPlayer(m.id, m.name));
-      const teamB = lobby.teamB.map((m) => createPlayer(m.id, m.name));
+      const teamA = createTeamEntity("A", lobby.teamA);
+      const teamB = createTeamEntity("B", lobby.teamB);
       const firstTeamKey = Math.random() < 0.5 ? "A" : "B";
+      const firstTeam = firstTeamKey === "A" ? teamA : teamB;
+      const firstMember = pickNextMember(firstTeam);
+      drawRandomSpells(firstTeam, 3);
 
       const match = {
         teamA,
         teamB,
         activeTeamKey: firstTeamKey,
-        idxA: 0,
-        idxB: 0,
-        turnPlayerId: null,
-        targetId: null,
+        turnPlayerId: firstMember.id,
         round: 1,
         turnTimer: null,
         turnToken: 0,
         busy: false,
         message: interaction.message,
       };
-
-      const firstPlayer = pickNextTeamMember(match, firstTeamKey);
-      match.turnPlayerId = firstPlayer.id;
-      match.targetId = pickDefaultTarget(match, firstTeamKey);
-      drawRandomSpells(firstPlayer, 3);
 
       activeTeamBattles.set(id, match);
 
@@ -942,7 +912,7 @@ async function handleTeamInteraction(interaction) {
           embeds: [
             buildTeamBattleEmbed(
               match,
-              `🎲 สุ่มได้ ${getTeamLabel(firstTeamKey)} (<@${firstPlayer.id}>) เปิดฉากก่อน!`
+              `🎲 สุ่มได้ ${getTeamLabel(firstTeamKey)} (<@${firstMember.id}>) เปิดฉากก่อน!`
             ),
           ],
           components: buildTeamBattleComponents(match, id),
@@ -956,7 +926,7 @@ async function handleTeamInteraction(interaction) {
     }
   }
 
-  // ปุ่มในสนามแข่งทีม: target / item / scroll / act
+  // ปุ่มในสนามแข่งทีม: item / scroll / act
   const match = activeTeamBattles.get(id);
   if (!match) {
     await interaction.message?.edit({ components: [] }).catch(() => {});
@@ -980,51 +950,15 @@ async function handleTeamInteraction(interaction) {
     });
   }
 
-  const attacker = findPlayerInMatch(match, match.turnPlayerId);
-  const defender = findPlayerInMatch(match, match.targetId);
+  const attackerTeam = match.activeTeamKey === "A" ? match.teamA : match.teamB;
+  const defenderTeam = match.activeTeamKey === "A" ? match.teamB : match.teamA;
+  const activeMember = getActiveMember(match);
 
-  // สลับเป้าหมาย (ฟรี ไม่เสียเทิร์น + รีเซ็ตเวลา 6 วิ)
-  if (type === "target") {
-    const enemyTeam = match.activeTeamKey === "A" ? match.teamB : match.teamA;
-    const aliveEnemies = getAliveMembers(enemyTeam);
-    if (aliveEnemies.length < 2) {
-      return interaction.reply({
-        content: "เหลือศัตรูคนเดียวแล้ว ไม่ต้องสลับเป้าเพื่อน",
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    if (match.turnTimer) clearTimeout(match.turnTimer);
-    match.turnToken += 1;
-    match.busy = true;
-    match.message = interaction.message;
-
-    try {
-      const curIdx = aliveEnemies.findIndex((e) => e.id === match.targetId);
-      const nextEnemy = aliveEnemies[(curIdx + 1) % aliveEnemies.length];
-      match.targetId = nextEnemy.id;
-
-      await interaction.update({
-        embeds: [
-          buildTeamBattleEmbed(
-            match,
-            `🎯 <@${attacker.id}> เล็งเป้าเปลี่ยนไปที่ **${nextEnemy.name}**!`
-          ),
-        ],
-        components: buildTeamBattleComponents(match, id),
-      });
-      resetTeamTurnTimeout(id, interaction.message);
-    } finally {
-      if (activeTeamBattles.has(id)) match.busy = false;
-    }
-    return true;
-  }
-
-  // กดใช้น้ำยา (ฟรี ไม่เสียเทิร์น)
+  // กดใช้น้ำยาจากกระเป๋าของคนถึงตา -> เติมให้ทีม (ไม่เสียเทิร์น)
   if (type === "item") {
     const itemKey = parts[3];
     const economy = loadEconomy();
-    const user = getEconomyUser(economy, attacker.id);
+    const user = getEconomyUser(economy, activeMember.id);
     if (!user.inventory[itemKey] || user.inventory[itemKey] <= 0) {
       return interaction.reply({
         content: "ไม่มีไอเทมนี้ในกระเป๋าแล้วเพื่อน",
@@ -1034,32 +968,35 @@ async function handleTeamInteraction(interaction) {
 
     let log = "";
     if (itemKey === "pepperup") {
-      if (attacker.stamina >= attacker.maxStamina) {
+      if (attackerTeam.stamina >= attackerTeam.maxStamina) {
         return interaction.reply({
-          content: `แรงเต็มเพดาน (${attacker.maxStamina}) แล้ว จะกินเปลืองทำไม`,
+          content: `แรงทีมเต็มเพดาน (${attackerTeam.maxStamina}) แล้ว จะกินเปลืองทำไม`,
           flags: MessageFlags.Ephemeral,
         });
       }
-      attacker.stamina = Math.min(attacker.maxStamina, attacker.stamina + 40);
-      log = `🧪 <@${attacker.id}> ดื่ม **น้ำยาชูกำลัง** ฟื้นแรง **+40**! *(ร่ายคาถาต่อได้เลย)*`;
+      attackerTeam.stamina = Math.min(
+        attackerTeam.maxStamina,
+        attackerTeam.stamina + 40
+      );
+      log = `🧪 <@${activeMember.id}> ใช้ **น้ำยาชูกำลัง** เติมแรงทีม **+40**!`;
     } else if (itemKey === "episkey_kit") {
-      if (attacker.hp >= 100) {
+      if (attackerTeam.hp >= attackerTeam.maxHp) {
         return interaction.reply({
-          content: "เลือดเต็ม 100 แล้วเพื่อน เก็บไว้กินตอนใกล้ตุยเหอะ",
+          content: `เลือดทีมเต็ม ${attackerTeam.maxHp} แล้วเพื่อน เก็บไว้กินตอนใกล้ตุยเหอะ`,
           flags: MessageFlags.Ephemeral,
         });
       }
-      attacker.hp = Math.min(100, attacker.hp + 30);
-      log = `💚 <@${attacker.id}> ดื่ม **น้ำยาฟื้นฟู** ฟื้นเลือด **+30**! *(ร่ายคาถาต่อได้เลย)*`;
+      attackerTeam.hp = Math.min(attackerTeam.maxHp, attackerTeam.hp + 30);
+      log = `💚 <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟู** ฮีลเลือดทีม **+30**!`;
     } else if (itemKey === "felix_felicis") {
-      if (attacker.luckyCrit) {
+      if (attackerTeam.luckyCrit) {
         return interaction.reply({
           content: "บัฟนำโชคเปิดอยู่แล้วเพื่อน กดโจมตีได้เลย!",
           flags: MessageFlags.Ephemeral,
         });
       }
-      attacker.luckyCrit = true;
-      log = `🍀 <@${attacker.id}> ดื่ม **น้ำยานำโชค** โจมตีครั้งถัดไป **คริติคอล 100%**! *(ร่ายคาถาต่อได้เลย)*`;
+      attackerTeam.luckyCrit = true;
+      log = `🍀 <@${activeMember.id}> ใช้ **น้ำยานำโชค** โจมตีครั้งถัดไป **คริติคอล 100%**!`;
     } else {
       return false;
     }
@@ -1070,7 +1007,7 @@ async function handleTeamInteraction(interaction) {
     match.message = interaction.message;
 
     try {
-      attacker.missedTurns = 0;
+      attackerTeam.missedTurns = 0;
       user.inventory[itemKey] -= 1;
       if (user.inventory[itemKey] <= 0) delete user.inventory[itemKey];
       saveEconomy(economy);
@@ -1094,15 +1031,15 @@ async function handleTeamInteraction(interaction) {
     const spell = SPELLS[item.spellKey];
     if (!spell) return false;
 
-    if (attacker.stamina < spell.cost) {
+    if (attackerTeam.stamina < spell.cost) {
       return interaction.reply({
-        content: `แรงไม่พอร่ายม้วน **${spell.name}** (ต้องใช้ ${spell.cost} แรง)`,
+        content: `แรงทีมไม่พอร่ายม้วน **${spell.name}** (ต้องใช้ ${spell.cost} แรง)`,
         flags: MessageFlags.Ephemeral,
       });
     }
 
     const economy = loadEconomy();
-    const user = getEconomyUser(economy, attacker.id);
+    const user = getEconomyUser(economy, activeMember.id);
     if (!user.inventory[scrollKey] || user.inventory[scrollKey] <= 0) {
       return interaction.reply({
         content: "ไม่มีม้วนคาถานี้ในกระเป๋าแล้วเพื่อน",
@@ -1116,7 +1053,7 @@ async function handleTeamInteraction(interaction) {
     match.message = interaction.message;
 
     try {
-      attacker.missedTurns = 0;
+      attackerTeam.missedTurns = 0;
       user.inventory[scrollKey] -= 1;
       if (user.inventory[scrollKey] <= 0) delete user.inventory[scrollKey];
       saveEconomy(economy);
@@ -1125,8 +1062,8 @@ async function handleTeamInteraction(interaction) {
         (payload) => interaction.update(payload),
         id,
         match,
-        attacker,
-        defender,
+        attackerTeam,
+        defenderTeam,
         item.spellKey,
         spell,
         { fromScroll: true }
@@ -1145,41 +1082,33 @@ async function handleTeamInteraction(interaction) {
       if (match.turnTimer) clearTimeout(match.turnTimer);
       match.turnToken += 1;
       match.busy = true;
-      match.message = interaction.message;
-
-      try {
-        attacker.hp = 0;
-        const logs = [`🏳️ <@${attacker.id}> กดยอมแพ้ออกจากการประลอง!`];
-        await advanceToNextTeamTurn(
-          (payload) => interaction.update(payload),
-          id,
-          match,
-          logs
-        );
-      } finally {
-        if (activeTeamBattles.has(id)) match.busy = false;
-      }
+      await finishTeamMatch(
+        (payload) => interaction.update(payload),
+        id,
+        defenderTeam.key,
+        `🏳️ <@${activeMember.id}> กดยอมแพ้แทน ${attackerTeam.displayTag}!`
+      );
       return true;
     }
 
     const spell = SPELLS[action];
     if (!spell) return false;
 
-    if (action !== "protego" && !attacker.hand.includes(action)) {
+    if (action !== "protego" && !attackerTeam.hand.includes(action)) {
       return interaction.reply({
         content: "คาถานี้ไม่ได้อยู่ในมือเทิร์นนี้เพื่อน",
         flags: MessageFlags.Ephemeral,
       });
     }
-    if (spell.cost > 0 && attacker.stamina < spell.cost) {
+    if (spell.cost > 0 && attackerTeam.stamina < spell.cost) {
       return interaction.reply({
-        content: "แรงไม่พอแล้ว กด เกราะเวท (+25) ฟื้นแรงก่อนดิ๊",
+        content: "แรงทีมไม่พอแล้ว กด เกราะเวท (+25) ฟื้นแรงก่อนดิ๊",
         flags: MessageFlags.Ephemeral,
       });
     }
-    if (typeof spell.limit === "number" && attacker.usesLeft[action] <= 0) {
+    if (typeof spell.limit === "number" && attackerTeam.usesLeft[action] <= 0) {
       return interaction.reply({
-        content: "คาถานี้ใช้ครบโควตาของแมตช์นี้แล้วเพื่อน",
+        content: "คาถานี้ทีมใช้ครบโควตาของแมตช์นี้แล้วเพื่อน",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -1190,13 +1119,13 @@ async function handleTeamInteraction(interaction) {
     match.message = interaction.message;
 
     try {
-      attacker.missedTurns = 0;
+      attackerTeam.missedTurns = 0;
       await resolveTeamTurn(
         (payload) => interaction.update(payload),
         id,
         match,
-        attacker,
-        defender,
+        attackerTeam,
+        defenderTeam,
         action,
         spell
       );
