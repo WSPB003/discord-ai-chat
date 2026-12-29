@@ -61,10 +61,14 @@ const {
 } = require("./casino");
 const {
   isMineCommand,
+  isUpgradeCommand,
   buildMinePanelPayload,
+  buildUpgradeShopPanelPayload,
   handleMineCommand,
+  handleUpgradeCommand,
   handleMineInteraction,
   setOnMiningPublicEvent,
+  setOnUpgradePublicEvent,
 } = require("./mining");
 const {
   isJailCommand,
@@ -688,6 +692,17 @@ setOnMiningPublicEvent((channelId) => {
   if (channelId && channelId !== mineChannelId) return;
   scheduleStickyPanel("mine", mineChannelId, () => buildMinePanelPayload(), 1800);
 });
+setOnUpgradePublicEvent((channelId) => {
+  const upgradeChannelId = process.env.UPGRADE_CHANNEL_ID?.trim();
+  if (!upgradeChannelId) return;
+  if (channelId && channelId !== upgradeChannelId) return;
+  scheduleStickyPanel(
+    "upgrade",
+    upgradeChannelId,
+    () => buildUpgradeShopPanelPayload(),
+    1800
+  );
+});
 setOnJailPublicEvent((channelId) => {
   const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
   if (!jailChannelId) return;
@@ -720,6 +735,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
   const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
   const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
+  const upgradeChannelId = process.env.UPGRADE_CHANNEL_ID?.trim();
   const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
   const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
   await syncPanelMessage(
@@ -774,6 +790,14 @@ client.once(Events.ClientReady, async (readyClient) => {
       buildMinePanelPayload()
     );
   }
+  if (upgradeChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      upgradeChannelId,
+      "upgrade",
+      buildUpgradeShopPanelPayload()
+    );
+  }
   if (heistChannelId) {
     await syncPanelMessage(
       readyClient,
@@ -803,6 +827,7 @@ client.on(Events.MessageCreate, async (message) => {
   const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
   const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
   const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
+  const upgradeChannelId = process.env.UPGRADE_CHANNEL_ID?.trim();
   const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
   const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
 
@@ -878,6 +903,16 @@ client.on(Events.MessageCreate, async (message) => {
       );
       return;
     }
+    if (upgradeChannelId && message.channelId === upgradeChannelId) {
+      await syncPanelMessage(
+        client,
+        upgradeChannelId,
+        "upgrade",
+        buildUpgradeShopPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
     if (heistChannelId && message.channelId === heistChannelId) {
       await syncPanelMessage(
         client,
@@ -910,6 +945,7 @@ client.on(Events.MessageCreate, async (message) => {
       isWorkCommand(message.content) ||
       isCasinoCommand(message.content) ||
       isMineCommand(message.content) ||
+      isUpgradeCommand(message.content) ||
       isHeistCommand(message.content))
   ) {
     if (getJailStatus(message.author.id).jailed) {
@@ -1002,6 +1038,13 @@ client.on(Events.MessageCreate, async (message) => {
       );
     } else if (mineChannelId && message.channelId === mineChannelId) {
       scheduleStickyPanel("mine", mineChannelId, () => buildMinePanelPayload(), 1800);
+    } else if (upgradeChannelId && message.channelId === upgradeChannelId) {
+      scheduleStickyPanel(
+        "upgrade",
+        upgradeChannelId,
+        () => buildUpgradeShopPanelPayload(),
+        1800
+      );
     } else if (heistChannelId && message.channelId === heistChannelId) {
       scheduleStickyPanel(
         "heist",
@@ -1077,7 +1120,40 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // จัดการระบบเหมืองขุดแร่ & ตีบวกไม้กายสิทธิ์ (!mine / !ขุดแร่ / !ตีบวก) แยกห้องตาม MINE_CHANNEL_ID
+  // จัดการร้านค้าอัปเกรด & แท่นตีบวก (!upgrade / !ตีบวก / !อัปเกรด) แยกห้องตาม UPGRADE_CHANNEL_ID
+  if (isUpgradeCommand(message.content)) {
+    const activeUpgradeChannelId = upgradeChannelId || mineChannelId;
+    if (activeUpgradeChannelId && message.channelId !== activeUpgradeChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId ||
+        message.channelId === vaultChannelId ||
+        message.channelId === workChannelId ||
+        message.channelId === casinoChannelId ||
+        message.channelId === mineChannelId ||
+        message.channelId === heistChannelId ||
+        message.channelId === jailChannelId
+      ) {
+        await message.reply({
+          content: `จะตีบวกไม้หรืออัปเกรดที่ขุดไปห้อง <#${activeUpgradeChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleUpgradeCommand(message).catch((err) => {
+      console.error("[Upgrade Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
+
+  // จัดการระบบเหมืองขุดแร่ (!mine / !ขุดแร่) แยกห้องตาม MINE_CHANNEL_ID
   if (isMineCommand(message.content)) {
     if (mineChannelId && message.channelId !== mineChannelId) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
@@ -1253,6 +1329,7 @@ client.on(Events.MessageCreate, async (message) => {
     (workChannelId && message.channelId === workChannelId) ||
     (casinoChannelId && message.channelId === casinoChannelId) ||
     (mineChannelId && message.channelId === mineChannelId) ||
+    (upgradeChannelId && message.channelId === upgradeChannelId) ||
     (heistChannelId && message.channelId === heistChannelId) ||
     (jailChannelId && message.channelId === jailChannelId)
   ) {

@@ -25,11 +25,22 @@ const TRAINING_WAND_KEY = "wand_training";
 const ASSETS_DIR = path.join(__dirname, "assets");
 const MINE_BANNER_FILE = path.join(ASSETS_DIR, "mine-banner.png");
 const MINE_BANNER_NAME = "mine-banner.png";
+const UPGRADE_BANNER_FILE = path.join(ASSETS_DIR, "upgrade-banner.png");
+const UPGRADE_BANNER_NAME = "upgrade-banner.png";
 
 let onMiningPublicEvent = null;
+let onUpgradePublicEvent = null;
 
 function setOnMiningPublicEvent(cb) {
   onMiningPublicEvent = typeof cb === "function" ? cb : null;
+}
+
+function setOnUpgradePublicEvent(cb) {
+  onUpgradePublicEvent = typeof cb === "function" ? cb : null;
+}
+
+function getUpgradeChannelId() {
+  return process.env.UPGRADE_CHANNEL_ID?.trim() || "";
 }
 
 // ===== อัญมณี 5 ระดับ =====
@@ -206,6 +217,16 @@ function buildMineBannerAttachment() {
   };
 }
 
+function buildUpgradeBannerAttachment() {
+  if (!fs.existsSync(UPGRADE_BANNER_FILE)) return null;
+  return {
+    attachment: new AttachmentBuilder(UPGRADE_BANNER_FILE, {
+      name: UPGRADE_BANNER_NAME,
+    }),
+    url: `attachment://${UPGRADE_BANNER_NAME}`,
+  };
+}
+
 // ===== Shared Wand Upgrade Helpers (ใช้ร่วมกันทั้ง pvp.js, teamPvp.js, vault.js, mining.js) =====
 function getWandUpgradeLevel(economyUser, wandKey) {
   const effectiveKey = wandKey || TRAINING_WAND_KEY;
@@ -244,13 +265,17 @@ function getWandEffectiveInfo(economyUser, wandKey) {
 
 function isMineCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
+  return cmd === "!mine" || cmd === "!ขุด" || cmd === "!ขุดแร่" || cmd === "!เหมือง";
+}
+
+function isUpgradeCommand(content = "") {
+  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
   return (
-    cmd === "!mine" ||
-    cmd === "!ขุด" ||
-    cmd === "!ขุดแร่" ||
-    cmd === "!เหมือง" ||
     cmd === "!upgrade" ||
-    cmd === "!ตีบวก"
+    cmd === "!ตีบวก" ||
+    cmd === "!อัปเกรด" ||
+    cmd === "!อัพเกรด" ||
+    cmd === "!forge"
   );
 }
 
@@ -313,14 +338,17 @@ function getUserOwnedWands(user) {
 // ===== แผงหลักห้อง #เหมืองแร่ =====
 function buildMinePanelPayload() {
   const banner = buildMineBannerAttachment();
+  const upgChId = getUpgradeChannelId();
+  const upgradeWhere = upgChId
+    ? `ห้อง <#${upgChId}>`
+    : "ปุ่ม **🛠️ ร้านค้าอัปเกรด**";
 
   const embed = new EmbedBuilder()
     .setTitle("⛏️ เหมืองคริสตัลต้องห้าม | Forbidden Crystal Mine")
     .setDescription(
-      "ขุดหาอัญมณีเวทมนตร์เพื่อนำไป **💰 ขายแลกเหรียญ Galleons** หรือ **✨ ตีบวกไม้กายสิทธิ์ (`+1` ถึง `+5`)** เพิ่มพลังในลานประลอง!\n\n" +
-        "⚠️ **เงื่อนไขเข้าเหมือง:** ต้องซื้อ **ที่ขุดแร่ (อีเต้อ)** ก่อนเริ่มขุด *(เริ่มต้นเพียง `200 G` ที่ปุ่ม **🛠️ ซื้อ/อัปเกรดที่ขุด**)*\n" +
-        "• 🪨 ควอตซ์ (`25 G`) • 🟢 มรกต (`60 G`) • 🔵 ไพลิน (`140 G`) • 🟣 อเมทิสต์ (`320 G`) • 🔴 ทับทิม (`800 G`)\n" +
-        "• ✨ ตีบวกไม้กายสิทธิ์สูงสุด **`+5`** *(ดาเมจสูงสุด `+12` + แรงเริ่มต้น `+5` • ตีพลาดไม้ไม่แตก/ไม่ลดขั้น!)*\n\n" +
+      `ขุดหาอัญมณีเวทมนตร์เพื่อนำไป **💰 ขายแลกเหรียญ Galleons** หรือเอาไปตีบวกไม้กายสิทธิ์ที่${upgradeWhere}!\n\n` +
+        `⚠️ **เงื่อนไขเข้าเหมือง:** ต้องซื้อ **ที่ขุดแร่ (อีเต้อ)** ก่อนเริ่มขุด *(เริ่มต้น \`200 G\` ซื้อได้ที่${upgradeWhere})*\n` +
+        "• 🪨 ควอตซ์ (`25 G`) • 🟢 มรกต (`60 G`) • 🔵 ไพลิน (`140 G`) • 🟣 อเมทิสต์ (`320 G`) • 🔴 ทับทิม (`800 G`)\n\n" +
         "⏱️ *คูลดาวน์ขุดแร่ **10 วินาที/รอบ** • อีเต้อยิ่งดี ยิ่งขุดได้เยอะและมีโอกาสเจอแร่ตำนานสูงขึ้น!*"
     )
     .setColor(0x1abc9c);
@@ -341,26 +369,93 @@ function buildMinePanelPayload() {
       .setEmoji("💰")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
+      .setCustomId("mine:bag")
+      .setLabel("กระเป๋าอัญมณี")
+      .setEmoji("💎")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  // ถ้ายังไม่ได้ตั้ง UPGRADE_CHANNEL_ID แยกห้อง ให้ยังคงปุ่มตีบวกและซื้อที่ขุดไว้ในห้องเหมือง
+  if (!upgChId) {
+    row1.addComponents(
+      new ButtonBuilder()
+        .setCustomId("mine:upgrade_menu")
+        .setLabel("ตีบวกไม้กายสิทธิ์")
+        .setEmoji("✨")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId("mine:pickaxe_menu")
+        .setLabel("ซื้อ/อัปเกรดที่ขุด")
+        .setEmoji("🛠️")
+        .setStyle(ButtonStyle.Secondary)
+    );
+  }
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("vault:menu:open")
+      .setLabel("คลังเก็บของ")
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("bank:menu:bal")
+      .setLabel("เช็กบัญชีธนาคาร")
+      .setEmoji("🏦")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return {
+    embeds: [embed],
+    components: [row1, row2],
+    files: banner ? [banner.attachment] : [],
+  };
+}
+
+// ===== แผงหลักห้อง #ร้านค้าอัปเกรด (UPGRADE_CHANNEL_ID) =====
+function buildUpgradeShopPanelPayload() {
+  const banner = buildUpgradeBannerAttachment();
+
+  const embed = new EmbedBuilder()
+    .setTitle("⚒️ ร้านค้าอัปเกรด & แท่นตีบวกฮอกวอตส์ | Hogwarts Upgrade Forge")
+    .setDescription(
+      "ศูนย์รวมอัปเกรดอุปกรณ์พ่อมดแม่มด — ซื้อ/อัปเกรด **🛠️ ที่ขุดแร่** และ **✨ ตีบวกไม้กายสิทธิ์ (`+1` ถึง `+5`)** ที่นี่ที่เดียว!\n\n" +
+        "**✨ ตีบวกไม้กายสิทธิ์ (ใช้อัญมณีจากเหมือง + ค่าช่าง — พลาดไม้ไม่แตก/ไม่ลดขั้น!):**\n" +
+        "• `+1` (100%): 🪨 ควอตซ์×3 + `100 G` ➜ ดาเมจ **+2**\n" +
+        "• `+2` (85%): 🟢 มรกต×3 + `200 G` ➜ ดาเมจ **+4**\n" +
+        "• `+3` (70%): 🔵 ไพลิน×3 + `400 G` ➜ ดาเมจ **+6**\n" +
+        "• `+4` (50%): 🟣 อเมทิสต์×2 + 🔵 ไพลิน×2 + `700 G` ➜ ดาเมจ **+9**\n" +
+        "• `+5` (35% MAX): 🔴 ทับทิม×2 + 🟣 อเมทิสต์×2 + `1,200 G` ➜ ดาเมจ **+12** + แรงเริ่ม **+5**\n\n" +
+        "**🛠️ ซื้อ & อัปเกรดที่ขุดแร่ (4 ระดับ):**\n" +
+        "• 🪵 ไม้ (`200 G`) → ⛏️ เหล็ก (`600 G`) → 🥈 เงิน (`1,500 G`) → 👑 ก็อบลิน (`3,500 G`)"
+    )
+    .setColor(0x9b59b6);
+
+  if (banner) {
+    embed.setImage(banner.url);
+  }
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
       .setCustomId("mine:upgrade_menu")
       .setLabel("ตีบวกไม้กายสิทธิ์")
       .setEmoji("✨")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId("mine:pickaxe_menu")
-      .setLabel("ซื้อ/อัปเกรดที่ขุด")
+      .setLabel("ซื้อ / อัปเกรดที่ขุดแร่")
       .setEmoji("🛠️")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("mine:bag")
+      .setLabel("ดูอัญมณีที่มี")
+      .setEmoji("💎")
       .setStyle(ButtonStyle.Secondary)
   );
 
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId("mine:bag")
-      .setLabel("กระเป๋าอัญมณี")
-      .setEmoji("💎")
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
       .setCustomId("vault:menu:open")
-      .setLabel("คลังเก็บของ")
+      .setLabel("คลังเก็บของ / สลับไม้")
       .setEmoji("📦")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
@@ -691,9 +786,13 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
   return { embeds: [embed], components };
 }
 
-// ===== คำสั่งพิมพ์ !mine / !ขุดแร่ / !ตีบวก =====
+// ===== คำสั่งพิมพ์ !mine / !ขุดแร่ และ !upgrade / !ตีบวก =====
 async function handleMineCommand(message) {
   return message.reply(buildMinePanelPayload());
+}
+
+async function handleUpgradeCommand(message) {
+  return message.reply(buildUpgradeShopPanelPayload());
 }
 
 // ===== จัดการปุ่มกด & เมนูทั้งหมดของระบบขุดแร่ & ตีบวกไม้ =====
@@ -834,10 +933,12 @@ async function handleMineInteraction(interaction) {
     const currentPick = mUser.pickaxe ? PICKAXES[mUser.pickaxe] : null;
 
     if (!currentPick) {
+      const upgChId = getUpgradeChannelId();
+      const whereHint = upgChId ? ` *(หรือไปที่ห้อง <#${upgChId}>)*` : "";
       await respondEphemeralOrUpdate(
         buildPickaxeShopView(
           userId,
-          "⚠️ **ยังไม่มีที่ขุดแร่เพื่อน!** ซื้อที่ขุดก่อนถึงจะลงเหมืองได้ *(เริ่มต้นแค่ **200 G** เอง!)*"
+          `⚠️ **ยังไม่มีที่ขุดแร่เพื่อน!** ซื้อที่ขุดก่อนถึงจะลงเหมืองได้ *(เริ่มต้นแค่ **200 G** กดซื้อด้านล่างได้เลย${whereHint}!)*`
         )
       );
       return true;
@@ -1037,6 +1138,7 @@ async function handleMineInteraction(interaction) {
           `✨🔥 **ตีบวกติดระดับเทพ!!** <@${userId}> อัปเกรด **${updatedInfo.displayName}** สำเร็จ! *(ดาเมจรวม +${updatedInfo.totalDmg}${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม +${updatedInfo.bonusStamina}` : ""})*`
         )
         .catch(() => {});
+      if (onUpgradePublicEvent) onUpgradePublicEvent(interaction.channelId);
       if (onMiningPublicEvent) onMiningPublicEvent(interaction.channelId);
     }
     return true;
@@ -1058,8 +1160,12 @@ module.exports = {
   getWandUpgradeBonus,
   getWandEffectiveInfo,
   isMineCommand,
+  isUpgradeCommand,
   buildMinePanelPayload,
+  buildUpgradeShopPanelPayload,
   handleMineCommand,
+  handleUpgradeCommand,
   handleMineInteraction,
   setOnMiningPublicEvent,
+  setOnUpgradePublicEvent,
 };
