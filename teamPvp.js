@@ -6,6 +6,7 @@ const {
   MessageFlags,
 } = require("discord.js");
 const { SHOP_ITEMS } = require("./shop");
+const { sendToHospital, getHospitalChannelId } = require("./hospital");
 const { addMoney, removeMoney } = require("./bank");
 const {
   loadPvpStats,
@@ -566,6 +567,7 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
   const match = activeTeamBattles.get(matchId);
   if (!match) return;
   const channelId = match.message?.channelId || null;
+  const discordClient = match.message?.client || null;
   const { mode } = match;
 
   const winners =
@@ -580,6 +582,22 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
 
   endTeamBattle(matchId);
 
+  const isBig5v5 = (mode.maxPerTeam || 3) >= 5;
+  const healMinutes = isBig5v5 ? 5 : 4;
+  const healCost = isBig5v5 ? 150 : 100;
+  await sendToHospital(
+    discordClient,
+    losers.map((m) => m.id),
+    {
+      minutes: healMinutes,
+      healCost,
+      reason: `พ่ายแพ้ศึกแข่งทีม (${mode.label || "PvP ทีม"}) ให้กับ ${getTeamLabel(winningTeamKey)}`,
+    }
+  );
+
+  const hospChId = getHospitalChannelId();
+  const hospWhere = hospChId ? `<#${hospChId}>` : "ห้องพยาบาล";
+
   await updateUI({
     embeds: [
       new EmbedBuilder()
@@ -587,7 +605,8 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
         .setDescription(
           `${summaryLog}\n\n` +
             `💰 **ฝั่งชนะ (+${mode.winReward} G/คน):**\n${winnerSummaries.join("\n")}\n\n` +
-            `💸 **ฝั่งแพ้ (-${mode.losePenalty} G/คน):**\n${loserSummaries.join("\n")}`
+            `💸 **ฝั่งแพ้ (-${mode.losePenalty} G/คน):**\n${loserSummaries.join("\n")}\n\n` +
+            `🚑 **ฝั่งแพ้บาดเจ็บยกทีม!** ถูกหามส่ง${hospWhere} พักฟื้น **${healMinutes} นาที** *(รักษาด่วน ${healCost} G/คน หรือใช้ 🧪 น้ำยาฟื้นฟูฟรี!)*`
         )
         .setColor(winningTeamKey === "A" ? 0xe74c3c : 0x3498db),
     ],

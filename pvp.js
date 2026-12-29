@@ -8,6 +8,7 @@ const {
 } = require("discord.js");
 const { SHOP_ITEMS } = require("./shop");
 const { getWandEffectiveInfo } = require("./mining");
+const { sendToHospital, getHospitalChannelId } = require("./hospital");
 const { MAX_LOAN, getMaxStamina, addMoney, removeMoney } = require("./bank");
 const {
   loadPvpStats,
@@ -853,8 +854,21 @@ function resetPendingTimeout(duelId, msg) {
 async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
   const duel = activeDuels.get(duelId);
   const channelId = duel?.message?.channelId || null;
+  const discordClient = duel?.message?.client || null;
   const result = recordDuelResult(winner.id, loser.id);
   endDuel(duelId);
+
+  const healMinutes = 3;
+  const healCost = 80;
+  await sendToHospital(discordClient, [loser.id], {
+    minutes: healMinutes,
+    healCost,
+    reason: `พ่ายแพ้การประลองเวท 1v1 ให้กับ ${winner.name}`,
+  });
+
+  const hospChId = getHospitalChannelId();
+  const hospWhere = hospChId ? `<#${hospChId}>` : "ห้องพยาบาล";
+
   await updateUI({
     embeds: [
       new EmbedBuilder()
@@ -863,6 +877,7 @@ async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
           `${summaryLog}\n\n` +
             `💰 ผู้ชนะ <@${winner.id}> รับรางวัล: **+${WIN_REWARD} G** (ยอดรวม **${result.winner.galleons} G**)\n` +
             `💸 ผู้แพ้ <@${loser.id}> เสียเงิน: **-${result.loser.lostGalleons} G** (คงเหลือ **${result.loser.galleons} G**)\n` +
+            `🚑 <@${loser.id}> บาดเจ็บหนัก ถูกหามส่ง${hospWhere} พักฟื้น **${healMinutes} นาที** *(รักษาด่วน ${healCost} G หรือใช้ 🧪 น้ำยาฟื้นฟูฟรี!)*\n` +
             `📊 สถิติผู้ชนะ: ชนะ **${result.winner.wins}** | แพ้ **${result.winner.losses}** | 🔥 Streak: **${result.winner.streak}**`
         )
         .setColor(0xf1c40f),
