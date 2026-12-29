@@ -18,7 +18,8 @@ const {
 } = require("./storage");
 
 const PENDING_TIMEOUT_MS = 60_000;
-const TURN_TIMEOUT_MS = 180_000; // 3 นาทีถ้าไม่เดินเทิร์นจะจบแมตช์กันผู้เล่นค้างในระบบ
+const TURN_TIMEOUT_MS = 6_000; // 6 วินาทีถ้าไม่กดระบบจะเลือกคาถาให้เอง
+const MAX_MISSED_TURNS = 2; // ไม่กดครบ 2 ตา ตัดสินให้คนเลือดเยอะกว่าชนะทันที
 const WIN_REWARD = 200;
 
 const activeDuels = new Map();
@@ -292,6 +293,7 @@ function createPlayer(id, name) {
     weaken: 0,
     stun: 0,
     confuse: 0,
+    missedTurns: 0,
     hand: [],
     usesLeft: {
       episkey: 2,
@@ -312,6 +314,7 @@ function formatStatuses(p) {
   if (p.weaken > 0) tags.push(`⚡ อ่อนแรง(${p.weaken})`);
   if (p.stun > 0) tags.push("🧊 แข็งค้าง");
   if (p.confuse > 0) tags.push("🌀 สับสน");
+  if (p.missedTurns > 0) tags.push(`⏱️ ไม่กด(${p.missedTurns}/${MAX_MISSED_TURNS})`);
   return tags.length > 0 ? ` • ${tags.join(" ")}` : "";
 }
 
@@ -348,7 +351,7 @@ function buildDuelEmbed(duel, lastLog = "เริ่มการประลอ
   return new EmbedBuilder()
     .setTitle(`⚡ ลานประลองเวท — เทิร์นที่ ${round}`)
     .setDescription(
-      `**ตาของ:** <@${current.id}> *(สุ่มคาถาขึ้นมือ 3 ใบ กดปุ่มด้านล่างเพื่อร่าย)*\n\n${lastLog}`
+      `**ตาของ:** <@${current.id}> • ⏱️ มีเวลาเลือก **${TURN_TIMEOUT_MS / 1000} วินาที** *(ไม่กดสุ่มออกท่าให้ / ไม่กด ${MAX_MISSED_TURNS} ตาติด ตัดสินจากเลือดทันที)*\n\n${lastLog}`
     )
     .addFields(
       {
@@ -561,29 +564,113 @@ function endDuel(duelId) {
   activeDuels.delete(duelId);
 }
 
+function pickAutoSpell(player) {
+  const playable = player.hand.filter((key) => {
+    const spell = SPELLS[key];
+    if (!spell) return false;
+    if (spell.cost > 0 && player.stamina < spell.cost) return false;
+    if (typeof spell.limit === "number" && player.usesLeft[key] <= 0) {
+      return false;
+    }
+    return true;
+  });
+
+  if (playable.length > 0) {
+    return playable[randInt(0, playable.length - 1)];
+  }
+  return "protego";
+}
+
 function resetTurnTimeout(duelId, msg) {
   const duel = activeDuels.get(duelId);
   if (!duel) return;
   if (duel.turnTimer) clearTimeout(duel.turnTimer);
 
+  duel.turnToken = (duel.turnToken || 0) + 1;
+  duel.message = msg;
+  const expectedToken = duel.turnToken;
+
   duel.turnTimer = setTimeout(async () => {
     const currentDuel = activeDuels.get(duelId);
-    if (!currentDuel) return;
-    const afkId = currentDuel.turn;
-    endDuel(duelId);
+    if (
+      !currentDuel ||
+      currentDuel.busy ||
+      currentDuel.turnToken !== expectedToken
+    ) {
+      return;
+    }
+
+    currentDuel.busy = true;
     try {
-      await msg.edit({
-        embeds: [
-          new EmbedBuilder()
-            .setTitle("⌛ หมดเวลาเดินเทิร์น!")
-            .setDescription(
-              `ยกเลิกแมตช์แล้ว เพราะ <@${afkId}> หายเงียบเกิน 3 นาที (สงสัยหนีไปนอน)`
-            )
-            .setColor(0x95a5a6),
-        ],
-        components: [],
-      });
-    } catch {}
+      const attacker =
+        currentDuel.turn === currentDuel.p1.id
+          ? currentDuel.p1
+          : currentDuel.p2;
+      const defender =
+        currentDuel.turn === currentDuel.p1.id
+          ? currentDuel.p2
+          : currentDuel.p1;
+
+      attacker.missedTurns += 1;
+
+      // ถ้าไม่เลือกครบ 2 ตาติด -> จบแมตช์ทันที ให้คนเลือดเยอะกว่าชนะ
+      if (attacker.missedTurns >= MAX_MISSED_TURNS) {
+        let winner;
+        let loser;
+        let reason;
+
+        if (currentDuel.p1.hp > currentDuel.p2.hp) {
+          winner = currentDuel.p1;
+          loser = currentDuel.p2;
+          reason = `ตัดสินจากเลือดที่เหลือ (${winner.name} **${winner.hp} เลือด** vs ${loser.name} **${loser.hp} เลือด**)`;
+        } else if (currentDuel.p2.hp > currentDuel.p1.hp) {
+          winner = currentDuel.p2;
+          loser = currentDuel.p1;
+          reason = `ตัดสินจากเลือดที่เหลือ (${winner.name} **${winner.hp} เลือด** vs ${loser.name} **${loser.hp} เลือด**)`;
+        } else {
+          winner = defender;
+          loser = attacker;
+          reason = `เลือดเท่ากัน (**${winner.hp} vs ${loser.hp}**) แต่ <@${attacker.id}> ไม่กดครบ ${MAX_MISSED_TURNS} ตา จึงให้ <@${winner.id}> ชนะ`;
+        }
+
+        const summary =
+          `⌛ <@${attacker.id}> ไม่เลือกคาถาครบ **${MAX_MISSED_TURNS} ตาติดต่อกัน!**\n` +
+          `⚖️ ${reason}`;
+
+        await finishMatch(
+          (payload) => msg.edit(payload),
+          duelId,
+          winner,
+          loser,
+          summary
+        );
+        return;
+      }
+
+      // ถ้าหมดเวลา 6 วิ (ยังไม่ครบ 2 ตา) -> ระบบสุ่มเลือกคาถาที่ร่ายได้ให้แทนอัตโนมัติ
+      const autoKey = pickAutoSpell(attacker);
+      const autoSpell = SPELLS[autoKey];
+      const autoNotice =
+        `⏱️ **หมดเวลา ${TURN_TIMEOUT_MS / 1000} วิ!** ระบบสุ่มเลือก **${autoSpell.name}** แทน <@${attacker.id}> ` +
+        `*(ไม่กด ${attacker.missedTurns}/${MAX_MISSED_TURNS} ตา — พลาดอีกครั้งตัดสินแพ้ชนะจากเลือดทันที!)*`;
+
+      await resolveSpellTurn(
+        (payload) => msg.edit(payload),
+        duelId,
+        currentDuel,
+        attacker,
+        defender,
+        autoKey,
+        autoSpell,
+        { autoNotice }
+      );
+    } catch (err) {
+      console.error("[PvP Turn Timeout Error]", err.message);
+      endDuel(duelId);
+    } finally {
+      const stillActive = activeDuels.get(duelId);
+      if (stillActive) stillActive.busy = false;
+    }
   }, TURN_TIMEOUT_MS);
   duel.turnTimer.unref?.();
 }
@@ -610,10 +697,10 @@ function resetPendingTimeout(duelId, msg) {
   return timer;
 }
 
-async function finishMatch(interaction, duelId, winner, loser, summaryLog) {
+async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
   const result = recordDuelResult(winner.id, loser.id);
   endDuel(duelId);
-  await interaction.update({
+  await updateUI({
     embeds: [
       new EmbedBuilder()
         .setTitle(`🏆 จบการประลอง! ${winner.name} เป็นฝ่ายชนะ!`)
@@ -629,14 +716,14 @@ async function finishMatch(interaction, duelId, winner, loser, summaryLog) {
 }
 
 async function resolveSpellTurn(
-  interaction,
+  updateUI,
   duelId,
   duel,
   attacker,
   defender,
   action,
   spell,
-  { fromScroll = false } = {}
+  { fromScroll = false, autoNotice = "" } = {}
 ) {
   // หักหรือฟื้น Stamina (ไม่เกิน maxStamina ตามหนี้)
   if (spell.cost > 0) {
@@ -653,6 +740,7 @@ async function resolveSpellTurn(
   }
 
   const logs = [];
+  if (autoNotice) logs.push(autoNotice);
   const scrollPrefix = fromScroll ? "📜 *(ใช้ม้วนคาถา)* " : "";
 
   // เช็กสถานะสับสน
@@ -836,11 +924,11 @@ async function resolveSpellTurn(
   if (attacker.weaken > 0) attacker.weaken -= 1;
 
   if (defender.hp <= 0) {
-    await finishMatch(interaction, duelId, attacker, defender, logs.join("\n"));
+    await finishMatch(updateUI, duelId, attacker, defender, logs.join("\n"));
     return;
   }
   if (attacker.hp <= 0) {
-    await finishMatch(interaction, duelId, defender, attacker, logs.join("\n"));
+    await finishMatch(updateUI, duelId, defender, attacker, logs.join("\n"));
     return;
   }
 
@@ -862,13 +950,7 @@ async function resolveSpellTurn(
 
   if (nextPlayer.hp <= 0) {
     const winner = nextPlayer.id === attacker.id ? defender : attacker;
-    await finishMatch(
-      interaction,
-      duelId,
-      winner,
-      nextPlayer,
-      logs.join("\n")
-    );
+    await finishMatch(updateUI, duelId, winner, nextPlayer, logs.join("\n"));
     return;
   }
 
@@ -877,11 +959,11 @@ async function resolveSpellTurn(
   duel.turn = nextPlayer.id;
   drawRandomSpells(nextPlayer, 3);
 
-  await interaction.update({
+  await updateUI({
     embeds: [buildDuelEmbed(duel, logs.join("\n"))],
     components: buildDuelComponents(nextPlayer, duelId),
   });
-  resetTurnTimeout(duelId, interaction.message);
+  resetTurnTimeout(duelId, duel.message);
 }
 
 // ===== เมนูปุ่มกดประจำห้องลานประลอง =====
@@ -892,6 +974,7 @@ function buildPvpPanelPayload() {
       "กดปุ่มด้านล่างเพื่อท้าดวลหรือดูสถิติได้เลย ไม่ต้องพิมพ์คำสั่ง!\n" +
         `• ผู้ชนะได้รับเงินรางวัล **+${WIN_REWARD} G** ทุกแมตช์\n` +
         "• สุ่มคาถาขึ้นมือเทิร์นละ 3 ใบ + `เกราะเวท (+25 แรง)` + ใช้น้ำยา & ม้วนคาถาจากร้านค้าได้\n" +
+        `• ⏱️ เวลาเลือกเทิร์นละ **${TURN_TIMEOUT_MS / 1000} วินาที** (ไม่กดระบบสุ่มออกท่าให้ / ไม่กด **${MAX_MISSED_TURNS} ตาติด** ตัดสินให้คนเลือดเยอะกว่าชนะทันที!)\n` +
         "• ระวัง! ยิ่งมีหนี้ธนาคารกริงกอตส์เยอะ แรงเริ่มต้นในสนามจะยิ่งลดลง\n\n" +
         "*(ถ้าเมนูเลื่อนขึ้นไปไกล พิมพ์ `!menu` เพื่อเรียกเมนูใหม่ด้านล่างได้)*"
     )
@@ -1224,6 +1307,9 @@ async function handleDuelInteraction(interaction) {
       turn: firstPlayer.id,
       round: 1,
       turnTimer: null,
+      turnToken: 0,
+      busy: false,
+      message: interaction.message,
     };
     activeDuels.set(duelId, duel);
 
@@ -1287,6 +1373,12 @@ async function handleDuelInteraction(interaction) {
         flags: MessageFlags.Ephemeral,
       });
     }
+    if (duel.busy) {
+      return interaction.reply({
+        content: "⏳ ระบบกำลังเดินเทิร์นอยู่ รอแป๊บเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
 
     const player = duel.turn === duel.p1.id ? duel.p1 : duel.p2;
     const economy = loadEconomy();
@@ -1331,15 +1423,25 @@ async function handleDuelInteraction(interaction) {
       return false;
     }
 
-    user.inventory[itemKey] -= 1;
-    if (user.inventory[itemKey] <= 0) delete user.inventory[itemKey];
-    saveEconomy(economy);
+    if (duel.turnTimer) clearTimeout(duel.turnTimer);
+    duel.turnToken += 1;
+    duel.busy = true;
+    duel.message = interaction.message;
 
-    await interaction.update({
-      embeds: [buildDuelEmbed(duel, log)],
-      components: buildDuelComponents(player, duelId),
-    });
-    resetTurnTimeout(duelId, interaction.message);
+    try {
+      player.missedTurns = 0;
+      user.inventory[itemKey] -= 1;
+      if (user.inventory[itemKey] <= 0) delete user.inventory[itemKey];
+      saveEconomy(economy);
+
+      await interaction.update({
+        embeds: [buildDuelEmbed(duel, log)],
+        components: buildDuelComponents(player, duelId),
+      });
+      resetTurnTimeout(duelId, interaction.message);
+    } finally {
+      if (activeDuels.has(duelId)) duel.busy = false;
+    }
     return true;
   }
 
@@ -1356,6 +1458,12 @@ async function handleDuelInteraction(interaction) {
     if (interaction.user.id !== duel.turn) {
       return interaction.reply({
         content: "ใจเย็น ยังไม่ถึงเทิร์นของมึง!",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    if (duel.busy) {
+      return interaction.reply({
+        content: "⏳ ระบบกำลังเดินเทิร์นอยู่ รอแป๊บเพื่อน",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -1384,24 +1492,34 @@ async function handleDuelInteraction(interaction) {
       });
     }
 
-    user.inventory[scrollKey] -= 1;
-    if (user.inventory[scrollKey] <= 0) delete user.inventory[scrollKey];
-    saveEconomy(economy);
+    if (duel.turnTimer) clearTimeout(duel.turnTimer);
+    duel.turnToken += 1;
+    duel.busy = true;
+    duel.message = interaction.message;
 
-    await resolveSpellTurn(
-      interaction,
-      duelId,
-      duel,
-      attacker,
-      defender,
-      item.spellKey,
-      spell,
-      { fromScroll: true }
-    );
+    try {
+      attacker.missedTurns = 0;
+      user.inventory[scrollKey] -= 1;
+      if (user.inventory[scrollKey] <= 0) delete user.inventory[scrollKey];
+      saveEconomy(economy);
+
+      await resolveSpellTurn(
+        (payload) => interaction.update(payload),
+        duelId,
+        duel,
+        attacker,
+        defender,
+        item.spellKey,
+        spell,
+        { fromScroll: true }
+      );
+    } finally {
+      if (activeDuels.has(duelId)) duel.busy = false;
+    }
     return true;
   }
 
-  // กดร่ายคาถาปกติ / Protego / ยอมแพ้
+  // กดร่ายคาถาปกติ / เกราะเวท / ยอมแพ้
   if (type === "act") {
     const action = parts[3];
     const duel = activeDuels.get(duelId);
@@ -1417,13 +1535,22 @@ async function handleDuelInteraction(interaction) {
         flags: MessageFlags.Ephemeral,
       });
     }
+    if (duel.busy) {
+      return interaction.reply({
+        content: "⏳ ระบบกำลังเดินเทิร์นอยู่ รอแป๊บเพื่อน",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
 
     const attacker = duel.turn === duel.p1.id ? duel.p1 : duel.p2;
     const defender = duel.turn === duel.p1.id ? duel.p2 : duel.p1;
 
     if (action === "surrender") {
+      if (duel.turnTimer) clearTimeout(duel.turnTimer);
+      duel.turnToken += 1;
+      duel.busy = true;
       await finishMatch(
-        interaction,
+        (payload) => interaction.update(payload),
         duelId,
         defender,
         attacker,
@@ -1454,15 +1581,25 @@ async function handleDuelInteraction(interaction) {
       });
     }
 
-    await resolveSpellTurn(
-      interaction,
-      duelId,
-      duel,
-      attacker,
-      defender,
-      action,
-      spell
-    );
+    if (duel.turnTimer) clearTimeout(duel.turnTimer);
+    duel.turnToken += 1;
+    duel.busy = true;
+    duel.message = interaction.message;
+
+    try {
+      attacker.missedTurns = 0;
+      await resolveSpellTurn(
+        (payload) => interaction.update(payload),
+        duelId,
+        duel,
+        attacker,
+        defender,
+        action,
+        spell
+      );
+    } finally {
+      if (activeDuels.has(duelId)) duel.busy = false;
+    }
     return true;
   }
 
