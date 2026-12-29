@@ -19,7 +19,8 @@ const {
 const { addMoney, removeMoney } = require("./bank");
 const { SHOP_ITEMS } = require("./shop");
 
-const WORK_COOLDOWN_MS = 10 * 60 * 1000; // คูลดาวน์ 10 นาที
+const WORK_COOLDOWN_MS = 10 * 60 * 1000; // คูลดาวน์งานทั่วไป 10 นาที (แยกแต่ละงาน)
+const FOREST_COOLDOWN_MS = 60 * 60 * 1000; // คูลดาวน์ล่าสมบัติป่าต้องห้าม 1 ชั่วโมง
 const SESSION_TTL_MS = 2 * 60 * 1000; // มินิเกมหมดอายุใน 2 นาทีถ้าไม่กด
 
 const ASSETS_DIR = path.join(__dirname, "assets");
@@ -87,11 +88,14 @@ const JOBS = {
     shortTitle: "🌿 ดูแลเรือนกระจก",
     emoji: "🌿",
     style: ButtonStyle.Success,
+    cooldownMs: WORK_COOLDOWN_MS,
+    cooldownLabel: "10 นาที",
     minPay: 60,
     maxPay: 100,
     failMinPay: 55,
     failMaxPay: 70,
-    failPenalty: 0,
+    failPenaltyMin: 0,
+    failPenaltyMax: 0,
     guaranteed: true,
     xpSuccess: 30,
     xpFail: 20,
@@ -155,11 +159,14 @@ const JOBS = {
     shortTitle: "🦉 ส่งจดหมายนกฮูก",
     emoji: "🦉",
     style: ButtonStyle.Primary,
+    cooldownMs: WORK_COOLDOWN_MS,
+    cooldownLabel: "10 นาที",
     minPay: 100,
     maxPay: 160,
     failMinPay: 45,
     failMaxPay: 70,
-    failPenalty: 0,
+    failPenaltyMin: 0,
+    failPenaltyMax: 0,
     tipChance: 0.35,
     tipMin: 30,
     tipMax: 60,
@@ -225,11 +232,14 @@ const JOBS = {
     shortTitle: "🧪 ปรุงยาให้ศาสตราจารย์",
     emoji: "🧪",
     style: ButtonStyle.Primary,
+    cooldownMs: WORK_COOLDOWN_MS,
+    cooldownLabel: "10 นาที",
     minPay: 160,
     maxPay: 250,
     failMinPay: 0,
     failMaxPay: 0,
-    failPenalty: 40, // หม้อระเบิดเสียค่าหม้อนิดหน่อย
+    failPenaltyMin: 40,
+    failPenaltyMax: 40, // หม้อระเบิดเสียค่าหม้อนิดหน่อย
     xpSuccess: 48,
     xpFail: 15,
     dropChance: 0.3,
@@ -293,13 +303,19 @@ const JOBS = {
     shortTitle: "🐉 ล่าสมบัติป่าต้องห้าม",
     emoji: "🐉",
     style: ButtonStyle.Danger,
-    minPay: 180,
-    maxPay: 300,
+    cooldownMs: FOREST_COOLDOWN_MS,
+    cooldownLabel: "1 ชั่วโมง",
+    minPay: 500,
+    maxPay: 1000,
     failMinPay: 0,
     failMaxPay: 0,
-    failPenalty: 60, // พลาดในป่าต้องห้ามเสียค่ารักษา/ของหล่น
-    xpSuccess: 60,
-    xpFail: 20,
+    failPenaltyMin: 200,
+    failPenaltyMax: 500, // พลาดในป่าต้องห้ามเสีย 200-500 G
+    ambushFailChance: 0.3, // แม้ตอบถูกยังมีโอกาส 30% เจอเหตุไม่คาดฝันในป่าต้องห้าม
+    ambushFailText:
+      "เกือบคว้าสมบัติได้แล้ว! แต่ระหว่างทางกลับดันซวยเจอสัตว์วิเศษดักซุ่มโจมตี จนทำเหรียญหล่นและต้องเสียค่ารักษาตัว!",
+    xpSuccess: 75,
+    xpFail: 25,
     dropChance: 0.45,
     dropPool: [
       { kind: "shop", key: "pepperup", weight: 25 },
@@ -392,11 +408,23 @@ function grantDropItem(userId, drop) {
 
 function formatCooldownRemaining(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
+  if (hours > 0) {
+    return `${hours} ชม. ${mins} นาที`;
+  }
   return mins > 0
     ? `${mins} นาที ${secs < 10 ? "0" : ""}${secs} วิ`
     : `${secs} วินาที`;
+}
+
+function getJobCooldownRemaining(workUser, jobKey) {
+  const job = JOBS[jobKey];
+  if (!job) return 0;
+  const lastAt = Number(workUser.cooldowns?.[jobKey]) || 0;
+  const remaining = job.cooldownMs - (Date.now() - lastAt);
+  return remaining > 0 ? remaining : 0;
 }
 
 // ===== ขั้นตอนที่ 1: แผงรับงาน (Job Board Embed) =====
@@ -407,11 +435,11 @@ function buildWorkPanelPayload() {
     .setTitle("🌿 ศูนย์จัดหางานฮอกวอตส์ | Hogwarts Job Center")
     .setDescription(
       "เลือกงานที่ต้องการทำเพื่อรับเหรียญ **Galleons** และลุ้นรับไอเทมเข้า **📦 คลังเก็บของ**!\n\n" +
-        `• 🌿 **ดูแลเรือนกระจก** (\`60–100 G\` • การันตีได้เงิน 100%)\n` +
-        `• 🦉 **ส่งจดหมายนกฮูก** (\`100–160 G\` • มีลุ้นทิปพิเศษ)\n` +
-        `• 🧪 **ปรุงยาให้ศาสตราจารย์** (\`160–250 G\` • วัดดวง / พลาดเสีย \`40 G\`)\n` +
-        `• 🐉 **ล่าสมบัติป่าต้องห้าม** (\`180–300 G\` • ลุ้นไอเทมแรร์ 📦 / พลาดเสีย \`60 G\`)\n\n` +
-        "⏱️ *คูลดาวน์ 10 นาที/รอบ • ยิ่งขยันทำงาน ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
+        `• 🌿 **ดูแลเรือนกระจก** (\`60–100 G\` • การันตีได้เงิน 100% • คูลดาวน์ \`10 นาที\`)\n` +
+        `• 🦉 **ส่งจดหมายนกฮูก** (\`100–160 G\` • มีลุ้นทิปพิเศษ • คูลดาวน์ \`10 นาที\`)\n` +
+        `• 🧪 **ปรุงยาให้ศาสตราจารย์** (\`160–250 G\` • พลาดเสีย \`40 G\` • คูลดาวน์ \`10 นาที\`)\n` +
+        `• 🐉 **ล่าสมบัติป่าต้องห้าม** (\`500–1,000 G\` • ลุ้นของแรร์ 📦 / มีโอกาสเสีย \`200–500 G\` • คูลดาวน์ \`1 ชม.\`)\n\n` +
+        "⏱️ *คูลดาวน์แยกแต่ละงาน กดทำได้ครบทุกงาน! • ยิ่งขยันทำงาน ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
     )
     .setColor(0x8e44ad);
 
@@ -464,11 +492,13 @@ function buildWorkProfileEmbed(userId, displayName) {
 
   const rank = getRankForXp(u.xp);
   const nextRank = getNextRank(rank.level);
-  const diff = Date.now() - u.lastWork;
-  const cdText =
-    diff < WORK_COOLDOWN_MS
-      ? `⏳ เหลืออีก **${formatCooldownRemaining(WORK_COOLDOWN_MS - diff)}**`
-      : "✅ **พร้อมทำงานแล้ว!**";
+
+  const cdLines = Object.values(JOBS).map((job) => {
+    const rem = getJobCooldownRemaining(u, job.key);
+    return rem > 0
+      ? `• ${job.shortTitle}: ⏳ เหลือ **${formatCooldownRemaining(rem)}**`
+      : `• ${job.shortTitle}: ✅ **พร้อมทำ**`;
+  });
 
   const nextText = nextRank
     ? `อีก **${nextRank.minXp - u.xp} XP** ขึ้นระดับ **${nextRank.title}** (โบนัส +${nextRank.bonusPct}%)`
@@ -479,8 +509,8 @@ function buildWorkProfileEmbed(userId, displayName) {
     .setDescription(
       `🏅 ระดับอาชีพ: **Lv.${rank.level} ${rank.title}** *(โบนัสค่าแรง +${rank.bonusPct}%)*\n` +
         `✨ ประสบการณ์: **${u.xp} XP** — ${nextText}\n` +
-        `📋 ทำงานทั้งหมด: **${u.totalWorks}** ครั้ง (สำเร็จ **${u.successes}** ครั้ง)\n` +
-        `⏱️ สถานะคูลดาวน์: ${cdText}`
+        `📋 ทำงานทั้งหมด: **${u.totalWorks}** ครั้ง (สำเร็จ **${u.successes}** ครั้ง)\n\n` +
+        `⏱️ **สถานะคูลดาวน์แต่ละงาน:**\n${cdLines.join("\n")}`
     )
     .setColor(0xf1c40f);
 }
@@ -534,10 +564,10 @@ async function handleWorkInteraction(interaction) {
 
     const stats = loadWorkStats();
     const u = getWorkUser(stats, userId);
-    const diff = Date.now() - u.lastWork;
-    if (diff < WORK_COOLDOWN_MS) {
+    const remainingMs = getJobCooldownRemaining(u, jobKey);
+    if (remainingMs > 0) {
       await interaction.reply({
-        content: `⏳ ใจเย็นเพื่อน เพิ่งทำงานไปหยกๆ พักก่อนอีก **${formatCooldownRemaining(WORK_COOLDOWN_MS - diff)}**`,
+        content: `⏳ งาน **${job.shortTitle}** ยังติดคูลดาวน์อยู่อีก **${formatCooldownRemaining(remainingMs)}** *(ไปกดทำงานอื่นรอได้เลย!)*`,
         flags: MessageFlags.Ephemeral,
       });
       return true;
@@ -558,11 +588,19 @@ async function handleWorkInteraction(interaction) {
       createdAt: Date.now(),
     });
 
+    const riskHint =
+      job.failPenaltyMax > 0
+        ? job.failPenaltyMin === job.failPenaltyMax
+          ? ` • พลาดเสีย **${job.failPenaltyMax} G**`
+          : ` • เสี่ยงพลาดเสีย **${job.failPenaltyMin}–${job.failPenaltyMax} G**`
+        : "";
+
     const embed = new EmbedBuilder()
       .setTitle(`${job.emoji} [มินิเกม] ${job.shortTitle}`)
       .setDescription(
         `${scenario.prompt}\n\n` +
-          `💰 ค่าแรง: **${job.minPay}–${job.maxPay} G** *(เลือกคำตอบที่ถูกต้องด้านล่างเพื่อรับรางวัลเต็ม!)*`
+          `💰 รางวัล: **${job.minPay.toLocaleString()}–${job.maxPay.toLocaleString()} G**${riskHint}\n` +
+          `*(เลือกคำตอบที่ถูกต้องด้านล่างเพื่อลุ้นรับรางวัล!)*`
       )
       .setColor(0x9b59b6);
 
@@ -630,11 +668,11 @@ async function handleWorkInteraction(interaction) {
     const stats = loadWorkStats();
     const u = getWorkUser(stats, userId);
 
-    // กันกรณีเปิด 2 หน้าต่างพร้อมกันเพื่อกดเบิ้ลข้ามคูลดาวน์
-    const diff = Date.now() - u.lastWork;
-    if (diff < WORK_COOLDOWN_MS) {
+    // กันกรณีเปิด 2 หน้าต่างพร้อมกันเพื่อกดเบิ้ลข้ามคูลดาวน์ของงานเดียวกัน
+    const remainingMs = getJobCooldownRemaining(u, job.key);
+    if (remainingMs > 0) {
       await interaction.update({
-        content: `⏳ ยังติดคูลดาวน์อยู่อีก **${formatCooldownRemaining(WORK_COOLDOWN_MS - diff)}**`,
+        content: `⏳ งาน **${job.shortTitle}** ยังติดคูลดาวน์อยู่อีก **${formatCooldownRemaining(remainingMs)}** *(ไปกดทำงานอื่นรอได้เลย!)*`,
         embeds: [],
         components: [],
         files: [],
@@ -643,15 +681,24 @@ async function handleWorkInteraction(interaction) {
     }
 
     const oldRank = getRankForXp(u.xp);
-    u.lastWork = Date.now();
+    const now = Date.now();
+    u.lastWork = now;
+    u.cooldowns[job.key] = now;
     u.totalWorks += 1;
+
+    // งานเสี่ยงสูง (เช่น ป่าต้องห้าม) มีโอกาสซวยเจอเหตุไม่คาดฝันแม้จะเลือกช้อยส์ถูก
+    const hitAmbush =
+      picked.correct &&
+      job.ambushFailChance &&
+      Math.random() < job.ambushFailChance;
+    const isSuccess = picked.correct && !hitAmbush;
 
     let payText = "";
     let dropText = "";
     let droppedRareInfo = null;
     let gainedXp = 0;
 
-    if (picked.correct) {
+    if (isSuccess) {
       u.successes += 1;
       const basePay = randInt(job.minPay, job.maxPay);
       const rankBonus = Math.round(basePay * (oldRank.bonusPct / 100));
@@ -667,7 +714,7 @@ async function handleWorkInteraction(interaction) {
       if (tip > 0) bonusParts.push(`ทิป +${tip}`);
       const extraNote =
         bonusParts.length > 0 ? ` *(${bonusParts.join(", ")})*` : "";
-      payText = `💰 ค่าแรง: **+${totalEarned} G**${extraNote} *(รวม **${newBalance} G**)*`;
+      payText = `💰 ค่าแรง: **+${totalEarned.toLocaleString()} G**${extraNote} *(รวม **${newBalance.toLocaleString()} G**)*`;
 
       gainedXp = job.xpSuccess;
 
@@ -680,13 +727,14 @@ async function handleWorkInteraction(interaction) {
       }
     } else {
       gainedXp = job.xpFail;
-      if (job.failPenalty > 0) {
-        const res = removeMoney(userId, job.failPenalty);
-        payText = `💸 พลาดท่า! เสียค่าเสียหาย **-${res.removed} G** *(คงเหลือ **${res.galleons} G**)*`;
+      if (job.failPenaltyMax > 0) {
+        const penalty = randInt(job.failPenaltyMin, job.failPenaltyMax);
+        const res = removeMoney(userId, penalty);
+        payText = `💸 พลาดท่า! เสียเงิน **-${res.removed.toLocaleString()} G** *(คงเหลือ **${res.galleons.toLocaleString()} G**)*`;
       } else {
         const consolation = randInt(job.failMinPay, job.failMaxPay);
         const newBalance = addMoney(userId, consolation);
-        payText = `💰 ได้ค่าเหนื่อยพื้นฐาน: **+${consolation} G** *(รวม **${newBalance} G**)*`;
+        payText = `💰 ได้ค่าเหนื่อยพื้นฐาน: **+${consolation.toLocaleString()} G** *(รวม **${newBalance.toLocaleString()} G**)*`;
       }
     }
 
@@ -700,20 +748,26 @@ async function handleWorkInteraction(interaction) {
       ? `⭐ ค่าประสบการณ์: **+${gainedXp} XP** 🎉 *(เลเวลอัป! Lv.${newRank.level} **${newRank.title}** โบนัสค่าแรง +${newRank.bonusPct}%)*`
       : `⭐ ค่าประสบการณ์: **+${gainedXp} XP** *(รวม ${u.xp} XP • Lv.${newRank.level} ${newRank.title})*`;
 
-    const banner = buildImageAttachment(picked.correct ? "success" : "fail");
+    const outcomeStory = isSuccess
+      ? scenario.successText
+      : hitAmbush
+        ? job.ambushFailText
+        : scenario.failText;
+
+    const banner = buildImageAttachment(isSuccess ? "success" : "fail");
     const resultEmbed = new EmbedBuilder()
       .setTitle(
-        picked.correct
+        isSuccess
           ? `✅ ทำงานสำเร็จ! ${job.shortTitle}`
-          : `💥 พลาดนิดหน่อย! ${job.shortTitle}`
+          : `💥 พลาดท่า! ${job.shortTitle}`
       )
       .setDescription(
-        `${picked.correct ? scenario.successText : scenario.failText}\n\n` +
+        `${outcomeStory}\n\n` +
           `${payText}${dropText}\n` +
           `${xpLine}\n` +
-          `⏱️ คูลดาวน์: **10 นาที**`
+          `⏱️ คูลดาวน์งานนี้: **${job.cooldownLabel}** *(งานอื่นที่ยังไม่ติดคูลดาวน์กดทำต่อได้เลย!)*`
       )
-      .setColor(picked.correct ? 0x2ecc71 : 0xe74c3c);
+      .setColor(isSuccess ? 0x2ecc71 : 0xe74c3c);
 
     if (banner) {
       resultEmbed.setImage(banner.url);
@@ -771,6 +825,7 @@ async function handleWorkInteraction(interaction) {
 
 module.exports = {
   WORK_COOLDOWN_MS,
+  FOREST_COOLDOWN_MS,
   JOBS,
   isWorkCommand,
   buildWorkPanelPayload,

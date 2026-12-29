@@ -183,6 +183,7 @@ function getWorkUser(stats, userId) {
       totalWorks: 0,
       successes: 0,
       lastWork: 0,
+      cooldowns: {},
     };
   }
   const u = stats[userId];
@@ -191,6 +192,7 @@ function getWorkUser(stats, userId) {
   if (typeof u.totalWorks !== "number") u.totalWorks = 0;
   if (typeof u.successes !== "number") u.successes = 0;
   if (typeof u.lastWork !== "number") u.lastWork = 0;
+  if (!u.cooldowns || typeof u.cooldowns !== "object") u.cooldowns = {};
   return u;
 }
 
