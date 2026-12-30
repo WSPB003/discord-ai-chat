@@ -8,7 +8,12 @@ const {
 } = require("discord.js");
 const { SHOP_ITEMS } = require("./shop");
 const { getWandEffectiveInfo } = require("./mining");
-const { SKILLS, getUserSkillSetup } = require("./skills");
+const {
+  SKILLS,
+  SCROLL_MISCAST_CHANCE,
+  getSkillMiscastChance,
+  getUserSkillSetup,
+} = require("./skills");
 const { sendToHospital, getHospitalChannelId } = require("./hospital");
 const { MAX_LOAN, getMaxStamina, addMoney, removeMoney } = require("./bank");
 const {
@@ -693,6 +698,19 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     );
   }
 
+  // คาถาที่เรียนมามีโอกาสร่ายพลาดน้อยมาก (3-10% • เกราะ/ฮีล และน้ำยานำโชคไม่พลาด 100%)
+  const sigMissChance = getSkillMiscastChance(skillKey);
+  if (
+    sigMissChance > 0 &&
+    !attacker.luckyCrit &&
+    Math.random() < sigMissChance
+  ) {
+    logs.push(
+      `💨 ⭐ ${actorTag} ร่ายสกิลประจำตัว **${sig.name}** พลาด! *(ไม้พ่นควันฟู่ — โอกาสพลาด ${Math.round(sigMissChance * 100)}%)*`
+    );
+    return;
+  }
+
   if (skillKey === "shield") {
     attacker.shield = true;
     logs.push(
@@ -1198,7 +1216,21 @@ function executeSpellEffect(
     }
   }
 
-  if (!confusedFail) {
+  // ม้วนคาถาใช้ครั้งเดียวมีโอกาสร่ายพลาด 22% (ยกเว้นใช้น้ำยานำโชค การันตีไม่พลาด!)
+  let scrollMiscast = false;
+  if (
+    !confusedFail &&
+    fromScroll &&
+    !attacker.luckyCrit &&
+    Math.random() < SCROLL_MISCAST_CHANCE
+  ) {
+    scrollMiscast = true;
+    logs.push(
+      `💨 ${scrollPrefix}${atkTag} อ่านม้วน **${spell.name}** เพี้ยน! ม้วนไหม้เป็นควันฟู่ — **ร่ายพลาด!** *(โอกาสพลาดม้วน 22%)*`
+    );
+  }
+
+  if (!confusedFail && !scrollMiscast) {
     switch (action) {
       case "expelliarmus": {
         const { dmg, shieldNote, critNote } = applyDamage(

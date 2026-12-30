@@ -19,7 +19,12 @@ const {
 } = require("./storage");
 const { SHOP_ITEMS } = require("./shop");
 const { GEMS, getWandEffectiveInfo } = require("./mining");
-const { SKILLS, getUserSkillSetup } = require("./skills");
+const {
+  SKILLS,
+  SCROLL_MISCAST_CHANCE,
+  getSkillMiscastChance,
+  getUserSkillSetup,
+} = require("./skills");
 const {
   MAX_ENERGY,
   getEnergyState,
@@ -701,6 +706,14 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
     saveEconomy(eco);
     tickSkillCds();
 
+    // ม้วนคาถาซื้อใช้ครั้งเดียวมีโอกาสร่ายพลาด 22% (ยกเว้นมีน้ำยานำโชค การันตีไม่พลาด!)
+    if (!fighter.luckyCrit && Math.random() < SCROLL_MISCAST_CHANCE) {
+      logs.push(
+        `💨 📜 **${fighter.name}** ฉีกม้วน **${scroll.name}** แต่ออกเสียงเพี้ยน! ม้วนไหม้เป็นควันฟู่ — **ร่ายพลาด!** *(โอกาสพลาดม้วน 22%)*`
+      );
+      return { ok: true, freeAction: false, logs };
+    }
+
     const { dmg, note } = calcFinalDmg(
       randInt(scroll.minDmg, scroll.maxDmg) + fighter.bonusDmg
     );
@@ -735,6 +748,15 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
     tickSkillCds();
     if (skillDef.cooldown > 0) {
       fighter.skillCds[moveType] = skillDef.cooldown;
+    }
+
+    // คาถาที่เรียนมามีโอกาสร่ายพลาดน้อย (3-10% ตามระดับ • เกราะ/ฮีล และน้ำยานำโชคไม่พลาด 100%)
+    const missChance = getSkillMiscastChance(moveType);
+    if (missChance > 0 && !fighter.luckyCrit && Math.random() < missChance) {
+      logs.push(
+        `💨 ${skillDef.emoji} **${fighter.name}** ร่าย **${skillDef.name}** พลาดเป้า! *(ไม้กายสิทธิ์พ่นควันฟู่ — โอกาสพลาด ${Math.round(missChance * 100)}%)*`
+      );
+      return { ok: true, freeAction: false, logs };
     }
   }
 

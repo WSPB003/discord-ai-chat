@@ -71,34 +71,35 @@ const SHOP_ITEMS = {
     desc: "กดใช้ใน !duel: โจมตีครั้งถัดไปคริติคอล 100%",
   },
 
-  // ===== ม้วนคาถาต้องห้าม (type: 'scroll') =====
+  // ===== ม้วนคาถาใช้ครั้งเดียว (ขายเฉพาะ 📙 ระดับกลาง & 📕 ระดับสูง • โอกาสพลาด 22%!) =====
   sectum_scroll: {
-    name: "ม้วนคาถา คมดาบโลหิต",
+    name: "ม้วนคาถา คมดาบโลหิต [📙กลาง]",
     type: "scroll",
     spellKey: "sectumsempra",
     price: 350,
-    desc: "ร่าย คมดาบโลหิต ได้ทันทีใน !duel (ใช้ 55 แรง)",
+    desc: "ใช้ 1 ครั้งใน PvP/ดัน (⚠️ พลาด 22% — ระดับกลาง)",
   },
   crucio_scroll: {
-    name: "ม้วนคาถา คำสาปกรีดแทง",
+    name: "ม้วนคาถา คำสาปกรีดแทง [📕สูง]",
     type: "scroll",
     spellKey: "crucio",
     price: 500,
-    desc: "ร่าย คำสาปกรีดแทง ทะลุเกราะทันทีใน !duel (ใช้ 65 แรง)",
+    desc: "ใช้ 1 ครั้ง ทะลุเกราะ (⚠️ พลาด 22% — ระดับสูง)",
   },
   imperio_scroll: {
-    name: "ม้วนคาถา คำสาปสะกดใจ",
+    name: "ม้วนคาถา คำสาปสะกดใจ [📕สูง]",
     type: "scroll",
     spellKey: "imperio",
     price: 500,
-    desc: "ร่าย คำสาปสะกดใจ บังคับตีตัวเองทันทีใน !duel (ใช้ 60 แรง)",
+    desc: "ใช้ 1 ครั้ง บังคับตีตัวเอง (⚠️ พลาด 22% — ระดับสูง)",
   },
   avada_scroll: {
-    name: "ม้วนคาถา คำสาปพิฆาต",
+    name: "ม้วนคาถา คำสาปพิฆาต [👑ต้องห้าม]",
     type: "scroll",
     spellKey: "avada",
+    shopHidden: true, // ❌ ระดับต้องห้ามไม่มีขายในร้าน! ต้องเรียนที่ #ศูนย์เรียนคาถา หรือดรอปจากบอสโหมดนรก
     price: 1000,
-    desc: "ร่าย คำสาปพิฆาต ปิดฉากทันทีใน !duel (ใช้ 95 แรง)",
+    desc: "ใช้ 1 ครั้ง ปิดฉาก (⚠️ พลาด 22% — ไม่มีขายในร้าน)",
   },
 };
 
@@ -118,7 +119,8 @@ function buildShopPanelPayload({ includeBankButtons = true } = {}) {
     .setDescription(
       "กดปุ่มด้านล่างได้เลย ไม่ต้องจำคำสั่ง!\n" +
         `• ทุกคนเริ่มต้นมีเงิน **${START_GALLEONS} G** และกดรับเงินรายวันได้ **+${DAILY_REWARD} G** ทุก 24 ชม.\n` +
-        "• ซื้อไม้กายสิทธิ์ (ใส่ถาวร), น้ำยา (กดใช้ฟรีในลานประลอง), และม้วนคาถาต้องห้าม\n" +
+        "• ซื้อไม้กายสิทธิ์ (ใส่ถาวร), น้ำยา, และ **ม้วนคาถาใช้ครั้งเดียว** *(ขายเฉพาะ 📙 ระดับกลาง & 📕 ระดับสูง)*\n" +
+        "• ⚠️ **คำเตือนม้วนคาถา:** ซื้อม้วนใช้ได้ครั้งเดียวและ **มีโอกาสร่ายพลาดสูง 22%** *(อยากใช้ถาวร + แทบไม่พลาด หรืออยากได้คาถา 👑 ระดับต้องห้าม ต้องไปเข้าเรียนสอบที่ `#ศูนย์เรียนคาถา`!)*\n" +
         (includeBankButtons
           ? `• ร้อนเงินกู้กริงกอตส์ได้สูงสุด **${MAX_LOAN} G** *(ยิ่งกู้เยอะ แรงเริ่มประลองยิ่งลด เต็ม 1,000 G เหลือ 50%)*\n\n`
           : "\n") +
@@ -179,13 +181,12 @@ function buildPersonalShopView(userId, notice = "") {
   saveEconomy(data);
 
   const maxSt = getMaxStamina(user.debt);
-  const wands = Object.entries(SHOP_ITEMS).filter(([, i]) => i.type === "wand");
-  const potions = Object.entries(SHOP_ITEMS).filter(
-    ([, i]) => i.type === "consumable"
+  const buyableEntries = Object.entries(SHOP_ITEMS).filter(
+    ([, i]) => !i.shopHidden
   );
-  const scrolls = Object.entries(SHOP_ITEMS).filter(
-    ([, i]) => i.type === "scroll"
-  );
+  const wands = buyableEntries.filter(([, i]) => i.type === "wand");
+  const potions = buyableEntries.filter(([, i]) => i.type === "consumable");
+  const scrolls = buyableEntries.filter(([, i]) => i.type === "scroll");
 
   const formatGroup = (entries) =>
     entries
@@ -207,8 +208,8 @@ function buildPersonalShopView(userId, notice = "") {
     .setCustomId("shop:panel_buy")
     .setPlaceholder("เลือกสินค้าที่ต้องการซื้อ...")
     .addOptions(
-      Object.entries(SHOP_ITEMS).map(([key, item]) => ({
-        label: `${item.name} (${item.price} G)`,
+      buyableEntries.map(([key, item]) => ({
+        label: `${item.name} (${item.price} G)`.slice(0, 100),
         description: item.desc.slice(0, 100),
         value: key,
       }))
@@ -218,12 +219,16 @@ function buildPersonalShopView(userId, notice = "") {
   const embed = new EmbedBuilder()
     .setTitle("🛒 ร้านค้าตรอกไดแอกอน & ตรอกน็อกเทิร์น")
     .setDescription(
-      `${header}💰 เงินของคุณ: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** (💧 แรงเริ่มประลอง **${maxSt}/100**)`
+      `${header}💰 เงินของคุณ: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** (💧 แรงเริ่มประลอง **${maxSt}/100**)\n` +
+        `⚠️ *ม้วนคาถาที่ซื้อขายเฉพาะ **📙 ระดับกลาง & 📕 ระดับสูง** ใช้ได้ครั้งเดียวและมีโอกาสร่ายพลาด **22%** (ถ้าอยากได้ถาวร/พลาดน้อย ให้ไปเรียนที่ **#ศูนย์เรียนคาถา**)*`
     )
     .addFields(
       { name: "🪄 ไม้กายสิทธิ์ (สวมใส่ถาวร)", value: formatGroup(wands) },
-      { name: "🧪 น้ำยา (กดใช้ในลานประลองไม่เสียเทิร์น)", value: formatGroup(potions) },
-      { name: "📜 ม้วนคาถาต้องห้าม (กดร่ายในลานประลองได้ทันที)", value: formatGroup(scrolls) }
+      { name: "🧪 น้ำยา (กดใช้ไม่เสียเทิร์น)", value: formatGroup(potions) },
+      {
+        name: "📜 ม้วนคาถาใช้ครั้งเดียว (📙กลาง & 📕สูง • ⚠️ พลาด 22%!)",
+        value: formatGroup(scrolls),
+      }
     )
     .setColor(0xf1c40f);
 
@@ -321,7 +326,12 @@ function buildBagView(userId, displayName, notice = "") {
 
 function processPurchase(userId, itemKey) {
   const item = SHOP_ITEMS[itemKey];
-  if (!item) return { ok: false, message: "❌ ไม่พบสินค้านี้" };
+  if (!item || item.shopHidden) {
+    return {
+      ok: false,
+      message: "❌ คาถาระดับนี้ไม่มีขายในร้าน ต้องไปเข้าเรียนสอบที่ `#ศูนย์เรียนคาถา` เท่านั้น!",
+    };
+  }
 
   const data = loadEconomy();
   const user = getEconomyUser(data, userId);
@@ -347,6 +357,8 @@ function processPurchase(userId, itemKey) {
   if (item.type === "wand") {
     user.equippedWand = itemKey;
     extraMsg = "🪄 **สวมใส่ไม้กายสิทธิ์ให้อัตโนมัติแล้ว!**";
+  } else if (item.type === "scroll") {
+    extraMsg += " • ⚠️ *ใช้ได้ครั้งเดียว & มีโอกาสร่ายพลาด 22%*";
   }
 
   saveEconomy(data);

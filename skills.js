@@ -17,23 +17,66 @@ const {
   saveRpgStats,
   getRpgUser,
 } = require("./storage");
+const { consumeEnergy, buildLowEnergyReply } = require("./stamina");
+const { sendToHospital } = require("./hospital");
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 const SKILL_BANNER_FILE = path.join(ASSETS_DIR, "skill-banner.png");
 const SKILL_BANNER_NAME = "skill-banner.png";
 
 const MAX_DUNGEON_SLOTS = 4;
+const EXAM_SESSION_TTL_MS = 3 * 60 * 1000;
+const SCROLL_MISCAST_CHANCE = 0.22; // ม้วนคาถาใช้ครั้งเดียวจากร้านมีโอกาสร่ายพลาด 22%
 
-// ===== แค็ตตาล็อก 24 สกิลประจำตัว (4 สาย • สายละ 6 สกิล!) =====
+// ===== 4 ระดับชั้นคาถาฮอกวอตส์ (กำหนดจำนวนด่านสอบ • ค่าสเตมิน่า • โอกาสร่ายพลาดหลังเรียนผ่าน) =====
+const SPELL_TIERS = {
+  basic: {
+    key: "basic",
+    emoji: "📘",
+    label: "ระดับพื้นฐาน",
+    stages: 1,
+    staminaCost: 5,
+    miscastChance: 0.03,
+  },
+  mid: {
+    key: "mid",
+    emoji: "📙",
+    label: "ระดับกลาง (ว.พ.ร.ส.)",
+    stages: 2,
+    staminaCost: 10,
+    miscastChance: 0.05,
+  },
+  high: {
+    key: "high",
+    emoji: "📕",
+    label: "ระดับสูง (ส.พ.บ.ส.)",
+    stages: 3,
+    staminaCost: 15,
+    miscastChance: 0.07,
+  },
+  master: {
+    key: "master",
+    emoji: "👑",
+    label: "ระดับปรมาจารย์ / ต้องห้าม",
+    stages: 3,
+    staminaCost: 20,
+    miscastChance: 0.1,
+  },
+};
+
+const activeExamSessions = new Map(); // userId -> { skillKey, stageIdx, totalStages, questions, currentChoices, createdAt }
+
+// ===== แค็ตตาล็อก 24 สกิลประจำตัว (4 สาย • สายละ 6 ขั้น — เรียนเรียงตามสาย ไม่ติดล็อกเลเวล!) =====
 const SKILLS = {
-  // ===== 🔥 สายทำลายล้าง (6 สกิล) =====
+  // ===== 🔥 สายทำลายล้าง (6 ขั้น) =====
   heavy: {
     key: "heavy",
     emoji: "🔥",
     name: "เพลิงผลาญ",
     shortLabel: "เพลิงผลาญ",
     category: "ทำลายล้าง",
-    reqLevel: 1,
+    tier: "basic",
+    prereq: null,
     price: 0,
     mpCost: 20,
     cooldown: 0,
@@ -48,7 +91,8 @@ const SKILLS = {
     name: "คาถาทำลายล้าง",
     shortLabel: "ทำลายล้าง",
     category: "ทำลายล้าง",
-    reqLevel: 1,
+    tier: "basic",
+    prereq: "heavy",
     price: 300,
     mpCost: 18,
     cooldown: 0,
@@ -63,7 +107,8 @@ const SKILLS = {
     name: "พายุสายฟ้า",
     shortLabel: "พายุสายฟ้า",
     category: "ทำลายล้าง",
-    reqLevel: 3,
+    tier: "mid",
+    prereq: "reducto",
     price: 750,
     mpCost: 25,
     cooldown: 0,
@@ -78,7 +123,8 @@ const SKILLS = {
     name: "ระเบิดกัมปนาท",
     shortLabel: "ระเบิดใหญ่",
     category: "ทำลายล้าง",
-    reqLevel: 4,
+    tier: "mid",
+    prereq: "lightning",
     price: 1000,
     mpCost: 35,
     cooldown: 0,
@@ -93,7 +139,8 @@ const SKILLS = {
     name: "เพลิงระเบิด (Confringo)",
     shortLabel: "เพลิงระเบิด",
     category: "ทำลายล้าง",
-    reqLevel: 7,
+    tier: "high",
+    prereq: "bombarda",
     price: 1900,
     mpCost: 35,
     cooldown: 2,
@@ -108,7 +155,8 @@ const SKILLS = {
     name: "อุกกาบาตเวท",
     shortLabel: "อุกกาบาต",
     category: "ทำลายล้าง",
-    reqLevel: 11,
+    tier: "master",
+    prereq: "confringo",
     price: 3600,
     mpCost: 45,
     cooldown: 3,
@@ -118,14 +166,15 @@ const SKILLS = {
     pvpDesc: "40–50 ดาเมจระเบิดอุกกาบาต!",
   },
 
-  // ===== ❄️ สายคุมเกม / ดีบัฟ (6 สกิล) =====
+  // ===== ❄️ สายคุมเกม / ดีบัฟ (6 ขั้น) =====
   slash: {
     key: "slash",
     emoji: "🗡️",
     name: "เฉือนคมมีด",
     shortLabel: "เฉือนคม",
     category: "คุมเกม",
-    reqLevel: 1,
+    tier: "basic",
+    prereq: null,
     price: 0,
     mpCost: 15,
     cooldown: 0,
@@ -140,7 +189,8 @@ const SKILLS = {
     name: "แช่แข็งตัว",
     shortLabel: "แช่แข็ง",
     category: "คุมเกม",
-    reqLevel: 1,
+    tier: "basic",
+    prereq: "slash",
     price: 350,
     mpCost: 25,
     cooldown: 0,
@@ -155,7 +205,8 @@ const SKILLS = {
     name: "คาถางงงวย",
     shortLabel: "งงงวย",
     category: "คุมเกม",
-    reqLevel: 2,
+    tier: "mid",
+    prereq: "freeze",
     price: 550,
     mpCost: 20,
     cooldown: 2,
@@ -170,7 +221,8 @@ const SKILLS = {
     name: "โซ่ตรวนเวท",
     shortLabel: "โซ่ตรวน",
     category: "คุมเกม",
-    reqLevel: 3,
+    tier: "mid",
+    prereq: "confundo",
     price: 700,
     mpCost: 20,
     cooldown: 2,
@@ -185,7 +237,8 @@ const SKILLS = {
     name: "พิษบาซิลิสก์",
     shortLabel: "พิษงูยักษ์",
     category: "คุมเกม",
-    reqLevel: 5,
+    tier: "high",
+    prereq: "incarcerous",
     price: 1200,
     mpCost: 25,
     cooldown: 2,
@@ -200,7 +253,8 @@ const SKILLS = {
     name: "หยุดเวลา (Time-Turner)",
     shortLabel: "หยุดเวลา",
     category: "คุมเกม",
-    reqLevel: 9,
+    tier: "master",
+    prereq: "basilisk_venom",
     price: 2600,
     mpCost: 35,
     cooldown: 3,
@@ -210,14 +264,16 @@ const SKILLS = {
     pvpDesc: "18–24 ดาเมจ + โอกาส 75% แช่แข็งอีกฝ่ายข้ามเทิร์น!",
   },
 
-  // ===== 💚 สายซัพพอร์ต / ฮีล / บัฟ (6 สกิล) =====
+  // ===== 💚 สายซัพพอร์ต / ฮีล / บัฟ (6 ขั้น) =====
   shield: {
     key: "shield",
     emoji: "🛡️",
     name: "เกราะเวท",
     shortLabel: "เกราะเวท",
     category: "ซัพพอร์ต",
-    reqLevel: 1,
+    tier: "basic",
+    prereq: null,
+    noMiscast: true,
     price: 0,
     mpCost: -35,
     cooldown: 0,
@@ -232,7 +288,9 @@ const SKILLS = {
     name: "ฟื้นฟูบาดแผล",
     shortLabel: "ฟื้นฟู",
     category: "ซัพพอร์ต",
-    reqLevel: 1,
+    tier: "basic",
+    prereq: null,
+    noMiscast: true,
     price: 0,
     mpCost: 15,
     cooldown: 0,
@@ -247,7 +305,8 @@ const SKILLS = {
     name: "คาถาผู้พิทักษ์",
     shortLabel: "ผู้พิทักษ์",
     category: "ซัพพอร์ต",
-    reqLevel: 2,
+    tier: "mid",
+    prereq: "heal",
     price: 500,
     mpCost: -25,
     cooldown: 3,
@@ -262,7 +321,8 @@ const SKILLS = {
     name: "แสงฟื้นฟูหมู่",
     shortLabel: "ฮีลหมู่",
     category: "ซัพพอร์ต",
-    reqLevel: 3,
+    tier: "mid",
+    prereq: "patronum",
     price: 800,
     mpCost: 30,
     cooldown: 2,
@@ -277,7 +337,8 @@ const SKILLS = {
     name: "ม่านพลังฮอกวอตส์",
     shortLabel: "เกราะหมู่",
     category: "ซัพพอร์ต",
-    reqLevel: 5,
+    tier: "high",
+    prereq: "party_heal",
     price: 1300,
     mpCost: 25,
     cooldown: 3,
@@ -292,7 +353,8 @@ const SKILLS = {
     name: "บทเพลงฟีนิกซ์",
     shortLabel: "เพลงฟีนิกซ์",
     category: "ซัพพอร์ต",
-    reqLevel: 10,
+    tier: "master",
+    prereq: "party_shield",
     price: 3200,
     mpCost: 35,
     cooldown: 4,
@@ -302,14 +364,15 @@ const SKILLS = {
     pvpDesc: "ล้างดีบัฟ + ฮีล +35 HP + กางเกราะ + คริ 100% รอบหน้า!",
   },
 
-  // ===== 💀 สายศาสตร์มืด (6 สกิล) =====
+  // ===== 💀 สายศาสตร์มืด (6 ขั้น) =====
   dark_bolt: {
     key: "dark_bolt",
     emoji: "🌑",
     name: "ศรความมืด",
     shortLabel: "ศรความมืด",
     category: "ศาสตร์มืด",
-    reqLevel: 2,
+    tier: "basic",
+    prereq: null,
     price: 450,
     mpCost: 8,
     cooldown: 0,
@@ -324,7 +387,8 @@ const SKILLS = {
     name: "คำสาปกัดกร่อน",
     shortLabel: "กัดกร่อน",
     category: "ศาสตร์มืด",
-    reqLevel: 4,
+    tier: "mid",
+    prereq: "dark_bolt",
     price: 950,
     mpCost: 22,
     cooldown: 2,
@@ -339,7 +403,8 @@ const SKILLS = {
     name: "ดูดพลังชีวิต",
     shortLabel: "ดูดเลือด",
     category: "ศาสตร์มืด",
-    reqLevel: 6,
+    tier: "mid",
+    prereq: "curse_weak",
     price: 1800,
     mpCost: 30,
     cooldown: 2,
@@ -354,7 +419,9 @@ const SKILLS = {
     name: "เพลิงปีศาจ (Fiendfyre)",
     shortLabel: "เพลิงปีศาจ",
     category: "ศาสตร์มืด",
-    reqLevel: 8,
+    tier: "high",
+    prereq: "life_drain",
+    darkBacklash: true,
     price: 2800,
     mpCost: 45,
     cooldown: 2,
@@ -369,7 +436,9 @@ const SKILLS = {
     name: "กรีดแทงขั้นสุด",
     shortLabel: "กรีดแทงสุด",
     category: "ศาสตร์มืด",
-    reqLevel: 12,
+    tier: "master",
+    prereq: "fiendfyre",
+    darkBacklash: true,
     price: 4200,
     mpCost: 40,
     cooldown: 3,
@@ -382,24 +451,209 @@ const SKILLS = {
     key: "avada_mastery",
     emoji: "☠️",
     name: "คำสาปพิฆาตต้องห้าม",
-    shortLabel: "พิฆาตLv15",
+    shortLabel: "พิฆาตต้องห้าม",
     category: "ศาสตร์มืด",
-    reqLevel: 15,
+    tier: "master",
+    prereq: "crucio_mastery",
+    darkBacklash: true,
     price: 6500,
     mpCost: 55,
     cooldown: 4,
     style: ButtonStyle.Danger,
-    desc: "สกิลระดับตำนาน Lv.15 ดาเมจทำลายล้าง ×3.8 + คริ +25%! (CD 4)",
+    desc: "สกิลระดับต้องห้ามสูงสุด ดาเมจทำลายล้าง ×3.8 + คริ +25%! (CD 4)",
     pvpCost: 55,
     pvpDesc: "46–56 ดาเมจทะลุเกราะ 100%!",
   },
 };
 
 const SKILL_ORDER = Object.keys(SKILLS);
-const BUYABLE_SKILLS = SKILL_ORDER.filter((k) => SKILLS[k].price > 0);
+const LEARNABLE_SKILLS = SKILL_ORDER.filter((k) => SKILLS[k].price > 0);
+
+// ===== คลังข้อสอบฝึกปฏิบัติคาถา (4 สาย • สายละ 5 โจทย์ = 20 ข้อสอบ!) =====
+const EXAM_BANKS = {
+  ทำลายล้าง: [
+    {
+      prompt: "ศาสตราจารย์ฟลิตวิกถาม: ท่าสะบัดไม้กายสิทธิ์ที่ถูกต้องก่อนปลดปล่อยคาถาทำลายล้างคือแบบไหน?",
+      choices: [
+        { label: "🪄 ตวัดเป็นรูปตัว Z คมชัดแล้วชี้ปลายไม้ตรงเป้าหมาย", correct: true },
+        { label: "🌀 ควงไม้เป็นวงกลมเร็วๆ แล้วหลับตาปล่อยพลัง", correct: false },
+        { label: "🔨 ฟาดไม้ลงพื้นแล้วตะโกนดังที่สุด", correct: false },
+      ],
+    },
+    {
+      prompt: "ระหว่างร่ายคาถาธาตุไฟ/ระเบิด พลังเวทที่ปลายไม้เริ่มสั่นไม่เสถียร ต้องคุมยังไงไม่ให้ระเบิดคามือ?",
+      choices: [
+        { label: "🧘 คุมลมหายใจคงที่และเพ่งสมาธิไปยังจุดตกกระทบ", correct: true },
+        { label: "🔥 อัดมานาเพิ่มเข้าไปอีกสองเท่าทันที", correct: false },
+        { label: "🏃 ขว้างไม้กายสิทธิ์ออกไปพร้อมคาถา", correct: false },
+      ],
+    },
+    {
+      prompt: "หุ่นฝึกซ้อมในห้องสอบกางเกราะเวทมนตร์ขึ้นมากันดาเมจ! จังหวะไหนควรยิงคาถาเจาะทำลาย?",
+      choices: [
+        { label: "🎯 เล็งจุดศูนย์กลางม่านพลังที่แสงกระเพื่อมอ่อนที่สุด", correct: true },
+        { label: "👀 ยิงสุ่มขึ้นเพดานให้สะท้อนลงมาเอง", correct: false },
+        { label: "💤 หยุดร่ายแล้วเดินเข้าไปผลักหุ่นด้วยมือเปล่า", correct: false },
+      ],
+    },
+    {
+      prompt: "ก่อนออกเสียงคำร่ายคาถาทำลายล้างขั้นสูง หลักสำคัญที่สุดในตำราคาถาคืออะไร?",
+      choices: [
+        { label: "📖 ออกเสียงพยางค์เน้นหนักให้ชัดพร้อมกำหนดเจตจำนงแม่นยำ", correct: true },
+        { label: "🗣️ พูดให้เร็วที่สุดจนฟังไม่รู้เรื่อง", correct: false },
+        { label: "🤐 ไม่ต้องขยับไม้และคิดเรื่องอาหารกลางวันแทน", correct: false },
+      ],
+    },
+    {
+      prompt: "ในสนามทดสอบมีลูกไฟกำลังจะพุ่งสวนกลับมา คุณต้องผสานจังหวะปล่อยคาถายังไง?",
+      choices: [
+        { label: "⚡ เบี่ยงตัวหลบครึ่งก้าวแล้วสวนคาถาทำลายล้างตรงจังหวะช่องว่าง", correct: true },
+        { label: "🧍 ยืนนิ่งรับลูกไฟเต็มๆ เพื่อให้พลังโกรธเพิ่มขึ้น", correct: false },
+        { label: "🙈 ปิดตาทั้งสองข้างแล้วยิงไปข้างหลัง", correct: false },
+      ],
+    },
+  ],
+  คุมเกม: [
+    {
+      prompt: "ในการร่ายคาถาแช่แข็งหรือหยุดการเคลื่อนไหว เป้าหมายกำลังวิ่งหนีเร็วมาก ต้องร่ายยังไงให้โดน?",
+      choices: [
+        { label: "🎯 คำนวณทิศทางดักหน้าแล้วตวัดไม้ตัดเส้นทางการเคลื่อนที่", correct: true },
+        { label: "🏃 วิ่งตามหลังไปเรื่อยๆ จนกว่ามันจะเหนื่อยเอง", correct: false },
+        { label: "💨 ยิงลงพื้นข้างเท้าตัวเอง", correct: false },
+      ],
+    },
+    {
+      prompt: "ศาสตราจารย์ถาม: ทำไมคาถาสับสน (Confundo) จึงต้องควบคุมระดับพลังเวทให้พอดี?",
+      choices: [
+        { label: "🌀 เพื่อแทรกคลื่นความคิดเป้าหมายโดยไม่ให้พลังสะท้อนกลับใส่ตัวเอง", correct: true },
+        { label: "💥 เพื่อทำให้เป้าหมายระเบิดเป็นเสี่ยงๆ", correct: false },
+        { label: "🎨 เพื่อเปลี่ยนสีผมของศัตรูให้เป็นสีรุ้ง", correct: false },
+      ],
+    },
+    {
+      prompt: "เมื่อเสกโซ่ตรวนเวทหรือพิษบาซิลิสก์ สิ่งใดจะทำให้สถานะดีบัฟติดทนนานขึ้น?",
+      choices: [
+        { label: "🪄 รักษาการหมุนข้อมือให้ต่อเนื่องจนอักขระเวทพันรอบเป้าสนิท", correct: true },
+        { label: "✋ ปล่อยมือจากไม้กายสิทธิ์ทันทีที่แสงออก", correct: false },
+        { label: "📣 ตะโกนบอกเป้าหมายล่วงหน้าว่าจะเสกอะไร", correct: false },
+      ],
+    },
+    {
+      prompt: "หากต้องใช้เวทหยุดเวลา (Time-Turner) กลางสนามรบ ข้อห้ามสำคัญที่สุดคืออะไร?",
+      choices: [
+        { label: "⏳ ห้ามหมุนกระแสเวลาเกินจังหวะที่ตั้งไว้ มิฉะนั้นเวทจะสลายทันที", correct: true },
+        { label: "⏰ ต้องหมุนนาฬิกาให้เร็วที่สุดแบบไม่นับรอบ", correct: false },
+        { label: "🪨 โยนนาฬิกาย้อนเวลาลงพื้นให้แตก", correct: false },
+      ],
+    },
+    {
+      prompt: "ศัตรูพยายามจะถอนคาถาควบคุมของคุณ ต้องทำยังไงให้คุมเกมอยู่หมัด?",
+      choices: [
+        { label: "❄️ ย้ำจังหวะล็อกปลายไม้และผสานดีบัฟอ่อนแรงซ้ำทันที", correct: true },
+        { label: "🙇 โค้งคำนับขอโทษศัตรูแล้วถอยออกมา", correct: false },
+        { label: "🪵 เคาะไม้กายสิทธิ์กับโต๊ะเพื่อเรียกโชค", correct: false },
+      ],
+    },
+  ],
+  ซัพพอร์ต: [
+    {
+      prompt: "ในการเสกคาถาผู้พิทักษ์ (Expecto Patronum) แหล่งพลังที่แท้จริงของคาถานี้คืออะไร?",
+      choices: [
+        { label: "🦌 นึกถึงความทรงจำที่มีความสุขและอบอุ่นที่สุดในชีวิต", correct: true },
+        { label: "😡 นึกถึงความโกรธแค้นให้เลือดเดือดที่สุด", correct: false },
+        { label: "😴 ทำใจให้ว่างเปล่าจนเผลอหลับ", correct: false },
+      ],
+    },
+    {
+      prompt: "เพื่อนร่วมตี้หลายคนกำลังบาดเจ็บพร้อมกัน การกางม่านพลัง/ฮีลหมู่ต้องวางตำแหน่งไม้ยังไง?",
+      choices: [
+        { label: "✨ ชูไม้ขึ้นเหนือศีรษะแล้ววาดวงโค้งกว้างครอบคลุมเพื่อนทั้งทีม", correct: true },
+        { label: "👇 จิ้มปลายไม้ลงดินแล้วหันหลังให้เพื่อน", correct: false },
+        { label: "🎯 ชี้ปลายไม้ไปที่หน้าบอสแทน", correct: false },
+      ],
+    },
+    {
+      prompt: "มาดามพอมฟรีย์ถาม: เมื่อร่ายคาถาฟื้นฟูบาดแผล ต้องคุมกระแสพลังเวทยังไงไม่ให้คนเจ็บทรมาน?",
+      choices: [
+        { label: "💚 ถ่ายเทพลังเวทอย่างนุ่มนวลและสม่ำเสมอตามจังหวะชีพจร", correct: true },
+        { label: "⚡ อัดพลังเวทกระแทกทีเดียวแรงสุดชีวิต", correct: false },
+        { label: "🔥 ใช้ไฟเผาแผลแทนการฮีล", correct: false },
+      ],
+    },
+    {
+      prompt: "ก่อนกางเกราะเวทรับท่าไม้ตายบอส จังหวะไหนที่เกราะจะดูดซับดาเมจได้ดีที่สุด?",
+      choices: [
+        { label: "🛡️ ตั้งหลักมั่นคงและปลดปล่อยม่านพลังก่อนการโจมตีกระทบเสี้ยววินาที", correct: true },
+        { label: "🏃 วิ่งหนีไปไกลๆ แล้วค่อยกางเกราะหลังโดนตีแล้ว", correct: false },
+        { label: "🤸 กระโดดตีลังกากลางอากาศแล้วกางเกราะ", correct: false },
+      ],
+    },
+    {
+      prompt: "เคล็ดลับของการขับขาน 'บทเพลงฟีนิกซ์' เพื่อปลุกใจและฟื้นฟูทั้งปาร์ตี้คืออะไร?",
+      choices: [
+        { label: "🐦 ผสานเจตนาปกป้องพวกพ้องเข้ากับกระแสเวทบริสุทธิ์อย่างแน่วแน่", correct: true },
+        { label: "📢 ตะโกนแข่งกับเสียงคำรามของบอส", correct: false },
+        { label: "💸 โยนเหรียญเกลเลียนขึ้นฟ้าให้เพื่อนแย่งกัน", correct: false },
+      ],
+    },
+  ],
+  ศาสตร์มืด: [
+    {
+      prompt: "คำเตือนจากเขตหวงห้าม: เมื่อร่ายคาถาศาสตร์มืดชั้นสูง ต้องรับมือกับ 'แรงสะท้อนคำสาป' ยังไง?",
+      choices: [
+        { label: "🌑 ตั้งจิตใจให้นิ่งเฉียบขาดและระบายพลังผ่านปลายไม้โดยไม่ลังเล", correct: true },
+        { label: "😨 ลังเลครึ่งๆ กลางๆ แล้วดึงพลังกลับเข้าตัวเอง", correct: false },
+        { label: "🤪 หัวเราะเสียงดังโดยไม่จับไม้กายสิทธิ์ให้แน่น", correct: false },
+      ],
+    },
+    {
+      prompt: "เปลวเพลิงปีศาจ (Fiendfyre) กำลังก่อตัวเป็นรูปอสูรไฟและเริ่มขยายออกนอกวงเวท! ต้องทำยังไง?",
+      choices: [
+        { label: "☄️ ใช้จิตสั่งการขีดวงจำกัดและตวัดไม้บังคับทิศทางทันที", correct: true },
+        { label: "💧 เอาน้ำถังเดียวไปสาดดับเพลิงปีศาจ", correct: false },
+        { label: "🙈 ปิดตาแล้วปล่อยให้มันลามไปทั่วห้องสอบ", correct: false },
+      ],
+    },
+    {
+      prompt: "ในการใช้คาถา 'ดูดพลังชีวิต' ต้องกำหนดกระแสเวทยังไงให้ดึงเลือดคืนมาเข้าตัวได้สมบูรณ์?",
+      choices: [
+        { label: "🩸 สร้างเส้นเชื่อมพลังจากเป้าหมายแล้วดึงปลายไม้เข้าหาอกเป็นจังหวะ", correct: true },
+        { label: "💨 ผลักปลายไม้ออกห่างตัวให้ไกลที่สุด", correct: false },
+        { label: "🔄 โยนไม้กายสิทธิ์สลับมือไปมา", correct: false },
+      ],
+    },
+    {
+      prompt: "คำสาปกัดกร่อนและกรีดแทงขั้นสุดต้องการความแม่นยำสูง จุดใดที่จะทำให้คำสาปทะลุเกราะศัตรูได้?",
+      choices: [
+        { label: "💀 บีบอัดคลื่นคำสาปให้แหลมคมเป็นเส้นตรงพุ่งเจาะจุดเดียว", correct: true },
+        { label: "☁️ กระจายพลังให้ฟุ้งเป็นหมอกจางๆ ทั่วห้อง", correct: false },
+        { label: "🪨 ร่ายใส่ก้อนหินข้างทางแทน", correct: false },
+      ],
+    },
+    {
+      prompt: "บททดสอบสุดท้ายของคำสาปต้องห้าม: อะไรคือเงื่อนไขเด็ดขาดที่ทำให้คาถาไม่ย้อนกลับมาทำร้ายผู้ร่าย?",
+      choices: [
+        { label: "☠️ ควบคุมสมาธิและเจตจำนงเต็มร้อยตั้งแต่เริ่มจนจบคำร่าย", correct: true },
+        { label: "🎲 สวดขอพรแล้วเดาคำร่ายมั่วๆ", correct: false },
+        { label: "💤 ร่ายตอนง่วงนอนใกล้หลับ", correct: false },
+      ],
+    },
+  ],
+};
 
 function fmt(n) {
   return Math.floor(Number(n) || 0).toLocaleString();
+}
+
+function getSkillTier(skillKey) {
+  const s = SKILLS[skillKey];
+  return SPELL_TIERS[s?.tier] || SPELL_TIERS.basic;
+}
+
+function getSkillMiscastChance(skillKey) {
+  const s = SKILLS[skillKey];
+  if (!s || s.noMiscast) return 0;
+  return getSkillTier(skillKey).miscastChance;
 }
 
 function buildSkillBannerAttachment() {
@@ -447,20 +701,27 @@ function getUserSkillSetup(userId) {
   };
 }
 
-// ===== แผงหลักห้อง #ห้องสมุด (SKILL_CHANNEL_ID) =====
+function hasPrereqMet(learned, skillKey) {
+  const s = SKILLS[skillKey];
+  if (!s) return false;
+  if (!s.prereq) return true;
+  return learned.includes(s.prereq);
+}
+
+// ===== แผงหลักห้อง #ศูนย์เรียนคาถา (SKILL_CHANNEL_ID) =====
 function buildSkillPanelPayload() {
   const banner = buildSkillBannerAttachment();
 
   const embed = new EmbedBuilder()
-    .setTitle("📚 ห้องสมุดฮอกวอตส์ & ศูนย์เรียนคาถา | Hogwarts Spellbook")
+    .setTitle("📚 ห้องสมุดฮอกวอตส์ & ศูนย์เรียนคาถา | Hogwarts Spell Academy")
     .setDescription(
-      "เรียนรู้คาถาถาวรใหม่ๆ เพื่อสร้าง **Build ประจำตัวที่ไม่ซ้ำใคร** นำไปลุยได้ทั้ง **🏰 ดันเจี้ยน 30 ชั้น** และ **⚡ ลานประลอง PvP**!\n\n" +
-        "• 🔥 **สายทำลายล้าง (6 สกิล):** เพลิงผลาญ • ทำลายล้าง • พายุสายฟ้า • ระเบิดกัมปนาท • เพลิงระเบิด • อุกกาบาตเวท\n" +
-        "• ❄️ **สายคุมเกม (6 สกิล):** เฉือนคม • แช่แข็ง • งงงวย • โซ่ตรวน • พิษบาซิลิสก์ • หยุดเวลา (75%!)\n" +
-        "• 💚 **สายซัพพอร์ตปาร์ตี้ (6 สกิล):** เกราะเวท • ฟื้นฟู • ผู้พิทักษ์ • ฮีลหมู่ทั้งตี้ • เกราะหมู่ทั้งตี้ • บทเพลงฟีนิกซ์\n" +
-        "• 💀 **สายศาสตร์มืด (6 สกิล):** ศรความมืด • กัดกร่อน • ดูดเลือด • เพลิงปีศาจ • กรีดแทงขั้นสุด • คำสาปพิฆาต Lv.15\n\n" +
-        "⚔️ **ดันเจี้ยน:** จัดชุดสกิลเองได้ **4 ช่อง** *(+ ปลดอาวุธตีฟื้นมานาฟรี)*\n" +
-        "⚡ **ลานประลอง PvP:** พก **1 สกิลประจำตัว (Signature Skill)** ใช้เป็นท่าไม้ตายได้ 1 ครั้ง/แมตช์!"
+      "ลงทะเบียนเข้าเรียน & สอบภาคปฏิบัติกับศาสตราจารย์เพื่อบรรลุ **คาถาถาวร 24 บท (4 สาย • 4 ระดับชั้น)** — **ไม่ติดล็อกเลเวล แต่ต้องเรียนเรียงตามลำดับสาย!**\n\n" +
+        "• 📘 **ระดับพื้นฐาน:** สอบ `1 ด่าน` (`⚡5`) • ร่ายพลาดแค่ `3%`\n" +
+        "• 📙 **ระดับกลาง (ว.พ.ร.ส.):** สอบ `2 ด่าน` (`⚡10`) • ร่ายพลาดแค่ `5%`\n" +
+        "• 📕 **ระดับสูง (ส.พ.บ.ส.):** สอบ `3 ด่าน` (`⚡15`) • ร่ายพลาดแค่ `7%`\n" +
+        "• 👑 **ระดับปรมาจารย์ / ต้องห้าม:** สอบ `3 ด่าน` (`⚡20`) • ร่ายพลาด `10%` *(ไม่มีขายในร้าน ต้องเรียนเองเท่านั้น!)*\n\n" +
+        "⚠️ *สอบตกคืนค่าเรียน **50%** (เสียค่าสอบซ่อม 50% • สายศาสตร์มืดระดับสูงสอบตกโดนสะท้อนติด 🩹 บาดเจ็บเบา!)*\n" +
+        "⚔️ *ใช้ได้ทั้งจัด 4 ช่องลงดันเจี้ยน & ตั้งเป็นสกิลไม้ตาย PvP!*"
     )
     .setColor(0x3498db);
 
@@ -519,8 +780,10 @@ function buildMySpellbookView(userId, displayName, notice = "") {
 
   const dungeonLines = setup.dungeonLoadout.map((k, idx) => {
     const s = SKILLS[k];
+    const t = getSkillTier(k);
     const mpLabel = s.mpCost > 0 ? `-${s.mpCost} MP` : `+${Math.abs(s.mpCost)} MP`;
-    return `${idx + 1}. ${s.emoji} **${s.name}** *(${mpLabel})* — ${s.desc}`;
+    const missPct = Math.round(getSkillMiscastChance(k) * 100);
+    return `${idx + 1}. ${t.emoji}${s.emoji} **${s.name}** *(${mpLabel} • พลาด ${missPct}%)* — ${s.desc}`;
   });
 
   const sig = SKILLS[setup.pvpSignature];
@@ -532,11 +795,11 @@ function buildMySpellbookView(userId, displayName, notice = "") {
   const embed = new EmbedBuilder()
     .setTitle(`📖 สมุดคาถาประจำตัวของ ${displayName}`)
     .setDescription(
-      `${header}⭐ **เลเวล:** Lv.${setup.level} | 💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 เรียนแล้ว: **${setup.learned.length}/${SKILL_ORDER.length}** สกิล\n\n` +
+      `${header}💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 บรรลุแล้ว: **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n\n` +
         `⚔️ **ชุดสกิลลงดันเจี้ยน (${setup.dungeonLoadout.length}/${MAX_DUNGEON_SLOTS} ช่อง + ⚡ ปลดอาวุธ):**\n${dungeonLines.join("\n")}\n\n` +
         `⚡ **สกิลประจำตัว PvP (Signature 1 ครั้ง/แมตช์):**\n` +
-        `⭐ ${sig.emoji} **${sig.name}** — *${sig.pvpDesc}*\n\n` +
-        `📜 **คาถาทั้งหมดที่เรียนแล้ว:**\n${learnedNames}`
+        `⭐ ${sig.emoji} **${sig.name}** *(พลาด ${Math.round(getSkillMiscastChance(sig.key) * 100)}%)* — *${sig.pvpDesc}*\n\n` +
+        `📜 **คาถาทั้งหมดที่เรียนผ่านแล้ว:**\n${learnedNames}`
     )
     .setColor(0x3498db);
 
@@ -561,74 +824,77 @@ function buildMySpellbookView(userId, displayName, notice = "") {
   return { embeds: [embed], components: [row] };
 }
 
-// ===== มุมมองร้านค้าตำราคาถา (จัดแบ่ง 4 สายอ่านง่าย ครบทั้ง 20 ตำรา!) =====
+// ===== มุมมองหลักสูตรเรียนคาถา 4 สาย (เรียงตามลำดับการเรียน!) =====
 function buildSkillShopView(userId, notice = "") {
   const setup = getUserSkillSetup(userId);
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
 
   const categories = [
-    { key: "ทำลายล้าง", title: "🔥 สายทำลายล้าง (DPS)" },
-    { key: "คุมเกม", title: "❄️ สายคุมเกม / ดีบัฟ" },
-    { key: "ซัพพอร์ต", title: "💚 สายซัพพอร์ต / ปาร์ตี้" },
-    { key: "ศาสตร์มืด", title: "💀 สายศาสตร์มืด" },
+    { key: "ทำลายล้าง", title: "🔥 สายทำลายล้าง (เรียนไล่ทีละขั้น)" },
+    { key: "คุมเกม", title: "❄️ สายคุมเกม / ดีบัฟ (เรียนไล่ทีละขั้น)" },
+    { key: "ซัพพอร์ต", title: "💚 สายซัพพอร์ต / ปาร์ตี้ (เรียนไล่ทีละขั้น)" },
+    { key: "ศาสตร์มืด", title: "💀 สายศาสตร์มืด (เรียนไล่ทีละขั้น)" },
   ];
 
   const fields = categories.map((cat) => {
-    const items = BUYABLE_SKILLS.map((k) => SKILLS[k]).filter(
+    const items = LEARNABLE_SKILLS.map((k) => SKILLS[k]).filter(
       (s) => s.category === cat.key
     );
     const val = items
       .map((s) => {
+        const tier = getSkillTier(s.key);
         const owned = setup.learned.includes(s.key);
-        const lvOk = setup.level >= s.reqLevel;
+        const prereqOk = hasPrereqMet(setup.learned, s.key);
         const badge = owned
           ? "✅"
-          : !lvOk
-            ? `🔒Lv.${s.reqLevel}`
-            : `\`${fmt(s.price)} G\``;
-        return `${s.emoji} **${s.name}** (${badge}) — ${s.desc.split("(")[0].trim()}`;
+          : !prereqOk
+            ? `🔒เรียน ${SKILLS[s.prereq].shortLabel}`
+            : `\`${fmt(s.price)} G\` • ⚡${tier.staminaCost}`;
+        return `${tier.emoji}${s.emoji} **${s.name}** (${badge})`;
       })
       .join("\n");
     return { name: cat.title, value: val || "-" };
   });
 
-  const buyOptions = BUYABLE_SKILLS.filter((k) => !setup.learned.includes(k)).map(
-    (k) => {
-      const s = SKILLS[k];
-      const lvOk = setup.level >= s.reqLevel;
-      const goldOk = ecoUser.galleons >= s.price;
-      const tag = !lvOk
-        ? `🔒 ต้อง Lv.${s.reqLevel}`
-        : !goldOk
-          ? `เงินไม่พอ (${fmt(s.price)} G)`
-          : `เรียนทันที (${fmt(s.price)} G)`;
-      return {
-        label: `${s.name} — ${tag}`,
-        description: `[${s.category}] ${s.desc.slice(0, 80)}`,
-        value: k,
-        emoji: s.emoji,
-      };
-    }
-  );
+  const learnOptions = LEARNABLE_SKILLS.filter(
+    (k) => !setup.learned.includes(k)
+  ).map((k) => {
+    const s = SKILLS[k];
+    const tier = getSkillTier(k);
+    const prereqOk = hasPrereqMet(setup.learned, k);
+    const goldOk = ecoUser.galleons >= s.price;
+    const tag = !prereqOk
+      ? `🔒 ต้องผ่าน ${SKILLS[s.prereq].shortLabel} ก่อน`
+      : !goldOk
+        ? `เงินไม่พอ (${fmt(s.price)} G)`
+        : `สอบ ${tier.stages} ด่าน • ${fmt(s.price)} G • ⚡${tier.staminaCost}`;
+    return {
+      label: `${s.name} — ${tag}`.slice(0, 100),
+      description: `${tier.emoji} ${tier.label} | ${s.desc}`.slice(0, 100),
+      value: k,
+      emoji: s.emoji,
+    };
+  });
 
   const header = notice ? `${notice}\n\n` : "";
   const embed = new EmbedBuilder()
-    .setTitle("🎓 ศูนย์เรียนรู้คาถาฮอกวอตส์ (20 คาถา • เรียนถาวร!)")
+    .setTitle("🎓 หลักสูตรเรียนรู้คาถาฮอกวอตส์ (20 วิชา • 4 ระดับชั้น)")
     .setDescription(
-      `${header}⭐ เลเวลของคุณ: **Lv.${setup.level}** | 💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 เรียนแล้ว **${setup.learned.length}/${SKILL_ORDER.length}** สกิล`
+      `${header}💰 เงินของคุณ: **${fmt(ecoUser.galleons)} G** | 📚 บรรลุแล้ว **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n` +
+        `📘 พื้นฐาน (1 ด่าน • ⚡5) • 📙 กลาง (2 ด่าน • ⚡10) • 📕 สูง (3 ด่าน • ⚡15) • 👑 ปรมาจารย์ (3 ด่าน • ⚡20)`
     )
     .addFields(fields)
     .setColor(0x9b59b6);
 
   const components = [];
-  if (buyOptions.length > 0) {
+  if (learnOptions.length > 0) {
     components.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("skill:buy_select")
-          .setPlaceholder("เลือกคาถาที่ต้องการลงทะเบียนเรียนรู้ถาวร...")
-          .addOptions(buyOptions.slice(0, 25))
+          .setPlaceholder("เลือกวิชาคาถาที่ต้องการลงทะเบียนเรียน & สอบ...")
+          .addOptions(learnOptions.slice(0, 25))
       )
     );
   }
@@ -656,6 +922,79 @@ function buildSkillShopView(userId, notice = "") {
   return { embeds: [embed], components };
 }
 
+// ===== ใบลงทะเบียนเรียน & ยืนยันก่อนเข้าห้องสอบ =====
+function buildEnrollConfirmView(userId, skillKey) {
+  const skill = SKILLS[skillKey];
+  const tier = getSkillTier(skillKey);
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+  const missPct = Math.round(getSkillMiscastChance(skillKey) * 100);
+  const refundOnFail = Math.floor(skill.price * 0.5);
+
+  const backlashLine = skill.darkBacklash
+    ? "\n⚠️ **คำเตือนศาสตร์มืด:** หากสอบตก คาถาจะสะท้อนใส่ตัวจนติด **🩹 บาดเจ็บเบา** เข้าห้องพยาบาล!"
+    : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🎓 ใบลงทะเบียนเข้าเรียน — ${skill.emoji} ${skill.name}`)
+    .setDescription(
+      `• 🏷️ **สายวิชา:** ${skill.category} | **ระดับชั้น:** ${tier.emoji} **${tier.label}**\n` +
+        `• ✨ **ผลคาถาในดันเจี้ยน:** ${skill.desc}\n` +
+        `• ⚡ **ผลคาถาใน PvP:** ${skill.pvpDesc}\n` +
+        `• 🎯 **โอกาสร่ายพลาดหลังเรียนผ่าน:** แค่ **${missPct}%** *(แม่นกว่าม้วนคาถาจากร้านเยอะ!)*\n\n` +
+        `💰 **ค่าเล่าเรียน:** **${fmt(skill.price)} G** *(มี ${fmt(ecoUser.galleons)} G)*\n` +
+        `⚡ **ใช้สเตมิน่าเข้าเรียน:** **${tier.staminaCost} ⚡**\n` +
+        `📝 **รูปแบบการสอบ:** มินิเกมภาคปฏิบัติ **${tier.stages} ด่าน** *(ต้องตอบถูกครบทุกด่านถึงจะผ่าน!)*\n` +
+        `💸 **หากสอบตก:** คืนค่าเล่าเรียนให้ 50% (**+${fmt(refundOnFail)} G** — เสียค่าสอบซ่อม ${fmt(skill.price - refundOnFail)} G)${backlashLine}`
+    )
+    .setColor(0x8e44ad);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`skill:exam_start:${skillKey}`)
+      .setLabel(`จ่าย ${fmt(skill.price)} G & เข้าห้องสอบ!`)
+      .setEmoji("🎓")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(ecoUser.galleons < skill.price),
+    new ButtonBuilder()
+      .setCustomId("skill:shop")
+      .setLabel("กลับไปเลือกวิชาอื่น")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row] };
+}
+
+// ===== มุมมองห้องสอบมินิเกมคาถา =====
+function buildExamStageView(session) {
+  const skill = SKILLS[session.skillKey];
+  const tier = getSkillTier(session.skillKey);
+  const q = session.questions[session.stageIdx];
+
+  const embed = new EmbedBuilder()
+    .setTitle(
+      `📝 ห้องสอบคาถา — ${skill.emoji} ${skill.name} (ด่านที่ ${session.stageIdx + 1}/${session.totalStages})`
+    )
+    .setDescription(
+      `${tier.emoji} **${tier.label}** • สาย${skill.category}\n\n` +
+        `🧙 **คำถามจากศาสตราจารย์:**\n${q.prompt}\n\n` +
+        `*(เลือกคำตอบที่ถูกต้องด้านล่างเพื่อผ่านด่านนี้! ตอบผิด = สอบตกคืนค่าเรียน 50%)*`
+    )
+    .setColor(0xe67e22);
+
+  const rows = session.currentChoices.map((ch, idx) =>
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`skill:exam_pick:${session.stageIdx}:${idx}`)
+        .setLabel(ch.label)
+        .setStyle(ButtonStyle.Primary)
+    )
+  );
+
+  return { embeds: [embed], components: rows };
+}
+
 // ===== มุมมองจัดสกิลดันเจี้ยน 4 ช่อง (Multi-select ทีเดียวจบ!) =====
 function buildEquipDungeonView(userId, notice = "") {
   const setup = getUserSkillSetup(userId);
@@ -678,8 +1017,9 @@ function buildEquipDungeonView(userId, notice = "") {
   const embed = new EmbedBuilder()
     .setTitle("⚔️ จัดชุดสกิลลงดันเจี้ยน (เลือกได้สูงสุด 4 สกิล)")
     .setDescription(
-      `${header}**ชุดสกิลที่ใส่อยู่ตอนนี้:** *(+ ⚡ ปลดอาวุธ ตีฟื้นมานาฟรีติดตัวเสมอ)*\n${curLines}\n\n` +
-        "👇 ติ๊กเลือก 1–4 สกิลจากเมนูด้านล่างแล้วกดปิดเมนูเพื่อบันทึกทันที!"
+      `${header}ชุดสกิลปัจจุบันของคุณ *(ใช้คู่กับท่าพื้นฐาน ⚡ ปลดอาวุธ +20 MP)*:\n` +
+        `${curLines}\n\n` +
+        "👇 *เลือก 1–4 สกิลจากเมนูด้านล่างแล้วกดตกลงเพื่อเปลี่ยนชุดสกิลทันที!*"
     )
     .setColor(0xe74c3c);
 
@@ -689,7 +1029,7 @@ function buildEquipDungeonView(userId, notice = "") {
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("skill:set_dungeon")
-          .setPlaceholder("ติ๊กเลือกสกิลที่ต้องการพกลงดันเจี้ยน (สูงสุด 4 สกิล)...")
+          .setPlaceholder("เลือกสกิลลงดันเจี้ยน (1–4 สกิล)...")
           .setMinValues(1)
           .setMaxValues(Math.min(MAX_DUNGEON_SLOTS, options.length))
           .addOptions(options.slice(0, 25))
@@ -697,7 +1037,7 @@ function buildEquipDungeonView(userId, notice = "") {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId("skill:mybook")
-          .setLabel("กลับสมุดคาถา")
+          .setLabel("กลับไปสมุดคาถา")
           .setEmoji("📖")
           .setStyle(ButtonStyle.Secondary)
       ),
@@ -705,7 +1045,7 @@ function buildEquipDungeonView(userId, notice = "") {
   };
 }
 
-// ===== มุมมองตั้งสกิลประจำตัว PvP (1 ช่อง) =====
+// ===== มุมมองเลือกสกิลประจำตัว PvP (1 ท่าต่อแมตช์) =====
 function buildEquipPvpView(userId, notice = "") {
   const setup = getUserSkillSetup(userId);
   const cur = SKILLS[setup.pvpSignature];
@@ -714,8 +1054,8 @@ function buildEquipPvpView(userId, notice = "") {
   const options = setup.learned.map((k) => {
     const s = SKILLS[k];
     return {
-      label: `${s.name} [${s.category}]`,
-      description: `PvP: ${s.pvpDesc.slice(0, 90)}`,
+      label: `${s.name} (${s.pvpCost > 0 ? `-${s.pvpCost}` : `+${Math.abs(s.pvpCost)}`} แรง)`,
+      description: s.pvpDesc.slice(0, 95),
       value: k,
       emoji: s.emoji,
       default: k === setup.pvpSignature,
@@ -723,11 +1063,11 @@ function buildEquipPvpView(userId, notice = "") {
   });
 
   const embed = new EmbedBuilder()
-    .setTitle("⚡ ตั้งสกิลประจำตัว PvP (Signature Skill — 1 ครั้ง/แมตช์)")
+    .setTitle("⚡ ตั้งสกิลประจำตัว PvP (Signature Skill)")
     .setDescription(
-      `${header}⭐ **สกิลประจำตัว PvP ตอนนี้:** ${cur.emoji} **${cur.name}**\n` +
-        `└ *${cur.pvpDesc}*\n\n` +
-        "สกิลนี้จะไปโผล่เป็นปุ่มไม้ตายประจำตัวใน **ลานประลอง PvP (1v1 / 3v3 / 5v5)** ของคุณโดยเฉพาะ!"
+      `${header}สกิลประจำตัว PvP จะปรากฏเป็นปุ่ม **⭐ ท่าไม้ตายประจำตัว** ในลานประลอง **1v1 / 3v3 / 5v5** *(ใช้ได้ 1 ครั้งต่อแมตช์!)*\n\n` +
+        `⭐ **กำลังตั้งอยู่:** ${cur.emoji} **${cur.name}** *(พลาด ${Math.round(getSkillMiscastChance(cur.key) * 100)}%)*\n` +
+        `└ ${cur.pvpDesc}`
     )
     .setColor(0x2ecc71);
 
@@ -737,13 +1077,13 @@ function buildEquipPvpView(userId, notice = "") {
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("skill:set_pvp")
-          .setPlaceholder("เลือกสกิลประจำตัวที่จะพกเข้าลานประลอง PvP...")
+          .setPlaceholder("เลือกสกิลประจำตัวสำหรับ PvP...")
           .addOptions(options.slice(0, 25))
       ),
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId("skill:mybook")
-          .setLabel("กลับสมุดคาถา")
+          .setLabel("กลับไปสมุดคาถา")
           .setEmoji("📖")
           .setStyle(ButtonStyle.Secondary)
       ),
@@ -784,43 +1124,23 @@ async function handleSkillInteraction(interaction) {
       const u = getRpgUser(stats, userId);
       if (u.learnedSkills.includes(skillKey)) {
         await interaction.update(
-          buildSkillShopView(userId, `✅ มึงเรียน **${skill.name}** ไปแล้วเพื่อน!`)
+          buildSkillShopView(userId, `✅ มึงเรียนผ่าน **${skill.name}** ไปแล้วเพื่อน!`)
         );
         return true;
       }
-      if (u.level < skill.reqLevel) {
+      if (!hasPrereqMet(u.learnedSkills, skillKey)) {
+        const pre = SKILLS[skill.prereq];
         await interaction.update(
           buildSkillShopView(
             userId,
-            `🔒 ยังเรียน **${skill.name}** ไม่ได้เพื่อน! ต้องเลเวล **Lv.${skill.reqLevel}** ก่อน *(ตอนนี้ Lv.${u.level} — ไปเก็บเวลที่ห้องดันเจี้ยน!)*`
+            `🔒 ยังลงเรียน **${skill.name}** ไม่ได้เพื่อน! ต้องเรียนและสอบผ่าน ${pre.emoji} **${pre.name}** ในสาย${skill.category}ก่อนนะ!`
           )
         );
         return true;
       }
 
-      const eco = loadEconomy();
-      const ecoUser = getEconomyUser(eco, userId);
-      if (ecoUser.galleons < skill.price) {
-        await interaction.update(
-          buildSkillShopView(
-            userId,
-            `❌ เงินไม่พอจ่ายค่าเรียน **${skill.name}** *(ต้องการ **${fmt(skill.price)} G** มี **${fmt(ecoUser.galleons)} G**)*`
-          )
-        );
-        return true;
-      }
-
-      ecoUser.galleons -= skill.price;
-      saveEconomy(eco);
-      u.learnedSkills.push(skillKey);
-      saveRpgStats(stats);
-
-      await interaction.update(
-        buildSkillShopView(
-          userId,
-          `🎉 **เรียนรู้คาถาใหม่สำเร็จ!!** ได้รับ ${skill.emoji} **${skill.name}** ติดตัวถาวร! *(หัก ${fmt(skill.price)} G • กดปุ่ม **⚔️ ไปจัดสกิลดันเจี้ยน** หรือ **⚡ ตั้งสกิล PvP** เพื่อสวมใส่ได้เลย!)*`
-        )
-      );
+      // แสดงใบลงทะเบียนเรียน & ยืนยันค่าเรียน/สเตมิน่าก่อนเริ่มสอบ!
+      await interaction.update(buildEnrollConfirmView(userId, skillKey));
       return true;
     }
 
@@ -876,7 +1196,9 @@ async function handleSkillInteraction(interaction) {
 
   if (!interaction.isButton()) return false;
 
-  const action = interaction.customId.split(":")[1];
+  const parts = interaction.customId.split(":");
+  const action = parts[1];
+
   if (action === "mybook") {
     await respond(buildMySpellbookView(userId, displayName));
     return true;
@@ -894,13 +1216,186 @@ async function handleSkillInteraction(interaction) {
     return true;
   }
 
+  // ===== เริ่มเข้าห้องสอบคาถา (หักค่าเรียน + สเตมิน่า) =====
+  if (action === "exam_start") {
+    const skillKey = parts[2];
+    const skill = SKILLS[skillKey];
+    if (!skill) return false;
+    const tier = getSkillTier(skillKey);
+
+    const stats = loadRpgStats();
+    const u = getRpgUser(stats, userId);
+    if (u.learnedSkills.includes(skillKey)) {
+      await interaction.update(
+        buildSkillShopView(userId, `✅ มึงบรรลุ **${skill.name}** ไปแล้วเพื่อน!`)
+      );
+      return true;
+    }
+    if (!hasPrereqMet(u.learnedSkills, skillKey)) {
+      const pre = SKILLS[skill.prereq];
+      await interaction.update(
+        buildSkillShopView(
+          userId,
+          `🔒 ต้องผ่านวิชา ${pre.emoji} **${pre.name}** ก่อนนะเพื่อน!`
+        )
+      );
+      return true;
+    }
+
+    const eco = loadEconomy();
+    const ecoUser = getEconomyUser(eco, userId);
+    if (ecoUser.galleons < skill.price) {
+      await interaction.update(
+        buildSkillShopView(
+          userId,
+          `❌ เงินไม่พอจ่ายค่าเล่าเรียน **${skill.name}** *(ต้องการ **${fmt(skill.price)} G** มี **${fmt(ecoUser.galleons)} G**)*`
+        )
+      );
+      return true;
+    }
+
+    // เช็กและหักสเตมิน่าก่อนเข้าเรียน
+    const energyRes = consumeEnergy(userId, tier.staminaCost);
+    if (!energyRes.ok) {
+      const low = buildLowEnergyReply(energyRes);
+      await interaction.update({
+        content: low.content,
+        embeds: [],
+        components: low.components,
+      });
+      return true;
+    }
+
+    // หักค่าเล่าเรียน (โหลด eco ใหม่หลัง consumeEnergy เพื่อให้ cache sync)
+    const eco2 = loadEconomy();
+    const ecoUser2 = getEconomyUser(eco2, userId);
+    ecoUser2.galleons -= skill.price;
+    saveEconomy(eco2);
+
+    const bank = EXAM_BANKS[skill.category] || EXAM_BANKS["ทำลายล้าง"];
+    const pickedQs = [...bank]
+      .sort(() => Math.random() - 0.5)
+      .slice(0, tier.stages);
+
+    const session = {
+      skillKey,
+      stageIdx: 0,
+      totalStages: pickedQs.length,
+      questions: pickedQs,
+      currentChoices: pickedQs[0].choices
+        .map((c) => ({ ...c }))
+        .sort(() => Math.random() - 0.5),
+      createdAt: Date.now(),
+    };
+    activeExamSessions.set(userId, session);
+
+    await interaction.update(buildExamStageView(session));
+    return true;
+  }
+
+  // ===== ตอบข้อสอบแต่ละด่าน =====
+  if (action === "exam_pick") {
+    const expectedStage = parseInt(parts[2], 10);
+    const choiceIdx = parseInt(parts[3], 10);
+    const session = activeExamSessions.get(userId);
+
+    if (
+      !session ||
+      session.stageIdx !== expectedStage ||
+      Date.now() - session.createdAt > EXAM_SESSION_TTL_MS
+    ) {
+      activeExamSessions.delete(userId);
+      await interaction.update(
+        buildSkillShopView(userId, "⌛ ห้องสอบหมดเวลาแล้วเพื่อน ลงทะเบียนเรียนใหม่ได้เลย")
+      );
+      return true;
+    }
+
+    const skill = SKILLS[session.skillKey];
+    const tier = getSkillTier(session.skillKey);
+    const picked = session.currentChoices[choiceIdx];
+    if (!picked) return false;
+
+    // 💥 ตอบผิด = สอบตก! (คืนค่าเล่าเรียน 50% + สายศาสตร์มืดระดับสูงติดบาดเจ็บเบา!)
+    if (!picked.correct) {
+      activeExamSessions.delete(userId);
+      const refund = Math.floor(skill.price * 0.5);
+      const lost = skill.price - refund;
+      const eco = loadEconomy();
+      const ecoUser = getEconomyUser(eco, userId);
+      ecoUser.galleons += refund;
+      saveEconomy(eco);
+
+      const backlashText = skill.darkBacklash
+        ? "\n🩹 **พลังศาสตร์มืดสะท้อนใส่ตัว!** คุณได้รับ **บาดเจ็บเบา** ถูกหามส่งห้องพยาบาล **5 นาที** *(ค่ารักษา 150 G)*!"
+        : "";
+
+      await interaction.update(
+        buildSkillShopView(
+          userId,
+          `💥 **สอบตกด่านที่ ${session.stageIdx + 1}/${session.totalStages}!** ไม้กายสิทธิ์พ่นควันฟู่ขณะฝึก ${skill.emoji} **${skill.name}**!\n` +
+            `💸 เสียค่าสอบซ่อม **-${fmt(lost)} G** *(คืนค่าเล่าเรียนให้ 50% = **+${fmt(refund)} G** • คงเหลือ **${fmt(ecoUser.galleons)} G**)*${backlashText}`
+        )
+      );
+
+      if (skill.darkBacklash) {
+        await sendToHospital(interaction.client, [userId], {
+          severity: "light",
+          reason: `สอบฝึกคาถาศาสตร์มืด ${skill.name} พลาดจนพลังสะท้อนใส่ตัว`,
+        });
+      }
+      return true;
+    }
+
+    // ผ่านด่านนี้ -> ถ้ายังมีด่านต่อไป ขึ้นด่านถัดไป!
+    if (session.stageIdx + 1 < session.totalStages) {
+      session.stageIdx += 1;
+      session.currentChoices = session.questions[session.stageIdx].choices
+        .map((c) => ({ ...c }))
+        .sort(() => Math.random() - 0.5);
+      session.createdAt = Date.now();
+      await interaction.update(buildExamStageView(session));
+      return true;
+    }
+
+    // 🎉 สอบผ่านครบทุกด่าน! บรรลุคาถาถาวร!
+    activeExamSessions.delete(userId);
+    const stats = loadRpgStats();
+    const u = getRpgUser(stats, userId);
+    if (!u.learnedSkills.includes(skill.key)) {
+      u.learnedSkills.push(skill.key);
+      saveRpgStats(stats);
+    }
+
+    await interaction.update(
+      buildSkillShopView(
+        userId,
+        `🎉🎓 **สอบผ่านครบ ${session.totalStages} ด่าน! บรรลุวิชา ${tier.emoji}${skill.emoji} ${skill.name} ถาวรแล้ว!!**\n` +
+          `*(โอกาสร่ายพลาดแค่ **${Math.round(getSkillMiscastChance(skill.key) * 100)}%** • กดปุ่ม **⚔️ ไปจัดสกิลดันเจี้ยน** หรือ **⚡ ตั้งสกิล PvP** เพื่อสวมใส่ได้เลย!)*`
+      )
+    );
+
+    if (skill.tier === "high" || skill.tier === "master") {
+      await interaction.channel
+        ?.send(
+          `🎓✨ **ยินดีกับบัณฑิตเวทมนตร์!!** <@${userId}> สอบผ่านหลักสูตร **${tier.emoji} ${tier.label}** บรรลุคาถา ${skill.emoji} **${skill.name}** สำเร็จแล้ว!!`
+        )
+        .catch(() => {});
+    }
+    return true;
+  }
+
   return false;
 }
 
 module.exports = {
   SKILLS,
   SKILL_ORDER,
+  SPELL_TIERS,
+  SCROLL_MISCAST_CHANCE,
   MAX_DUNGEON_SLOTS,
+  getSkillTier,
+  getSkillMiscastChance,
   isSkillCommand,
   getUserSkillSetup,
   buildSkillPanelPayload,
