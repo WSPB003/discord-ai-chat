@@ -95,17 +95,22 @@ const req = http.request(
         }
         const fmt = (n) => Math.floor(Number(n) || 0).toLocaleString();
         if (data.action === "rollbackgacha") {
-          const modeLabel = data.dryRun ? "🔍 [DRY-RUN PREVIEW — ยังไม่ได้ลบจริง]" : "🧹 [ROLLBACK GACHA สำเร็จ!!]";
+          const modeLabel = data.dryRun ? "🔍 [DRY-RUN PREVIEW — ยังไม่ได้ลบจริง]" : "🧹 [ROLLBACK GACHA + คอกสัตว์ สำเร็จ!!]";
           console.log(
             `${modeLabel}\n` +
               `   ผู้เล่นที่ได้รับผลกระทบ: ${data.usersCount} คน\n` +
               `   ไอเทมกล่องสุ่มที่ดึงคืน: ${data.totalItemsRemoved} ชิ้น\n` +
               `   สัตว์หายาก/ตำนานที่ดึงคืน: ${data.totalPetsRemoved} ตัว\n` +
-              `   ยอดเงินคืนรวม (เรต ${fmt(data.refundPerPull)} G/ครั้ง): +${fmt(data.totalRefunded)} G`
+              `   คอกสัตว์ที่รีเซ็ตกลับ 3 ช่อง: ${data.totalBarnsReset || 0} คน\n` +
+              `   ยอดเงินคืนรวม (กล่อง ${fmt(data.refundPerPull)} G/ครั้ง + ค่าขยายคอก): +${fmt(data.totalRefunded)} G`
           );
           for (const row of data.affected || []) {
+            const barnNote =
+              row.prevBarnSlots > 3
+                ? ` | คอก ${row.prevBarnSlots}->3 (+${fmt(row.barnRefund)} G)`
+                : "";
             console.log(
-              `   - User ${row.userId}: เปิด ${row.pulls} ครั้ง | คืน +${fmt(row.refund)} G (ยอดใหม่ ${fmt(row.newWallet)} G) | ของ: ${row.itemNames.join(", ") || "-"}${row.petsRemoved.length ? ` | สัตว์: ${row.petsRemoved.join(", ")}` : ""}`
+              `   - User ${row.userId}: เปิด ${row.pulls} ครั้ง | คืนรวม +${fmt(row.refund)} G (ยอดใหม่ ${fmt(row.newWallet)} G)${barnNote} | ของ: ${row.itemNames.join(", ") || "-"}${row.petsRemoved.length ? ` | สัตว์: ${row.petsRemoved.join(", ")}` : ""}`
             );
           }
         } else if (data.action === "bal") {
