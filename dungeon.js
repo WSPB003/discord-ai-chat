@@ -89,6 +89,13 @@ function makeHpBar(cur, max, len = 7, color = "🟩") {
   return color.repeat(filled) + "⬛".repeat(len - filled);
 }
 
+function getPlayerHpBarEmoji(hp, maxHp) {
+  const ratio = hp / Math.max(1, maxHp);
+  if (ratio <= 0.25) return "🟥";
+  if (ratio <= 0.5) return "🟨";
+  return "🟩";
+}
+
 function buildDungeonBannerAttachment() {
   if (!fs.existsSync(DUNGEON_BANNER_FILE)) return null;
   return {
@@ -1919,6 +1926,7 @@ function buildSoloBattlePayload(run, logText = "") {
       : " [🌌 บอสอเวจี!!]"
     : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`;
 
+  const hpColor = getPlayerHpBarEmoji(f.hp, f.maxHp);
   const embed = new EmbedBuilder()
     .setTitle(`🏰 หอคอยชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${run.turn}`)
     .setDescription(
@@ -1926,7 +1934,8 @@ function buildSoloBattlePayload(run, logText = "") {
         `**${spec.enemyName}**${formatBossDebuffs(run)}\n` +
         `❤️ **${fmt(run.bossHp)}/${fmt(run.bossMaxHp)}** ${makeHpBar(run.bossHp, run.bossMaxHp, 8, "🟥")}\n\n` +
         `🧙 **${f.name}** *(Lv.${f.level} • ${f.wandName})*${formatFighterBuffs(f)}\n` +
-        `❤️ **${f.hp}/${f.maxHp}** ${makeHpBar(f.hp, f.maxHp, 7, "🟩")}  |  💧 **${f.mp}/${f.maxMp} MP**`
+        `❤️ **HP:** ${makeHpBar(f.hp, f.maxHp, 8, hpColor)} **${f.hp}/${f.maxHp}**\n` +
+        `💧 **MP:** ${makeHpBar(f.mp, f.maxMp, 8, "🟦")} **${f.mp}/${f.maxMp}**`
     )
     .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6);
 
@@ -2074,16 +2083,19 @@ function buildPartyBattlePayload(party, logText = "") {
   const memberLines = party.fighters.map((f, idx) => {
     const dead = f.hp <= 0;
     const isTurn = idx === party.turnIndex && !dead;
-    const statusTag = dead
-      ? "💀 *(หมดสติ)*"
-      : `${formatFighterBuffs(f)} ❤️ **${f.hp}/${f.maxHp}** | 💧 **${f.mp} MP**`;
-    if (isTurn) {
-      return `🔥 **▶ [ตาตอนนี้!]** <@${f.id}> *(Lv.${f.level})* — ${statusTag}`;
-    }
     if (dead) {
-      return `💀 ~~<@${f.id}>~~ *(หมดสติ)*`;
+      return `💀 ~~<@${f.id}>~~ *(Lv.${f.level} — หมดสติ)*`;
     }
-    return `▫️ <@${f.id}> *(Lv.${f.level})* — ${statusTag}`;
+    const barLen = isTurn ? 6 : 5;
+    const hpColor = getPlayerHpBarEmoji(f.hp, f.maxHp);
+    const hpBar = makeHpBar(f.hp, f.maxHp, barLen, hpColor);
+    const mpBar = makeHpBar(f.mp, f.maxMp, barLen, "🟦");
+    const buffs = formatFighterBuffs(f);
+    const statsLine = `┗ ❤️ ${hpBar} **${f.hp}/${f.maxHp}** | 💧 ${mpBar} **${f.mp}/${f.maxMp}**`;
+    if (isTurn) {
+      return `🔥 **▶ [ตาตอนนี้!]** <@${f.id}> *(Lv.${f.level})*${buffs}\n${statsLine}`;
+    }
+    return `▫️ <@${f.id}> *(Lv.${f.level})*${buffs}\n${statsLine}`;
   });
 
   const bossTitleTag = spec.isAbyssBoss
