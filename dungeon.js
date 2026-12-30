@@ -191,10 +191,11 @@ function getFloorSpec(floor) {
   const zone = getZoneForFloor(f);
   const isBoss = f % 5 === 0;
   const isNightmare = f >= 20; // ชั้น 20–30: โหมดนรก ยากขึ้นเท่าตัว (×2) + สกิลบอสหลากหลาย + รางวัลจัดเต็ม!
-  const isAbyssBoss = isBoss && f >= 25; // บอสชั้น 25 & 30: บอสมหาภัยระดับอเวจี (ร่างแท้จริง + สกิลครบชุด!)
+  const isAbyssZone = f >= 25; // ชั้น 25–30: เขตอเวจี ตีหมู่แรงมากทุกชั้น!
+  const isAbyssBoss = isBoss && f >= 25; // บอสชั้น 25 & 30: บอสมหาภัยระดับอเวจี (ตีหมู่ทุกท่า + ร่างแท้จริง + สกิลครบชุด!)
   const diffMult = isNightmare ? 2.0 : 1.0;
   const abyssHpMult = isAbyssBoss ? 1.6 : 1.0;
-  const abyssAtkMult = isAbyssBoss ? 1.35 : 1.0;
+  const abyssAtkMult = isAbyssBoss ? 1.65 : isAbyssZone ? 1.35 : 1.0;
   const rewardGoldMult = (isNightmare ? 2.0 : 1.0) * (isAbyssBoss ? 1.5 : 1.0);
   const rewardXpMult = (isNightmare ? 1.8 : 1.0) * (isAbyssBoss ? 1.5 : 1.0);
 
@@ -229,6 +230,7 @@ function getFloorSpec(floor) {
     zone,
     isBoss,
     isNightmare,
+    isAbyssZone,
     isAbyssBoss,
     diffMult,
     enemyName,
@@ -1264,54 +1266,50 @@ function applyBossTurn(battle, targets) {
     if (battle.turn % 2 === 0 || Math.random() < 0.85) {
       const picked = abyssSkillPool[randInt(0, abyssSkillPool.length - 1)];
 
-      // 1) 🩸 ดูดเลือดอเวจี (ตีหมู่หรือตีเดี่ยวหนักๆ + ดูดเลือดฟื้น 65% ของดาเมจรวม!)
+      // 1) 🩸 ดูดเลือดอเวจี (ตีหมู่ AoE แรงมาก + ดูดเลือดฟื้น 65% ของดาเมจรวม!)
       if (picked === "abyss_lifesteal") {
-        if (alive.length > 1) {
-          let totalDealt = 0;
-          const hits = [];
-          for (const t of alive) {
-            const res = applyHitToTarget(t, Math.round(baseRoll * 0.8));
-            totalDealt += res.dmg;
-            hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
-          }
-          const healAmt = Math.max(80, Math.round(totalDealt * 0.65));
-          battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healAmt);
-          logs.push(
-            `🩸 **${battle.spec.enemyName}** ร่าย **สูบโลหิตอเวจี (ตีหมู่ AoE + ดูดเลือด)** ฟื้นเลือด **+${fmt(healAmt)} HP**! → ${hits.join(" | ")}`
-          );
-        } else {
-          const t = alive[0];
-          const res = applyHitToTarget(t, Math.round(baseRoll * 1.25));
-          const healAmt = Math.max(70, Math.round(res.dmg * 0.85));
-          battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healAmt);
-          logs.push(
-            `🩸 **${battle.spec.enemyName}** ร่าย **สูบโลหิตอเวจี** ใส่ **${t.name}** ทำดาเมจ **${res.dmg}**${res.modNote} + ดูดเลือดฟื้นตัวเอง **+${fmt(healAmt)} HP**!${res.ko}`
-          );
+        let totalDealt = 0;
+        const hits = [];
+        const mult = alive.length > 1 ? 0.95 : 1.35;
+        for (const t of alive) {
+          const res = applyHitToTarget(t, Math.round(baseRoll * mult));
+          totalDealt += res.dmg;
+          hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
         }
-        return logs;
-      }
-
-      // 2) 🛡️ กางเกราะเวทมนตร์ (ลดดาเมจที่บอสได้รับ -50% ตลอดรอบหน้า + ซัด 1 เป้าหมาย!)
-      if (picked === "abyss_magic_shield") {
-        battle.bossShield = 1;
-        const t = alive[randInt(0, alive.length - 1)];
-        const res = applyHitToTarget(t, Math.round(baseRoll * 0.95));
+        const healAmt = Math.max(90, Math.round(totalDealt * 0.65));
+        battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healAmt);
         logs.push(
-          `🛡️ **${battle.spec.enemyName}** กาง **เกราะเวทมนตร์ทมิฬ** *(ลดดาเมจที่บอสได้รับ -50% ตลอดรอบหน้า! ใช้คาถาเจาะเกราะทำลายได้)* พร้อมซัด **${t.name}** **-${res.dmg} HP**${res.modNote}${res.ko}`
+          `🩸 **${battle.spec.enemyName}** ร่าย **สูบโลหิตอเวจี (ตีหมู่ AoE แรง + ดูดเลือด)** ฟื้นเลือด **+${fmt(healAmt)} HP**! → ${hits.join(" | ")}`
         );
         return logs;
       }
 
-      // 3) 🪞 กางเกราะสะท้อนการโจมตี (สะท้อน 30% ดาเมจกลับใส่คนตีตลอดรอบหน้า + คลื่นพลังหมู่!)
-      if (picked === "abyss_reflect_shield") {
-        battle.bossReflect = 1;
+      // 2) 🛡️ กางเกราะเวทมนตร์ (ลดดาเมจที่บอสได้รับ -50% ตลอดรอบหน้า + คลื่นกระแทกตีหมู่ AoE!)
+      if (picked === "abyss_magic_shield") {
+        battle.bossShield = 1;
         const hits = [];
+        const mult = alive.length > 1 ? 0.85 : 1.15;
         for (const t of alive) {
-          const res = applyHitToTarget(t, Math.round(baseRoll * 0.55));
+          const res = applyHitToTarget(t, Math.round(baseRoll * mult));
           hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
         }
         logs.push(
-          `🪞 **${battle.spec.enemyName}** กาง **เกราะกระจกสะท้อนเวท!** *(ใครตีบอสรอบหน้าโดนสะท้อนดาเมจกลับ **30%**!)* พร้อมคลื่นกระแทกหมู่ → ${hits.join(" | ")}`
+          `🛡️ **${battle.spec.enemyName}** กาง **เกราะเวทมนตร์ทมิฬ** *(ลดดาเมจที่บอสได้รับ -50% รอบหน้า!)* พร้อมคลื่นเวท **ตีหมู่ AoE** → ${hits.join(" | ")}`
+        );
+        return logs;
+      }
+
+      // 3) 🪞 กางเกราะสะท้อนการโจมตี (สะท้อน 30% ดาเมจกลับใส่คนตีตลอดรอบหน้า + คลื่นพลังตีหมู่แรง!)
+      if (picked === "abyss_reflect_shield") {
+        battle.bossReflect = 1;
+        const hits = [];
+        const mult = alive.length > 1 ? 0.75 : 1.05;
+        for (const t of alive) {
+          const res = applyHitToTarget(t, Math.round(baseRoll * mult));
+          hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+        }
+        logs.push(
+          `🪞 **${battle.spec.enemyName}** กาง **เกราะกระจกสะท้อนเวท!** *(ใครตีบอสรอบหน้าโดนสะท้อนดาเมจกลับ **30%**!)* พร้อมคลื่นกระแทก **ตีหมู่ AoE** → ${hits.join(" | ")}`
         );
         return logs;
       }
@@ -1324,7 +1322,7 @@ function applyBossTurn(battle, targets) {
           const others = alive.filter((_, i) => i !== ctrlIdx);
           const victim = others[randInt(0, others.length - 1)];
           const rawFf = Math.round(
-            (randInt(26, 38) + (controlled.bonusDmg || 0) * 0.8) *
+            (randInt(32, 46) + (controlled.bonusDmg || 0) * 0.9) *
               (battle.bossTrueForm ? 1.25 : 1.0)
           );
           let ffDmg = rawFf;
@@ -1342,9 +1340,9 @@ function applyBossTurn(battle, targets) {
         } else {
           const t = alive[0];
           const selfDmg = Math.max(
-            20,
+            28,
             Math.round(
-              (randInt(24, 34) + (t.bonusDmg || 0) * 0.75) *
+              (randInt(30, 42) + (t.bonusDmg || 0) * 0.85) *
                 (battle.bossTrueForm ? 1.25 : 1.0)
             )
           );
@@ -1358,19 +1356,23 @@ function applyBossTurn(battle, targets) {
         return logs;
       }
 
-      // 5) ⚔️ เวทตีเจาะเกราะ 100% (ทะลุเกราะเวทผู้เล่นเต็มๆ + โจมตีหนัก!)
+      // 5) ⚔️ เวทตีเจาะเกราะ 100% (ตีหมู่ AoE ทะลุเกราะเวททุกคนเต็มๆ + แรงสุดขีด!)
       if (picked === "abyss_true_pierce") {
-        const t = alive[randInt(0, alive.length - 1)];
-        const res = applyHitToTarget(t, Math.round(baseRoll * 1.45), {
-          pierceShield: "full",
-        });
+        const hits = [];
+        const mult = alive.length > 1 ? 1.15 : 1.55;
+        for (const t of alive) {
+          const res = applyHitToTarget(t, Math.round(baseRoll * mult), {
+            pierceShield: "full",
+          });
+          hits.push(`**${t.name}** -${res.dmg}${res.modNote}${res.ko}`);
+        }
         logs.push(
-          `⚔️💥 **${battle.spec.enemyName}** ร่าย **เวททะลวงเกราะมรณะ (เจาะเกราะ 100%)** ใส่ **${t.name}** ทำดาเมจ **${res.dmg}**${res.modNote}${res.ko}`
+          `⚔️💥 **${battle.spec.enemyName}** ร่าย **เวททะลวงเกราะมรณะ (ตีหมู่ AoE เจาะเกราะ 100%!!)** กวาดทั้งตี้ → ${hits.join(" | ")}`
         );
         return logs;
       }
 
-      // 6) 🌠 สกิลตำนานที่ผู้เล่นใช้! (อุกกาบาตเวท / เพลิงปีศาจ / กรีดแทงขั้นสุด / คำสาปพิฆาตต้องห้าม)
+      // 6) 🌠 สกิลตำนานที่ผู้เล่นใช้! (ทุกท่าตีหมู่ AoE แรงมาก!)
       if (picked === "abyss_legendary_spell") {
         const legRoll = randInt(1, 4);
         if (legRoll === 1) {
@@ -1379,7 +1381,7 @@ function applyBossTurn(battle, targets) {
           for (const t of alive) {
             const res = applyHitToTarget(
               t,
-              Math.round(baseRoll * (alive.length > 1 ? 0.95 : 1.35))
+              Math.round(baseRoll * (alive.length > 1 ? 1.1 : 1.45))
             );
             hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
           }
@@ -1392,53 +1394,63 @@ function applyBossTurn(battle, targets) {
           for (const t of alive) {
             const res = applyHitToTarget(
               t,
-              Math.round(baseRoll * (alive.length > 1 ? 0.9 : 1.3)),
+              Math.round(baseRoll * (alive.length > 1 ? 1.05 : 1.4)),
               { pierceShield: true }
             );
-            t.mp = Math.max(0, t.mp - 15);
+            t.mp = Math.max(0, t.mp - 20);
             hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
           }
           logs.push(
-            `☄️🔥 **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **เพลิงปีศาจ (Fiendfyre — ตีหมู่เจาะเกราะ)!!** สูบ -15 MP ทุกคน → ${hits.join(" | ")}`
+            `☄️🔥 **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **เพลิงปีศาจ (Fiendfyre — ตีหมู่เจาะเกราะ)!!** สูบ -20 MP ทุกคน → ${hits.join(" | ")}`
           );
         } else if (legRoll === 3) {
-          // 💀 กรีดแทงขั้นสุด (Crucio Mastery — เจาะเกราะ 100% + สูบ MP + ลบบัฟ!)
-          const t = alive[randInt(0, alive.length - 1)];
-          const res = applyHitToTarget(t, Math.round(baseRoll * 1.4), {
-            pierceShield: "full",
-          });
-          t.mp = Math.max(0, t.mp - 25);
-          t.empowered = false;
+          // 💀 กรีดแทงขั้นสุด (Crucio Mastery — ตีหมู่ AoE เจาะเกราะ 100% + สูบ MP + ลบบัฟ!)
+          const hits = [];
+          for (const t of alive) {
+            const res = applyHitToTarget(
+              t,
+              Math.round(baseRoll * (alive.length > 1 ? 1.05 : 1.45)),
+              { pierceShield: "full" }
+            );
+            t.mp = Math.max(0, t.mp - 25);
+            t.empowered = false;
+            hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+          }
           logs.push(
-            `💀⚡ **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **กรีดแทงขั้นสุด (Crucio Mastery)!!** ซัด **${t.name}** ทะลุเกราะ **-${res.dmg} HP**${res.modNote} + สูบ **-25 MP**${res.ko}`
+            `💀⚡ **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **กรีดแทงขั้นสุด (Crucio Mastery — ตีหมู่เจาะเกราะ 100%)!!** สูบ -25 MP ทุกคน → ${hits.join(" | ")}`
           );
         } else {
-          // ☠️ คำสาปพิฆาตต้องห้าม (Avada Mastery — เจาะเกราะ 100% แรงสุดขีด!)
-          const t = alive[randInt(0, alive.length - 1)];
-          const res = applyHitToTarget(t, Math.round(baseRoll * 1.6), {
-            pierceShield: "full",
-          });
+          // ☠️ คำสาปพิฆาตต้องห้าม (Avada Mastery — ตีหมู่ AoE เจาะเกราะ 100% แรงสุดขีด!)
+          const hits = [];
+          for (const t of alive) {
+            const res = applyHitToTarget(
+              t,
+              Math.round(baseRoll * (alive.length > 1 ? 1.2 : 1.65)),
+              { pierceShield: "full" }
+            );
+            hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+          }
           logs.push(
-            `☠️⚡ **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **คำสาปพิฆาตต้องห้าม (Avada Mastery)!!** ทะลวงเกราะใส่ **${t.name}** **-${res.dmg} HP**${res.modNote}${res.ko}!!`
+            `☠️⚡ **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **คำสาปพิฆาตต้องห้าม (Avada Mastery — ตีหมู่เจาะเกราะ 100%)!!** กวาดทั้งสนาม → ${hits.join(" | ")}`
           );
         }
         return logs;
       }
 
-      // 7) 🌊 มหาพายุอเวจี (ตีหมู่ AoE กวาดทั้งตี้ + สูบ -15 MP!)
+      // 7) 🌪️ มหาพายุอเวจี (ตีหมู่ AoE กวาดทั้งตี้แรงมาก + สูบ -20 MP!)
       if (picked === "abyss_aoe_cataclysm") {
         const hits = [];
         for (const t of alive) {
           const res = applyHitToTarget(
             t,
-            Math.round(baseRoll * (alive.length > 1 ? 0.9 : 1.3)),
+            Math.round(baseRoll * (alive.length > 1 ? 1.05 : 1.45)),
             { pierceShield: true }
           );
-          t.mp = Math.max(0, t.mp - 15);
+          t.mp = Math.max(0, t.mp - 20);
           hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
         }
         logs.push(
-          `🌪️💀 **${battle.spec.enemyName}** ปลดปล่อย **มหาพายุอเวจี (ตีหมู่ AoE เจาะเกราะ)** กวาดทั้งตี้ + สูบ -15 MP! → ${hits.join(" | ")}`
+          `🌪️💀 **${battle.spec.enemyName}** ปลดปล่อย **มหาพายุอเวจี (ตีหมู่ AoE เจาะเกราะ)** กวาดทั้งตี้ + สูบ -20 MP! → ${hits.join(" | ")}`
         );
         return logs;
       }
@@ -1459,19 +1471,25 @@ function applyBossTurn(battle, targets) {
       }
     }
 
-    // โจมตีปกติของบอสชั้น 25+ (ถ้าอยู่ในร่างแท้จริงจะตีเจาะเกราะ + ดูดเลือดติดตัวด้วย!)
-    const target = alive[randInt(0, alive.length - 1)];
-    const res = applyHitToTarget(target, Math.round(baseRoll * 1.15), {
-      pierceShield: battle.bossTrueForm ? "full" : false,
-    });
+    // โจมตีปกติของบอสชั้น 25+ ก็เป็น ตีหมู่ AoE แรง! (ถ้าอยู่ในร่างแท้จริงจะตีเจาะเกราะ 100% + ดูดเลือดติดตัวด้วย!)
+    let totalNormalDmg = 0;
+    const normalHits = [];
+    const nMult = alive.length > 1 ? 0.95 : 1.3;
+    for (const t of alive) {
+      const res = applyHitToTarget(t, Math.round(baseRoll * nMult), {
+        pierceShield: battle.bossTrueForm ? "full" : false,
+      });
+      totalNormalDmg += res.dmg;
+      normalHits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+    }
     let drainNote = "";
     if (battle.bossTrueForm) {
-      const drain = Math.max(30, Math.round(res.dmg * 0.35));
+      const drain = Math.max(40, Math.round(totalNormalDmg * 0.35));
       battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + drain);
-      drainNote = ` + ดูดเลือด **+${drain} HP**`;
+      drainNote = ` + ดูดเลือด **+${fmt(drain)} HP**`;
     }
     logs.push(
-      `👹⚡ **${battle.spec.enemyName}** โจมตีรุนแรงใส่ **${target.name}** ทำดาเมจ **${res.dmg}**${res.modNote}${drainNote}${res.ko}`
+      `👹⚡ **${battle.spec.enemyName}** ฟาดคลื่นพลัง **ตีหมู่ AoE แรง!!**${battle.bossTrueForm ? " *(เจาะเกราะ 100%)*" : ""}${drainNote} → ${normalHits.join(" | ")}`
     );
     return logs;
   }
@@ -1640,6 +1658,23 @@ function applyBossTurn(battle, targets) {
     logs.push(
       `💚 **${battle.spec.enemyName}** เร่งพลังบอสฟื้นฟูบาดแผล เพิ่มเลือดตัวเอง **+${fmt(actualHeal)} HP**!`
     );
+    return logs;
+  }
+
+  // ชั้น 25–29 (มอนสเตอร์เขตอเวจี): ตีหมู่ AoE แรงทุกเทิร์น!
+  if (battle.spec.isAbyssZone && alive.length > 1) {
+    const mult = isSpecial ? 1.15 : 0.9;
+    const hits = [];
+    for (const t of alive) {
+      const res = applyHitToTarget(t, Math.round(baseRoll * mult), {
+        pierceShield: isSpecial,
+      });
+      hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+    }
+    const moveDesc = isSpecial
+      ? `💢 **${battle.spec.enemyName}** ปลดปล่อย **${battle.spec.bossSkill} (ตีหมู่ AoE แรง!)**`
+      : `👹⚡ **${battle.spec.enemyName}** กวาดโจมตี **ตีหมู่ AoE แรง!**`;
+    logs.push(`${moveDesc} → ${hits.join(" | ")}`);
     return logs;
   }
 
