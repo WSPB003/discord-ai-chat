@@ -113,6 +113,7 @@ const {
   setOnDungeonPublicEvent,
   hasActiveDungeonPartyInChannel,
   cleanupDungeonOnShutdown,
+  resetAllActiveDungeons,
 } = require("./dungeon");
 const {
   isSkillCommand,
@@ -1078,8 +1079,12 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // พิมพ์ !menu หรือ !panel ในห้องต่างๆ เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่
-  if (trimmedLower === "!menu" || trimmedLower === "!panel") {
+  // พิมพ์ !menu, !panel หรือ !refresh ในห้องต่างๆ เพื่อเรียกแผงปุ่มกดมาไว้ล่างสุดใหม่ (ในห้องดันเจี้ยนถ้าแอดมินพิมพ์ !refresh จะล้างรอบค้างทั้งหมดด้วย!)
+  if (
+    trimmedLower === "!menu" ||
+    trimmedLower === "!panel" ||
+    trimmedLower === "!refresh"
+  ) {
     if (pvpChannelId && message.channelId === pvpChannelId) {
       await syncPanelMessage(
         client,
@@ -1191,6 +1196,12 @@ client.on(Events.MessageCreate, async (message) => {
       return;
     }
     if (dungeonChannelId && message.channelId === dungeonChannelId) {
+      if (trimmedLower === "!refresh" && isServerAdmin(message)) {
+        const res = await resetAllActiveDungeons();
+        await message.reply(
+          `🔧 รีเฟรชห้องดันเจี้ยนแล้ว! *(ล้างเดี่ยวค้าง ${res.soloCount} รอบ • ล้างตี้ค้าง ${res.partyCount} ตี้)*`
+        );
+      }
       await syncPanelMessage(
         client,
         dungeonChannelId,
@@ -1224,9 +1235,16 @@ client.on(Events.MessageCreate, async (message) => {
 
   // ล็อกคำสั่งมินิเกมทั้งหมดหากผู้ใช้กำลังติดคุกอัซคาบัน
   const firstCmdWord = trimmedLower.split(/\s+/)[0];
+  const secondCmdWord = trimmedLower.split(/\s+/)[1] || "";
   const isStatsWord = firstCmdWord === "!stats" || firstCmdWord === "!stat";
+  const isDungeonFixSub =
+    isDungeonCommand(message.content) &&
+    ["fix", "reset", "refresh", "รีเฟรช", "แก้ค้าง", "ล้างค้าง"].includes(
+      secondCmdWord
+    );
   if (
     !isStatsWord &&
+    !isDungeonFixSub &&
     (isTeamCommand(message.content) ||
       isDuelCommand(message.content) ||
       isWorkCommand(message.content) ||
@@ -1246,7 +1264,7 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   // ล็อกคำสั่งดันเจี้ยนและ PvP หากกำลังบาดเจ็บนอนห้องพยาบาล (ถ้าบาดเจ็บหนัก/โคม่า ล็อกทำงานและขุดแร่ด้วย!)
-  if (!isStatsWord) {
+  if (!isStatsWord && !isDungeonFixSub) {
     const isCombatCmd =
       isDungeonCommand(message.content) ||
       isDuelCommand(message.content) ||
@@ -1461,7 +1479,12 @@ client.on(Events.MessageCreate, async (message) => {
 
   // จัดการหอคอยดันเจี้ยน 30 ชั้น (!dungeon / !ดันเจี้ยน / !หอคอย) แยกห้องตาม DUNGEON_CHANNEL_ID
   if (isDungeonCommand(message.content)) {
-    if (dungeonChannelId && message.channelId !== dungeonChannelId) {
+    const allowAnyChannelFix = isDungeonFixSub && isServerAdmin(message);
+    if (
+      !allowAnyChannelFix &&
+      dungeonChannelId &&
+      message.channelId !== dungeonChannelId
+    ) {
       const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
       if (
         !targetChannelId ||
@@ -1929,7 +1952,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
       cid === "heist:stats" ||
       cid === "heist:leaderboard" ||
       cid === "dungeon:profile" ||
-      cid === "dungeon:leaderboard";
+      cid === "dungeon:leaderboard" ||
+      cid === "dungeon:unstick";
 
     const isBlockedActivityPrefix =
       cid.startsWith("pvp:") ||

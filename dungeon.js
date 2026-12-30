@@ -1220,7 +1220,7 @@ function buildCombatButtons(fighter, prefix, suffix = "") {
   const bestScroll = getBestScrollInInventory(fighter.id);
   const tail = suffix ? `:${suffix}` : "";
 
-  // แถว 1: ปลดอาวุธ (+20 MP) + 4 สกิลประจำตัวจากสมุดคาถาของคนนั้น!
+  // แถว 1: ปลดอาวุธ (+20 MP) + 4 สกิลประจำตัวจากสมุดคาถาของคนนั้น! (ตัดซ้ำกัน custom_id ชน)
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`${prefix}:attack${tail}`)
@@ -1229,10 +1229,8 @@ function buildCombatButtons(fighter, prefix, suffix = "") {
       .setStyle(ButtonStyle.Primary)
   );
 
-  const loadout = (fighter.loadout || ["slash", "heavy", "shield", "heal"]).slice(
-    0,
-    4
-  );
+  const rawLoadout = fighter.loadout || ["slash", "heavy", "shield", "heal"];
+  const loadout = [...new Set(rawLoadout)].filter((k) => Boolean(SKILLS[k])).slice(0, 4);
   for (const sKey of loadout) {
     const s = SKILLS[sKey];
     if (!s) continue;
@@ -1322,7 +1320,12 @@ async function startSoloDungeon(interaction, floor, { isUpdate = false } = {}) {
     interaction.user.username;
 
   const existing = activeSoloRuns.get(userId);
-  if (existing && Date.now() - existing.createdAt < SOLO_TTL_MS) {
+  if (
+    existing &&
+    existing.bossHp > 0 &&
+    existing.fighter?.hp > 0 &&
+    Date.now() - existing.createdAt < SOLO_TTL_MS
+  ) {
     const payload = buildSoloBattlePayload(
       existing,
       "⚔️ กำลังสู้ค้างอยู่ในชั้นนี้ ลุยให้จบหรือกดถอยหนีก่อนนะเพื่อน!"
@@ -1355,8 +1358,12 @@ async function startSoloDungeon(interaction, floor, { isUpdate = false } = {}) {
     bossMaxHp: spec.baseHp,
     bossBurn: 0,
     bossBleed: 0,
+    bossPoison: 0,
+    bossVulnerable: 0,
+    bossConfuse: 0,
     bossStun: 0,
     bossWeaken: 0,
+    bossEnraged: false,
     turn: 1,
     createdAt: Date.now(),
   };
@@ -1515,21 +1522,28 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
       return `• <@${uid}> ได้ EXP ปลอบใจ **+${c.consolationXp} XP**`;
     });
 
-    const hospRes = await sendToHospital(party.client, memberIds, {
-      severity: spec.hospitalSeverity,
-      minutes: spec.hospitalMinutes,
-      healCost: spec.hospitalCost,
-      reason: `แพ้ ${spec.enemyName} ที่ดันเจี้ยนชั้น ${spec.floor}`,
-    });
+    const tierEmoji =
+      spec.hospitalSeverity === "heavy"
+        ? "🚑"
+        : spec.hospitalSeverity === "medium"
+        ? "🤕"
+        : "🩹";
+    const tierLabel =
+      spec.hospitalSeverity === "heavy"
+        ? "บาดเจ็บหนัก (โคม่า)"
+        : spec.hospitalSeverity === "medium"
+        ? "บาดเจ็บกลาง"
+        : "บาดเจ็บเบา";
 
     const embed = new EmbedBuilder()
       .setTitle(`💀 ตี้พ่ายแพ้ที่ดันเจี้ยนชั้น ${spec.floor}!`)
       .setDescription(
-        `${logHeader}${hospRes.tier.emoji} ทุกคนในตี้ **${hospRes.tier.label}** ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${hospRes.minutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(hospRes.healCost)} G**)*\n\n` +
+        `${logHeader}${tierEmoji} ทุกคนในตี้ **${tierLabel}** ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${spec.hospitalMinutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(spec.hospitalCost)} G**)*\n\n` +
           `${failLines.join("\n")}`
       )
       .setColor(0xe74c3c);
 
+    // ตอบกลับ interaction ก่อนทันที (กันหมดเวลา 3 วิของ Discord) แล้วค่อยโพสต์แจ้งห้องพยาบาล
     const payload = { content: "", embeds: [embed], components: [] };
     if (interaction && !interaction.replied && !interaction.deferred) {
       await interaction.update(payload).catch(async () => {
@@ -1538,6 +1552,13 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
     } else {
       await party.message?.edit(payload).catch(() => {});
     }
+
+    await sendToHospital(party.client, memberIds, {
+      severity: spec.hospitalSeverity,
+      minutes: spec.hospitalMinutes,
+      healCost: spec.hospitalCost,
+      reason: `แพ้ ${spec.enemyName} ที่ดันเจี้ยนชั้น ${spec.floor}`,
+    });
   }
 
   if (onDungeonPublicEvent) onDungeonPublicEvent(party.channelId);
@@ -1626,9 +1647,17 @@ async function createPartyDungeonLobby(interaction, floor) {
 
   if (isUserInAnyDungeonParty(userId)) {
     return interaction.update({
-      content: "⚠️ มึงอยู่ในตี้ลงดันเจี้ยนอื่นอยู่แล้วเพื่อน ออกจากตี้เดิมก่อนนะ",
+      content: "⚠️ มึงอยู่ในตี้ลงดันเจี้ยนอื่นอยู่แล้วเพื่อน ออกจากตี้เดิมก่อนหรือกดปุ่มด้านล่างเพื่อล้างค้างได้เลย!",
       embeds: [],
-      components: [],
+      components: [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId("dungeon:unstick")
+            .setLabel("ล้างตี้ค้าง / ออกจากตี้เดิม")
+            .setEmoji("🔧")
+            .setStyle(ButtonStyle.Danger)
+        ),
+      ],
     });
   }
 
@@ -1655,8 +1684,12 @@ async function createPartyDungeonLobby(interaction, floor) {
     bossMaxHp: spec.baseHp,
     bossBurn: 0,
     bossBleed: 0,
+    bossPoison: 0,
+    bossVulnerable: 0,
+    bossConfuse: 0,
     bossStun: 0,
     bossWeaken: 0,
+    bossEnraged: false,
     turn: 1,
     turnIndex: 0,
     channelId: interaction.channelId,
@@ -1699,8 +1732,100 @@ async function createPartyDungeonLobby(interaction, floor) {
   partyDungeons.set(partyId, party);
 }
 
+// ล้างรอบค้างเฉพาะผู้เล่น 1 คน (Solo + เอาออกจาก Party ที่ค้าง)
+async function unstickUserDungeon(userId) {
+  let clearedSolo = false;
+  if (activeSoloRuns.delete(userId)) clearedSolo = true;
+
+  let clearedParty = false;
+  for (const [partyId, party] of [...partyDungeons.entries()]) {
+    const idx = party.members.findIndex((m) => m.id === userId);
+    if (idx === -1) continue;
+    clearedParty = true;
+    party.members.splice(idx, 1);
+    if (party.status === "lobby") {
+      if (party.members.length === 0) {
+        clearPartyTimers(party);
+        partyDungeons.delete(partyId);
+        await party.message?.edit({ components: [] }).catch(() => {});
+        if (onDungeonPublicEvent) onDungeonPublicEvent(party.channelId);
+      } else {
+        if (party.hostId === userId) party.hostId = party.members[0].id;
+        await party.message?.edit(buildPartyLobbyPayload(party)).catch(() => {});
+      }
+    } else if (party.status === "playing") {
+      const f = party.fighters.find((x) => x.id === userId);
+      if (f) f.hp = 0;
+      const anyAlive = party.fighters.some((x) => x.hp > 0);
+      if (!anyAlive) {
+        clearPartyTimers(party);
+        partyDungeons.delete(partyId);
+        await party.message?.edit({ components: [] }).catch(() => {});
+        if (onDungeonPublicEvent) onDungeonPublicEvent(party.channelId);
+      }
+    }
+  }
+  return { clearedSolo, clearedParty };
+}
+
+// ล้างดันเจี้ยนที่ค้างทั้งหมดในหน่วยความจำ (สำหรับคำสั่งแอดมิน !dungeon fix / !ดัน รีเฟรช)
+async function resetAllActiveDungeons() {
+  const soloCount = activeSoloRuns.size;
+  const partyCount = partyDungeons.size;
+  activeSoloRuns.clear();
+  for (const party of partyDungeons.values()) {
+    clearPartyTimers(party);
+    await party.message
+      ?.edit({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("🔧 รีเฟรชห้องดันเจี้ยนแล้ว")
+            .setDescription("แอดมินล้างตี้ค้างและรีเฟรชระบบดันเจี้ยนแล้ว เปิดลงใหม่ได้เลย!")
+            .setColor(0x95a5a6),
+        ],
+        components: [],
+      })
+      .catch(() => {});
+  }
+  partyDungeons.clear();
+  return { soloCount, partyCount };
+}
+
 // ===== คำสั่งพิมพ์ !dungeon / !ดันเจี้ยน =====
 async function handleDungeonCommand(message) {
+  const args = message.content.trim().split(/\s+/).slice(1);
+  const sub = (args[0] || "").toLowerCase();
+
+  if (
+    sub === "fix" ||
+    sub === "reset" ||
+    sub === "refresh" ||
+    sub === "รีเฟรช" ||
+    sub === "แก้ค้าง" ||
+    sub === "ล้างค้าง"
+  ) {
+    const isAdmin =
+      message.guild?.ownerId === message.author.id ||
+      message.member?.permissions?.has?.("Administrator");
+
+    if (sub === "fix" || (isAdmin && (sub === "refresh" || sub === "รีเฟรช" || sub === "reset"))) {
+      const res = await resetAllActiveDungeons();
+      await message.reply(
+        `🔧 รีเฟรชระบบดันเจี้ยนเรียบร้อย! *(ล้างเดี่ยวค้าง ${res.soloCount} รอบ • ล้างตี้ค้าง ${res.partyCount} ตี้)* — ส่งแผงใหม่ให้ด้านล่างแล้ว!`
+      );
+      await message.channel.send(buildDungeonPanelPayload());
+      return;
+    }
+
+    const res = await unstickUserDungeon(message.author.id);
+    return message.reply(
+      res.clearedSolo || res.clearedParty
+        ? "🔧 ล้างรอบดันเจี้ยน/ตี้ที่ค้างของคุณเรียบร้อยแล้ว! ลองกดปุ่มลุยใหม่อีกรอบได้เลยครับ"
+        : "✅ ไม่พบรอบดันเจี้ยนที่ค้างอยู่ของคุณครับ *(ถ้ากดปุ่มไม่ได้ ลองเช็กว่าติดคุกหรือบาดเจ็บอยู่ห้องพยาบาลมั้ย หรือพิมพ์ `!menu` เพื่อเรียกแผงใหม่)*"
+    );
+  }
+
   return message.reply(buildDungeonPanelPayload());
 }
 
@@ -1740,6 +1865,16 @@ async function handleDungeonInteraction(interaction) {
 
   const parts = interaction.customId.split(":");
   const action = parts[1];
+
+  if (action === "unstick") {
+    await unstickUserDungeon(userId);
+    await interaction.update({
+      content: "🔧 ล้างตี้/รอบดันเจี้ยนที่ค้างของคุณเรียบร้อยแล้ว! กลับไปกดปุ่มลุยใหม่จากแผงได้เลยครับ",
+      embeds: [],
+      components: [],
+    });
+    return true;
+  }
 
   if (action === "profile") {
     await interaction.reply({
@@ -1889,20 +2024,28 @@ async function handleDungeonInteraction(interaction) {
       return true;
     }
 
-    // แพ้! -> หามเข้าห้องพยาบาล
+    // แพ้! -> ตอบกลับ interaction ทันที (กันหมดเวลา 3 วิของ Discord) แล้วค่อยส่งเข้าห้องพยาบาล
     if (run.fighter.hp <= 0) {
       activeSoloRuns.delete(userId);
       const c = grantConsolationXp(userId, run.spec);
-      const hospRes = await sendToHospital(interaction.client, [userId], {
-        severity: run.spec.hospitalSeverity,
-        minutes: run.spec.hospitalMinutes,
-        healCost: run.spec.hospitalCost,
-        reason: `แพ้ ${run.spec.enemyName} ที่ดันเจี้ยนชั้น ${run.spec.floor}`,
-      });
+      const tierEmoji =
+        run.spec.hospitalSeverity === "heavy"
+          ? "🚑"
+          : run.spec.hospitalSeverity === "medium"
+          ? "🤕"
+          : "🩹";
+      const tierLabel =
+        run.spec.hospitalSeverity === "heavy"
+          ? "บาดเจ็บหนัก (โคม่า)"
+          : run.spec.hospitalSeverity === "medium"
+          ? "บาดเจ็บกลาง"
+          : "บาดเจ็บเบา";
       const potHint =
-        hospRes.tier.potionCost > 0
-          ? ` *(หรือใช้ 🧪 น้ำยาฟื้นฟู ${hospRes.tier.potionCost} ขวดฟรี!)*`
-          : " *(❌ บาดเจ็บหนัก น้ำยาเอาไม่อยู่ ต้องจ่ายเงินรักษาหรือรอครบเวลา!)*";
+        run.spec.hospitalSeverity === "heavy"
+          ? " *(❌ บาดเจ็บหนัก น้ำยาเอาไม่อยู่ ต้องจ่ายเงินรักษาหรือรอครบเวลา!)*"
+          : run.spec.hospitalSeverity === "medium"
+          ? " *(หรือใช้ 🧪 น้ำยาฟื้นฟู 2 ขวดฟรี!)*"
+          : " *(หรือใช้ 🧪 น้ำยาฟื้นฟู 1 ขวดฟรี!)*";
 
       await interaction.update({
         content: "",
@@ -1911,13 +2054,20 @@ async function handleDungeonInteraction(interaction) {
             .setTitle(`💀 พ่ายแพ้ที่ดันเจี้ยนชั้น ${run.spec.floor}!`)
             .setDescription(
               `${logs.join("\n")}\n\n` +
-                `${hospRes.tier.emoji} คุณ **${hospRes.tier.label}** และถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์**!\n` +
-                `⏳ พักฟื้น: **${hospRes.minutes} นาที** • 💊 ค่ารักษาด่วน: **${fmt(hospRes.healCost)} G**${potHint}\n` +
+                `${tierEmoji} คุณ **${tierLabel}** และถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์**!\n` +
+                `⏳ พักฟื้น: **${run.spec.hospitalMinutes} นาที** • 💊 ค่ารักษาด่วน: **${fmt(run.spec.hospitalCost)} G**${potHint}\n` +
                 `⭐ ได้ EXP ปลอบใจ: **+${c.consolationXp} XP**`
             )
             .setColor(0xe74c3c),
         ],
         components: [],
+      });
+
+      await sendToHospital(interaction.client, [userId], {
+        severity: run.spec.hospitalSeverity,
+        minutes: run.spec.hospitalMinutes,
+        healCost: run.spec.hospitalCost,
+        reason: `แพ้ ${run.spec.enemyName} ที่ดันเจี้ยนชั้น ${run.spec.floor}`,
       });
       return true;
     }
@@ -1940,7 +2090,13 @@ async function handleDungeonInteraction(interaction) {
     }
 
     if (sub === "join") {
-      if (party.status !== "lobby") return true;
+      if (party.status !== "lobby") {
+        await interaction.reply({
+          content: "⌛ ตี้นี้เริ่มบุกไปแล้วหรือปิดไปแล้วเพื่อน เปิดตี้ใหม่จากแผงได้เลย!",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
       if (party.members.some((m) => m.id === userId)) {
         await interaction.reply({
           content: "⚔️ มึงอยู่ในตี้นี้อยู่แล้วเพื่อน รอหัวตี้กดลุยได้เลย",
@@ -1974,7 +2130,13 @@ async function handleDungeonInteraction(interaction) {
     }
 
     if (sub === "leave") {
-      if (party.status !== "lobby") return true;
+      if (party.status !== "lobby") {
+        await interaction.reply({
+          content: "⌛ ตี้นี้เริ่มบุกไปแล้วหรือปิดไปแล้วเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
       const idx = party.members.findIndex((m) => m.id === userId);
       if (idx === -1) {
         await interaction.reply({
@@ -2005,7 +2167,13 @@ async function handleDungeonInteraction(interaction) {
     }
 
     if (sub === "cancel") {
-      if (party.status !== "lobby") return true;
+      if (party.status !== "lobby") {
+        await interaction.reply({
+          content: "⌛ ตี้นี้เริ่มบุกไปแล้วหรือปิดไปแล้วเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
       if (party.hostId !== userId) {
         await interaction.reply({
           content: "❌ เฉพาะหัวตี้เท่านั้นที่ยุบตี้ได้นะเพื่อน",
@@ -2029,7 +2197,13 @@ async function handleDungeonInteraction(interaction) {
     }
 
     if (sub === "start") {
-      if (party.status !== "lobby") return true;
+      if (party.status !== "lobby") {
+        await interaction.reply({
+          content: "⌛ ตี้นี้เริ่มบุกไปแล้วหรือปิดไปแล้วเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
       if (party.hostId !== userId) {
         await interaction.reply({
           content: "❌ ให้หัวตี้เป็นคนกด **🚀 บุกดันเจี้ยน!** นะเพื่อน",
@@ -2109,7 +2283,13 @@ async function handleDungeonInteraction(interaction) {
     const move = parts[2];
     const partyId = parts[3];
     const party = partyDungeons.get(partyId);
-    if (!party || party.status !== "playing") return true;
+    if (!party || party.status !== "playing") {
+      await interaction.reply({
+        content: "⌛ แมตช์ตี้ดันเจี้ยนรอบนี้จบไปแล้วหรือหมดเวลาแล้วเพื่อน กดเปิดตี้ใหม่จากแผงได้เลย!",
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
 
     const cur = party.fighters[party.turnIndex];
     if (!cur || cur.id !== userId) {
@@ -2183,4 +2363,6 @@ module.exports = {
   setOnDungeonPublicEvent,
   hasActiveDungeonPartyInChannel,
   cleanupDungeonOnShutdown,
+  unstickUserDungeon,
+  resetAllActiveDungeons,
 };
