@@ -207,7 +207,7 @@ function getFloorSpec(floor) {
   const isAbyssBoss = isBoss && f >= 25; // บอสชั้น 25, 29, 30: บอสมหาภัยระดับอเวจี (ตีหมู่ทุกท่า + ร่างแท้จริง + สกิลครบชุด!)
   const diffMult = isNightmare ? 2.0 : 1.0;
   const abyssHpMult =
-    f >= 30 ? 8.5 : f === 29 ? 6.2 : isAbyssBoss ? 3.2 : isAbyssZone ? 1.5 : 1.0;
+    f >= 30 ? 46.0 : f === 29 ? 6.2 : isAbyssBoss ? 3.2 : isAbyssZone ? 1.5 : 1.0;
   const abyssAtkMult =
     f >= 30 ? 2.8 : f === 29 ? 2.4 : isAbyssBoss ? 1.65 : isAbyssZone ? 1.35 : 1.0;
   const rewardGoldMult =
@@ -1556,27 +1556,30 @@ function applyBossTurn(battle, targets) {
   if (battle.bossReflect > 0) battle.bossReflect -= 1;
   if (battle.bossSkillReflect > 0) battle.bossSkillReflect -= 1;
 
+  const dotCap =
+    battle.spec?.floor >= 30 ? 1500 : battle.spec?.isApexBoss ? 1200 : Infinity;
+
   if (battle.bossBurn > 0) {
-    const burnDmg = Math.max(12, Math.round(battle.bossMaxHp * 0.045));
+    const burnDmg = Math.min(dotCap, Math.max(12, Math.round(battle.bossMaxHp * 0.045)));
     battle.bossHp = Math.max(0, battle.bossHp - burnDmg);
     battle.bossBurn -= 1;
-    logs.push(`🔥 บอสโดนไฟไหม้เสียเลือด **-${burnDmg} HP**`);
+    logs.push(`🔥 บอสโดนไฟไหม้เสียเลือด **-${fmt(burnDmg)} HP**`);
     if (battle.bossHp <= 0 && !checkBossTrueFormRevive(battle, logs)) return logs;
   }
 
   if (battle.bossBleed > 0) {
-    const bleedDmg = Math.max(10, Math.round(battle.bossMaxHp * 0.035));
+    const bleedDmg = Math.min(dotCap, Math.max(10, Math.round(battle.bossMaxHp * 0.035)));
     battle.bossHp = Math.max(0, battle.bossHp - bleedDmg);
     battle.bossBleed -= 1;
-    logs.push(`🩸 บอสเลือดไหลเสียเลือด **-${bleedDmg} HP**`);
+    logs.push(`🩸 บอสเลือดไหลเสียเลือด **-${fmt(bleedDmg)} HP**`);
     if (battle.bossHp <= 0 && !checkBossTrueFormRevive(battle, logs)) return logs;
   }
 
   if (battle.bossPoison > 0) {
-    const poisonDmg = Math.max(14, Math.round(battle.bossMaxHp * 0.05));
+    const poisonDmg = Math.min(dotCap, Math.max(14, Math.round(battle.bossMaxHp * 0.05)));
     battle.bossHp = Math.max(0, battle.bossHp - poisonDmg);
     battle.bossPoison -= 1;
-    logs.push(`🐍 พิษบาซิลิสก์กัดกร่อนบอส **-${poisonDmg} HP**`);
+    logs.push(`🐍 พิษบาซิลิสก์กัดกร่อนบอส **-${fmt(poisonDmg)} HP**`);
     if (battle.bossHp <= 0 && !checkBossTrueFormRevive(battle, logs)) return logs;
   }
 
@@ -1986,7 +1989,10 @@ function applyBossTurn(battle, targets) {
       // 8) 💚 ฟื้นฟูศาสตร์มืด
       if (picked === "abyss_heal") {
         battle.bossHealCount = (battle.bossHealCount || 0) + 1;
-        const rawHeal = Math.max(120, Math.round(battle.bossMaxHp * 0.14));
+        const rawHeal = Math.min(
+          battle.spec?.floor >= 30 ? 18000 : Infinity,
+          Math.max(120, Math.round(battle.bossMaxHp * 0.14))
+        );
         const { actual: actualHeal, antiNote } = applyBossHealWithAntiHeal(rawHeal);
         if (battle.bossBurn > 0) battle.bossBurn -= 1;
         if (battle.bossBleed > 0) battle.bossBleed -= 1;
