@@ -20,7 +20,7 @@ const {
   saveAngpaos,
   flushAllCaches,
 } = require("./storage");
-const { SHOP_ITEMS } = require("./shop");
+const { SHOP_ITEMS, unequipItemIfDepleted } = require("./shop");
 const { GEMS, GEM_ORDER } = require("./mining");
 
 const ASSETS_DIR = path.join(__dirname, "assets");
@@ -655,8 +655,7 @@ function createItemEnvelope({
     user.inventory[itemKey] -= totalNeeded;
     if (user.inventory[itemKey] <= 0) {
       delete user.inventory[itemKey];
-      if (user.equippedWand === itemKey) user.equippedWand = null;
-      if (user.equippedArmor === itemKey) user.equippedArmor = null;
+      unequipItemIfDepleted(user, itemKey);
     }
   } else if (itemKind === "gem") {
     user.gems[itemKey] -= totalNeeded;

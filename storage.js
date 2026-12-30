@@ -261,6 +261,10 @@ function getEconomyUser(economy, userId) {
       equippedRing: null,
       equippedNecklace: null,
       equippedBracelet: null,
+      equippedArmors: [],
+      equippedRings: [],
+      equippedNecklaces: [],
+      equippedBracelets: [],
       gachaPity: 0,
       gachaPulls: 0,
       buffs: {},
@@ -283,6 +287,18 @@ function getEconomyUser(economy, userId) {
   if (u.equippedRing === undefined) u.equippedRing = null;
   if (u.equippedNecklace === undefined) u.equippedNecklace = null;
   if (u.equippedBracelet === undefined) u.equippedBracelet = null;
+  if (!Array.isArray(u.equippedArmors)) {
+    u.equippedArmors = u.equippedArmor ? [u.equippedArmor] : [];
+  }
+  if (!Array.isArray(u.equippedRings)) {
+    u.equippedRings = u.equippedRing ? [u.equippedRing] : [];
+  }
+  if (!Array.isArray(u.equippedNecklaces)) {
+    u.equippedNecklaces = u.equippedNecklace ? [u.equippedNecklace] : [];
+  }
+  if (!Array.isArray(u.equippedBracelets)) {
+    u.equippedBracelets = u.equippedBracelet ? [u.equippedBracelet] : [];
+  }
   if (typeof u.gachaPity !== "number" || u.gachaPity < 0) u.gachaPity = 0;
   if (typeof u.gachaPulls !== "number" || u.gachaPulls < 0) u.gachaPulls = 0;
   if (!u.buffs || typeof u.buffs !== "object") u.buffs = {};

@@ -830,21 +830,103 @@ const SHOP_ITEMS = {
   },
 };
 
+const EQUIP_SLOT_CONFIG = {
+  armor: {
+    arrayField: "equippedArmors",
+    legacyField: "equippedArmor",
+    max: 2,
+    label: "🛡️ เกราะ/เสื้อคลุม",
+  },
+  ring: {
+    arrayField: "equippedRings",
+    legacyField: "equippedRing",
+    max: 2,
+    label: "💍 แหวน",
+  },
+  necklace: {
+    arrayField: "equippedNecklaces",
+    legacyField: "equippedNecklace",
+    max: 2,
+    label: "📿 สร้อย",
+  },
+  bracelet: {
+    arrayField: "equippedBracelets",
+    legacyField: "equippedBracelet",
+    max: 2,
+    label: "🪬 กำไล",
+  },
+};
+
+function getEquippedSlotKeys(economyUser, slotType) {
+  const cfg = EQUIP_SLOT_CONFIG[slotType];
+  if (!cfg || !economyUser) return [];
+  const rawList = Array.isArray(economyUser[cfg.arrayField])
+    ? economyUser[cfg.arrayField]
+    : economyUser[cfg.legacyField]
+      ? [economyUser[cfg.legacyField]]
+      : [];
+  const seen = new Set();
+  const valid = [];
+  for (const k of rawList) {
+    if (!k || seen.has(k)) continue;
+    if (!(economyUser.inventory?.[k] > 0)) continue;
+    const item = SHOP_ITEMS[k];
+    if (!item || item.type !== slotType) continue;
+    seen.add(k);
+    valid.push(k);
+    if (valid.length >= cfg.max) break;
+  }
+  return valid;
+}
+
+function syncEquippedSlot(economyUser, slotType, keys) {
+  const cfg = EQUIP_SLOT_CONFIG[slotType];
+  if (!cfg || !economyUser) return [];
+  const seen = new Set();
+  const clean = [];
+  for (const k of keys || []) {
+    if (!k || seen.has(k)) continue;
+    if (!(economyUser.inventory?.[k] > 0)) continue;
+    const item = SHOP_ITEMS[k];
+    if (!item || item.type !== slotType) continue;
+    seen.add(k);
+    clean.push(k);
+    if (clean.length >= cfg.max) break;
+  }
+  economyUser[cfg.arrayField] = clean;
+  economyUser[cfg.legacyField] = clean[0] || null;
+  return clean;
+}
+
+function unequipItemIfDepleted(economyUser, itemKey) {
+  if (!economyUser || !itemKey) return;
+  if ((economyUser.inventory?.[itemKey] || 0) > 0) return;
+  if (economyUser.equippedWand === itemKey) {
+    economyUser.equippedWand = null;
+  }
+  for (const slotType of Object.keys(EQUIP_SLOT_CONFIG)) {
+    const cfg = EQUIP_SLOT_CONFIG[slotType];
+    const current = getEquippedSlotKeys(economyUser, slotType).filter(
+      (k) => k !== itemKey
+    );
+    economyUser[cfg.arrayField] = current;
+    economyUser[cfg.legacyField] = current[0] || null;
+  }
+}
+
 function getArmorEffectiveInfo(economyUser) {
-  const key = economyUser?.equippedArmor || null;
-  if (!key || !(economyUser?.inventory?.[key] > 0)) {
-    return { key: null, name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, bonusMp: 0, dmgReduce: 0 };
+  const keys = getEquippedSlotKeys(economyUser, "armor");
+  if (keys.length === 0) {
+    return { key: null, keys: [], name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, bonusMp: 0, dmgReduce: 0 };
   }
-  const item = SHOP_ITEMS[key];
-  if (!item || item.type !== "armor") {
-    return { key: null, name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, bonusMp: 0, dmgReduce: 0 };
-  }
+  const items = keys.map((k) => ({ key: k, ...SHOP_ITEMS[k] }));
   return {
-    key,
-    name: item.name,
-    bonusHp: item.bonusHp || 0,
-    bonusMp: item.bonusMp || 0,
-    dmgReduce: item.dmgReduce || 0,
+    key: keys[0],
+    keys,
+    name: items.map((it) => it.name).join(" + "),
+    bonusHp: items.reduce((s, it) => s + (it.bonusHp || 0), 0),
+    bonusMp: items.reduce((s, it) => s + (it.bonusMp || 0), 0),
+    dmgReduce: Math.min(0.55, items.reduce((s, it) => s + (it.dmgReduce || 0), 0)),
   };
 }
 
@@ -856,15 +938,22 @@ function getSlotItem(economyUser, fieldName, expectedType) {
   return { key, ...item };
 }
 
-// รวมโบนัสจากทุกช่องสวมใส่ถาวร (ไม้พาสซีฟ + เกราะ + แหวน + สร้อย + กำไล)
+function getSlotItems(economyUser, slotType) {
+  return getEquippedSlotKeys(economyUser, slotType).map((key) => ({
+    key,
+    ...SHOP_ITEMS[key],
+  }));
+}
+
+// รวมโบนัสจากทุกช่องสวมใส่ถาวร (ไม้พาสซีฟ + เกราะ×2 + แหวน×2 + สร้อย×2 + กำไล×2!)
 function getEquipmentBonusSummary(economyUser) {
   const wand = getSlotItem(economyUser, "equippedWand", "wand");
-  const armor = getSlotItem(economyUser, "equippedArmor", "armor");
-  const ring = getSlotItem(economyUser, "equippedRing", "ring");
-  const necklace = getSlotItem(economyUser, "equippedNecklace", "necklace");
-  const bracelet = getSlotItem(economyUser, "equippedBracelet", "bracelet");
+  const armors = getSlotItems(economyUser, "armor");
+  const rings = getSlotItems(economyUser, "ring");
+  const necklaces = getSlotItems(economyUser, "necklace");
+  const bracelets = getSlotItems(economyUser, "bracelet");
 
-  const gearList = [armor, ring, necklace, bracelet].filter(Boolean);
+  const gearList = [...armors, ...rings, ...necklaces, ...bracelets];
   let bonusHp = 0;
   let bonusMp = 0;
   let mpRegen = wand?.mpRegen || 0;
@@ -890,14 +979,18 @@ function getEquipmentBonusSummary(economyUser) {
   }
 
   return {
-    armor,
-    ring,
-    necklace,
-    bracelet,
+    armor: armors[0] || null,
+    ring: rings[0] || null,
+    necklace: necklaces[0] || null,
+    bracelet: bracelets[0] || null,
+    armors,
+    rings,
+    necklaces,
+    bracelets,
     bonusHp,
     bonusMp,
     mpRegen,
-    dmgReduce: Math.min(0.45, dmgReduce),
+    dmgReduce: Math.min(0.55, dmgReduce),
     accBonusDmg,
     accBonusCrit,
     dmgMult,
@@ -1552,6 +1645,10 @@ async function handleShopInteraction(interaction) {
 
 module.exports = {
   SHOP_ITEMS,
+  EQUIP_SLOT_CONFIG,
+  getEquippedSlotKeys,
+  syncEquippedSlot,
+  unequipItemIfDepleted,
   getArmorEffectiveInfo,
   getEquipmentBonusSummary,
   isShopCommand,

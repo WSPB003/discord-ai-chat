@@ -201,8 +201,15 @@ function executeGachaRollback({ refundPerPull = 2500, dryRun = false } = {}) {
       }
     }
 
-    const hadArmor = Boolean(u?.equippedArmor);
-    const hadAcc = Boolean(u?.equippedRing || u?.equippedNecklace || u?.equippedBracelet);
+    const hadArmor = Boolean(u?.equippedArmor || (u?.equippedArmors?.length > 0));
+    const hadAcc = Boolean(
+      u?.equippedRing ||
+        u?.equippedNecklace ||
+        u?.equippedBracelet ||
+        (u?.equippedRings?.length > 0) ||
+        (u?.equippedNecklaces?.length > 0) ||
+        (u?.equippedBracelets?.length > 0)
+    );
     const hadGachaWand = Boolean(u?.equippedWand && GACHA_WAND_KEYS.has(u.equippedWand));
     const hadBuffs = Boolean(u?.buffs && Object.keys(u.buffs).length > 0);
 
@@ -250,11 +257,17 @@ function executeGachaRollback({ refundPerPull = 2500, dryRun = false } = {}) {
       for (const it of removedItems) {
         delete targetEco.inventory[it.key];
       }
-      if (hadArmor) targetEco.equippedArmor = null;
+      if (hadArmor) {
+        targetEco.equippedArmor = null;
+        targetEco.equippedArmors = [];
+      }
       if (hadAcc) {
         targetEco.equippedRing = null;
         targetEco.equippedNecklace = null;
         targetEco.equippedBracelet = null;
+        targetEco.equippedRings = [];
+        targetEco.equippedNecklaces = [];
+        targetEco.equippedBracelets = [];
       }
       if (hadGachaWand) targetEco.equippedWand = null;
       if (targetEco.wandUpgrades && typeof targetEco.wandUpgrades === "object") {

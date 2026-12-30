@@ -26,7 +26,15 @@ const {
   getMiningUser,
 } = require("./storage");
 const { MAX_LOAN, getMaxStamina } = require("./bank");
-const { SHOP_ITEMS, getArmorEffectiveInfo, getEquipmentBonusSummary } = require("./shop");
+const {
+  SHOP_ITEMS,
+  EQUIP_SLOT_CONFIG,
+  getEquippedSlotKeys,
+  syncEquippedSlot,
+  unequipItemIfDepleted,
+  getArmorEffectiveInfo,
+  getEquipmentBonusSummary,
+} = require("./shop");
 const { GEMS, GEM_ORDER, getWandEffectiveInfo } = require("./mining");
 const { MAX_ENERGY, restoreEnergy } = require("./stamina");
 
@@ -382,10 +390,12 @@ function buildVaultView(userId, displayName, notice = "") {
   if (wandRaw?.lifesteal) eqBonusParts.push(`ดูดเลือด ${Math.round(wandRaw.lifesteal * 100)}%`);
   const equippedLine = `**${equippedInfo.displayName}** *(${eqBonusParts.length > 0 ? eqBonusParts.join(" | ") : "พื้นฐาน"})*`;
 
-  const armorLine = eqSum.armor ? `**${eqSum.armor.name}**` : "*ยังไม่ได้สวม*";
-  const ringLine = eqSum.ring ? `**${eqSum.ring.name}**` : "*ว่าง*";
-  const neckLine = eqSum.necklace ? `**${eqSum.necklace.name}**` : "*ว่าง*";
-  const braceLine = eqSum.bracelet ? `**${eqSum.bracelet.name}**` : "*ว่าง*";
+  const fmtSlotList = (list, emptyText) =>
+    list.length > 0 ? list.map((it) => `**${it.name}**`).join(" + ") : emptyText;
+  const armorLine = fmtSlotList(eqSum.armors, "*ยังไม่ได้สวม*");
+  const ringLine = fmtSlotList(eqSum.rings, "*ว่าง*");
+  const neckLine = fmtSlotList(eqSum.necklaces, "*ว่าง*");
+  const braceLine = fmtSlotList(eqSum.bracelets, "*ว่าง*");
 
   const totalGearTags = [];
   if (eqSum.bonusHp > 0) totalGearTags.push(`HP +${eqSum.bonusHp}`);
@@ -431,11 +441,13 @@ function buildVaultView(userId, displayName, notice = "") {
       )
     : "*ยังไม่มีไม้กายสิทธิ์*";
 
-  const isGearEquipped = (k, it) =>
-    (it.type === "armor" && user.equippedArmor === k) ||
-    (it.type === "ring" && user.equippedRing === k) ||
-    (it.type === "necklace" && user.equippedNecklace === k) ||
-    (it.type === "bracelet" && user.equippedBracelet === k);
+  const equippedGearSet = new Set([
+    ...eqSum.armors.map((x) => x.key),
+    ...eqSum.rings.map((x) => x.key),
+    ...eqSum.necklaces.map((x) => x.key),
+    ...eqSum.bracelets.map((x) => x.key),
+  ]);
+  const isGearEquipped = (k) => equippedGearSet.has(k);
 
   const armorText = gearEntries.length
     ? truncateField(
@@ -483,8 +495,9 @@ function buildVaultView(userId, displayName, notice = "") {
     .setDescription(
       `${header}` +
         `🪄 ไม้: ${equippedLine}\n` +
-        `🛡️ เกราะ: ${armorLine} | 💍 แหวน: ${ringLine}\n` +
-        `📿 สร้อย: ${neckLine} | 🪬 กำไล: ${braceLine}${totalGearLine}\n` +
+        `🛡️ เกราะ (${eqSum.armors.length}/${EQUIP_SLOT_CONFIG.armor.max}): ${armorLine}\n` +
+        `💍 แหวน (${eqSum.rings.length}/${EQUIP_SLOT_CONFIG.ring.max}): ${ringLine} | 📿 สร้อย (${eqSum.necklaces.length}/${EQUIP_SLOT_CONFIG.necklace.max}): ${neckLine}\n` +
+        `🪬 กำไล (${eqSum.bracelets.length}/${EQUIP_SLOT_CONFIG.bracelet.max}): ${braceLine}${totalGearLine}\n` +
         `💰 เงินสด: **${user.galleons.toLocaleString()} G** • 🔐 ฝากธนาคาร: **${(user.bankBalance || 0).toLocaleString()} G** • 💧 แรงเริ่ม: **${maxSt}/100**` +
         `${formatActiveBuffsLine(user.buffs)}\n` +
         `📊 ความจุคลัง: **${usedSlots}/${MAX_VAULT_SLOTS} ช่อง**`
@@ -536,27 +549,28 @@ function buildVaultView(userId, displayName, notice = "") {
     );
   }
 
-  // แถว 2: เมนูสวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล (รวมทุกช่องในเมนูเดียว!)
+  // แถว 2: เมนูสวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล (ใส่ได้ช่องละ 2 ชิ้น! กดซ้ำเพื่อถอด)
   if (gearEntries.length > 0) {
     const gearOptions = gearEntries.slice(0, 21).map(([key]) => {
       const item = SHOP_ITEMS[key];
-      const tag = isGearEquipped(key, item) ? " [สวมอยู่]" : "";
+      const equippedNow = isGearEquipped(key, item);
+      const tag = equippedNow ? " [สวมอยู่ • กดเพื่อถอด]" : "";
       return {
         label: `${item.name}${tag}`.slice(0, 100),
         description: item.desc.slice(0, 100),
         value: key,
       };
     });
-    if (user.equippedArmor) gearOptions.push({ label: "ถอด 🛡️ ชุดเกราะ", description: "ถอดชุดเกราะออก", value: "none:armor" });
-    if (user.equippedRing) gearOptions.push({ label: "ถอด 💍 แหวน", description: "ถอดแหวนออก", value: "none:ring" });
-    if (user.equippedNecklace) gearOptions.push({ label: "ถอด 📿 สร้อย", description: "ถอดสร้อยออก", value: "none:necklace" });
-    if (user.equippedBracelet) gearOptions.push({ label: "ถอด 🪬 กำไล", description: "ถอดกำไลออก", value: "none:bracelet" });
+    if (eqSum.armors.length > 0) gearOptions.push({ label: "ถอดทั้งหมด: 🛡️ ชุดเกราะ", description: "ถอดชุดเกราะออกทั้งหมด", value: "none:armor" });
+    if (eqSum.rings.length > 0) gearOptions.push({ label: "ถอดทั้งหมด: 💍 แหวน", description: "ถอดแหวนออกทั้งหมด", value: "none:ring" });
+    if (eqSum.necklaces.length > 0) gearOptions.push({ label: "ถอดทั้งหมด: 📿 สร้อย", description: "ถอดสร้อยออกทั้งหมด", value: "none:necklace" });
+    if (eqSum.bracelets.length > 0) gearOptions.push({ label: "ถอดทั้งหมด: 🪬 กำไล", description: "ถอดกำไลออกทั้งหมด", value: "none:bracelet" });
 
     components.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("vault:equip_armor")
-          .setPlaceholder("🛡️💍 สวมใส่ / ถอด เกราะ • แหวน • สร้อย • กำไล...")
+          .setPlaceholder("🛡️💍 สวมใส่ / ถอด เกราะ • แหวน • สร้อย • กำไล (ใส่ได้ช่องละ 2 ชิ้น!)")
           .addOptions(gearOptions.slice(0, 25))
       )
     );
@@ -728,9 +742,7 @@ async function handleVaultCommand(message) {
       targetUser.inventory[lowerKey] -= removed;
       if (targetUser.inventory[lowerKey] <= 0) {
         delete targetUser.inventory[lowerKey];
-        if (shopItem.type === "wand" && targetUser.equippedWand === lowerKey) {
-          targetUser.equippedWand = null;
-        }
+        unequipItemIfDepleted(targetUser, lowerKey);
       }
       saveEconomy(data);
       return message.reply(
@@ -1010,32 +1022,44 @@ async function handleVaultInteraction(interaction) {
       return true;
     }
 
-    // สวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล
+    // สวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล (ใส่ได้ช่องละ 2 ชิ้น! กดซ้ำเพื่อถอด)
     if (interaction.customId === "vault:equip_armor") {
       const gearKey = interaction.values[0];
       const data = loadEconomy();
       const user = getEconomyUser(data, interaction.user.id);
       let notice = "";
-      const slotMap = {
-        armor: { field: "equippedArmor", label: "🛡️ ชุดเกราะ" },
-        ring: { field: "equippedRing", label: "💍 แหวน" },
-        necklace: { field: "equippedNecklace", label: "📿 สร้อย" },
-        bracelet: { field: "equippedBracelet", label: "🪬 กำไล" },
-      };
 
       if (gearKey === "none" || gearKey.startsWith("none:")) {
         const slotType = gearKey.includes(":") ? gearKey.split(":")[1] : "armor";
-        const cfg = slotMap[slotType] || slotMap.armor;
-        user[cfg.field] = null;
-        notice = `${cfg.label} ถอดออกเรียบร้อยแล้ว`;
+        const cfg = EQUIP_SLOT_CONFIG[slotType] || EQUIP_SLOT_CONFIG.armor;
+        syncEquippedSlot(user, slotType in EQUIP_SLOT_CONFIG ? slotType : "armor", []);
+        notice = `${cfg.label} ถอดออกทั้งหมดเรียบร้อยแล้ว (0/${cfg.max} ช่อง)`;
       } else {
         const item = SHOP_ITEMS[gearKey];
-        const cfg = item ? slotMap[item.type] : null;
+        const cfg = item ? EQUIP_SLOT_CONFIG[item.type] : null;
         if (!item || !cfg || !(user.inventory[gearKey] > 0)) {
           notice = "❌ ไม่พบอุปกรณ์นี้ในคลัง";
         } else {
-          user[cfg.field] = gearKey;
-          notice = `✅ สวมใส่ **${item.name}** เรียบร้อย! *(${item.desc})*`;
+          const current = getEquippedSlotKeys(user, item.type);
+          if (current.includes(gearKey)) {
+            const next = syncEquippedSlot(
+              user,
+              item.type,
+              current.filter((k) => k !== gearKey)
+            );
+            notice = `🗑️ ถอด **${item.name}** ออกเรียบร้อย! *(สวมอยู่ ${next.length}/${cfg.max} ช่อง)*`;
+          } else if (current.length < cfg.max) {
+            const next = syncEquippedSlot(user, item.type, [...current, gearKey]);
+            notice = `✅ สวมใส่ **${item.name}** เพิ่มเรียบร้อย! *(สวมอยู่ ${next.length}/${cfg.max} ช่อง • ${item.desc})*`;
+          } else {
+            const replacedKey = current[0];
+            const replacedName = SHOP_ITEMS[replacedKey]?.name || replacedKey;
+            const next = syncEquippedSlot(user, item.type, [
+              ...current.slice(1),
+              gearKey,
+            ]);
+            notice = `🔄 ช่อง${cfg.label}เต็ม (${next.length}/${cfg.max}) — สลับถอด **${replacedName}** และสวมใส่ **${item.name}** แทนแล้ว!`;
+          }
         }
       }
       saveEconomy(data);
@@ -1074,21 +1098,7 @@ async function handleVaultInteraction(interaction) {
         const refund = Math.floor(item.price * 0.5);
         user.inventory[itemKey] -= 1;
         if (user.inventory[itemKey] <= 0) delete user.inventory[itemKey];
-        if (item.type === "wand" && user.equippedWand === itemKey && !(user.inventory[itemKey] > 0)) {
-          user.equippedWand = null;
-        }
-        if (item.type === "armor" && user.equippedArmor === itemKey && !(user.inventory[itemKey] > 0)) {
-          user.equippedArmor = null;
-        }
-        if (item.type === "ring" && user.equippedRing === itemKey && !(user.inventory[itemKey] > 0)) {
-          user.equippedRing = null;
-        }
-        if (item.type === "necklace" && user.equippedNecklace === itemKey && !(user.inventory[itemKey] > 0)) {
-          user.equippedNecklace = null;
-        }
-        if (item.type === "bracelet" && user.equippedBracelet === itemKey && !(user.inventory[itemKey] > 0)) {
-          user.equippedBracelet = null;
-        }
+        unequipItemIfDepleted(user, itemKey);
         user.galleons += refund;
         saveEconomy(data);
         notice = `💸 ขาย **${item.name}** ×1 สำเร็จ! รับคืน **+${refund} G**`;
@@ -1124,21 +1134,7 @@ async function handleVaultInteraction(interaction) {
         } else {
           sender.inventory[itemId] -= 1;
           if (sender.inventory[itemId] <= 0) delete sender.inventory[itemId];
-          if (item.type === "wand" && sender.equippedWand === itemId && !(sender.inventory[itemId] > 0)) {
-            sender.equippedWand = null;
-          }
-          if (item.type === "armor" && sender.equippedArmor === itemId && !(sender.inventory[itemId] > 0)) {
-            sender.equippedArmor = null;
-          }
-          if (item.type === "ring" && sender.equippedRing === itemId && !(sender.inventory[itemId] > 0)) {
-            sender.equippedRing = null;
-          }
-          if (item.type === "necklace" && sender.equippedNecklace === itemId && !(sender.inventory[itemId] > 0)) {
-            sender.equippedNecklace = null;
-          }
-          if (item.type === "bracelet" && sender.equippedBracelet === itemId && !(sender.inventory[itemId] > 0)) {
-            sender.equippedBracelet = null;
-          }
+          unequipItemIfDepleted(sender, itemId);
           receiver.inventory[itemId] = (receiver.inventory[itemId] || 0) + 1;
           saveEconomy(data);
           notice = `🎁 ส่ง **${item.name}** ×1 ให้ <@${targetId}> เรียบร้อย!`;
