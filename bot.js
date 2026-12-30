@@ -253,7 +253,7 @@ function getPetChannelId() {
   return (
     process.env.PET_CHANNEL_ID?.trim() ||
     process.env.PETS_CHANNEL_ID?.trim() ||
-    "1587858042656006285"
+    "1587863640856600676,1587858042656006285"
   );
 }
 
