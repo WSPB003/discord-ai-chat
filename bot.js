@@ -1539,7 +1539,8 @@ client.on(Events.MessageCreate, async (message) => {
     const isCombatCmd =
       isDungeonCommand(message.content) ||
       isDuelCommand(message.content) ||
-      isTeamCommand(message.content);
+      isTeamCommand(message.content) ||
+      isHeistCommand(message.content);
     const isLaborCmd =
       isWorkCommand(message.content) ||
       isMineCommand(message.content) ||
@@ -2401,7 +2402,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const isCombatInjuryPrefix =
       cid.startsWith("dungeon:") ||
       cid.startsWith("pvp:") ||
-      cid.startsWith("team:");
+      cid.startsWith("team:") ||
+      cid.startsWith("heist:");
     const isLaborInjuryPrefix =
       cid.startsWith("work:") ||
       cid.startsWith("mine:") ||

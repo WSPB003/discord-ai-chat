@@ -209,8 +209,8 @@ function formatHospitalBlockMessage(userId, client = null, guildId = null) {
       ? `ที่ห้อง <#${chRaw.split(/[,\s]+/)[0]}>`
       : "ที่ห้องพยาบาล";
   const lockDesc = st.blocksWorkMine
-    ? "ห้ามลงดันเจี้ยน, ห้าม PvP, ห้ามทำงาน และห้ามขุดแร่"
-    : "ห้ามลงดันเจี้ยนและห้ามประลอง PvP";
+    ? "ห้ามลงดันเจี้ยน, ห้าม PvP, ห้ามปล้น, ห้ามทำงาน, ห้ามขุดแร่ และห้ามปรุงยา"
+    : "ห้ามลงดันเจี้ยน, ห้ามประลอง PvP และห้ามปล้น";
   return (
     `🏥 **มึงกำลัง ${st.tier.emoji} ${st.tier.label} นอนพักฟื้นอยู่ห้องพยาบาลเพื่อน!** *(${st.reason})*\n` +
     `⏳ เหลือเวลาพักฟื้นอีก **${formatDuration(st.remainingMs)}** • 💊 ค่ารักษาด่วน: **${fmt(st.healCost)} G** *(${formatPotionRule(st.tier)})*\n` +
@@ -262,8 +262,8 @@ async function sendToHospital(
 
     const mentions = ids.map((id) => `<@${id}>`).join(", ");
     const lockLine = tier.blocksWorkMine
-      ? "\n🚫 **ผลกระทบ:** ล็อก **PvP, ดันเจี้ยน, ทำงาน และขุดแร่** จนกว่าจะหาย!"
-      : "";
+      ? "\n🚫 **ผลกระทบ:** ล็อก **PvP, ดันเจี้ยน, ปล้น, ทำงาน, ขุดแร่ และปรุงยา** จนกว่าจะหาย!"
+      : "\n🚫 **ผลกระทบ:** ล็อก **PvP, ดันเจี้ยน และปล้น** จนกว่าจะหาย!";
     const embed = new EmbedBuilder()
       .setTitle(
         ids.length > 1
