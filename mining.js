@@ -429,7 +429,7 @@ function buildUpgradeShopPanelPayload() {
     .setTitle("⚒️ ร้านค้าอัปเกรด & แท่นตีบวกฮอกวอตส์ | Hogwarts Upgrade Forge")
     .setDescription(
       "ศูนย์รวมอัปเกรดอุปกรณ์พ่อมดแม่มด — ซื้อ/อัปเกรด **🛠️ ที่ขุดแร่** และ **✨ ตีบวกไม้กายสิทธิ์ (`+1` ถึง `+5`)** ที่นี่ที่เดียว!\n\n" +
-        "**✨ ตีบวกไม้กายสิทธิ์ (ใช้อัญมณีจากเหมือง + ค่าช่าง — พลาดไม้ไม่แตก/ไม่ลดขั้น!):**\n" +
+        "**✨ ตีบวกไม้กายสิทธิ์ (ใช้อัญมณีจากเหมือง + ค่าช่าง — ⚠️ พลาดไม้แตก! ไม้ไม่หายแต่รีเซ็ตกลับเป็น `+0`):**\n" +
         "• `+1` (100%): 🪨 ควอตซ์×3 + `100 G` ➜ ดาเมจ **+2**\n" +
         "• `+2` (85%): 🟢 มรกต×3 + `200 G` ➜ ดาเมจ **+4**\n" +
         "• `+3` (70%): 🔵 ไพลิน×3 + `400 G` ➜ ดาเมจ **+6**\n" +
@@ -745,8 +745,12 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
     const stNote =
       nextCfg.bonusStamina > 0 ? ` + **แรงเริ่ม +${nextCfg.bonusStamina}**` : "";
 
+    const riskNote =
+      nextCfg.chance >= 1
+        ? "การันตีติด 100%!"
+        : "⚠️ พลาดไม้แตก! ไม้ไม่หายแต่รีเซ็ตกลับ `+0`";
     upgradeDetails =
-      `🔮 **ตีบวกขึ้นระดับ \`+${nextLvl}\`** *(โอกาสสำเร็จ **${Math.round(nextCfg.chance * 100)}%** • พลาดไม้ไม่แตก/ไม่ลดขั้น)*\n` +
+      `🔮 **ตีบวกขึ้นระดับ \`+${nextLvl}\`** *(โอกาสสำเร็จ **${Math.round(nextCfg.chance * 100)}%** • ${riskNote})*\n` +
       `📈 พลังที่จะได้: ดาเมจ **+${info.totalDmg} ➜ +${nextTotalDmg}**${stNote}\n\n` +
       `📦 **วัตถุดิบที่ต้องใช้:**\n` +
       `${formatGemRequirements(nextCfg.gems, ecoUser.gems)}\n` +
@@ -1174,6 +1178,9 @@ async function handleMineInteraction(interaction) {
     if (succeeded) {
       ecoUser.wandUpgrades[targetKey] = nextLvl;
       mUser.upgradesSucceeded += 1;
+    } else {
+      // พลาด = ไม้แตก! ไม้ไม่หายจากคลัง แต่ระดับตีบวกรีเซ็ตกลับเป็น +0 ต้องเริ่มบวกใหม่
+      ecoUser.wandUpgrades[targetKey] = 0;
     }
 
     saveEconomy(eco);
@@ -1186,15 +1193,23 @@ async function handleMineInteraction(interaction) {
 
     const notice = succeeded
       ? `🎉 **ตีบวกสำเร็จ!!** **${updatedInfo.displayName}** เปล่งประกายพลังเวท! *(ดาเมจรวม **+${updatedInfo.totalDmg}**${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม **+${updatedInfo.bonusStamina}**` : ""})*`
-      : `💨 **ตีบวกพลาดนิดเดียว!** อัญมณีสลายไปแต่ **${updatedInfo.displayName}** ปลอดภัยไม่แตกไม่ลดขั้น ลองใหม่อีกครั้งนะเพื่อน!`;
+      : `💥💔 **ไม้แตก!! ตีบวกขึ้น +${nextLvl} พลาด!** พลังเวทแตกสลาย อัญมณีหายหมด และ **${updatedInfo.baseName}** *(เดิม +${curLvl})* ถูกรีเซ็ตกลับเป็น **+0**! *(ไม้ไม่หายจากคลัง — เริ่มตีบวกใหม่ตั้งแต่ +0 ได้เลยเพื่อน!)*`;
 
     await interaction.update(buildUpgradeWandView(userId, targetKey, notice));
 
-    // ประกาศอวดทั้งห้องเมื่อตีบวกติด +4 หรือ +5!
+    // ประกาศทั้งห้องเมื่อตีบวกติด +4/+5 หรือเมื่อตีบวกพลาดจนไม้แตกรีเซ็ตกลับ +0!
     if (succeeded && nextLvl >= 4) {
       await interaction.channel
         ?.send(
           `✨🔥 **ตีบวกติดระดับเทพ!!** <@${userId}> อัปเกรด **${updatedInfo.displayName}** สำเร็จ! *(ดาเมจรวม +${updatedInfo.totalDmg}${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม +${updatedInfo.bonusStamina}` : ""})*`
+        )
+        .catch(() => {});
+      if (onUpgradePublicEvent) onUpgradePublicEvent(interaction.channelId);
+      if (onMiningPublicEvent) onMiningPublicEvent(interaction.channelId);
+    } else if (!succeeded && curLvl >= 1) {
+      await interaction.channel
+        ?.send(
+          `💥💔 **เสียงไม้แตกดังลั่นร้าน!!** <@${userId}> ตีบวก **${updatedInfo.baseName}** (\`+${curLvl} ➜ +${nextLvl}\`) พลาด! ไม้ไม่หายแต่พลังรีเซ็ตกลับเป็น **+0** แล้ว!`
         )
         .catch(() => {});
       if (onUpgradePublicEvent) onUpgradePublicEvent(interaction.channelId);
