@@ -997,83 +997,98 @@ function buildMySpellbookView(userId, displayName, notice = "") {
   return { embeds: [embed], components: [row] };
 }
 
-// ===== มุมมองหลักสูตรเรียนคาถา 4 สาย (เรียงตามลำดับการเรียน!) =====
-function buildSkillShopView(userId, notice = "") {
+const SKILL_CATEGORIES = [
+  { id: "dest", key: "ทำลายล้าง", emoji: "🔥", label: "ทำลายล้าง", color: 0xe74c3c },
+  { id: "ctrl", key: "คุมเกม", emoji: "🧊", label: "คุมเกม", color: 0x3498db },
+  { id: "supp", key: "ซัพพอร์ต", emoji: "🛡️", label: "ซัพพอร์ต", color: 0x2ecc71 },
+  { id: "dark", key: "ศาสตร์มืด", emoji: "🌑", label: "ศาสตร์มืด", color: 0x8e44ad },
+];
+
+function resolveSkillCategory(catIdOrKey) {
+  return (
+    SKILL_CATEGORIES.find(
+      (c) => c.id === catIdOrKey || c.key === catIdOrKey
+    ) || SKILL_CATEGORIES[0]
+  );
+}
+
+function buildCategoryTabRow(prefix, activeCatId) {
+  return new ActionRowBuilder().addComponents(
+    SKILL_CATEGORIES.map((c) =>
+      new ButtonBuilder()
+        .setCustomId(`${prefix}:${c.id}`)
+        .setLabel(c.label)
+        .setEmoji(c.emoji)
+        .setStyle(
+          c.id === activeCatId ? ButtonStyle.Primary : ButtonStyle.Secondary
+        )
+    )
+  );
+}
+
+// ===== มุมมองหลักสูตรเรียนคาถา 4 สาย (แยกแท็บหมวดหมู่ อ่านง่ายบนมือถือ!) =====
+function buildSkillShopView(userId, notice = "", catId = "dest") {
   const setup = getUserSkillSetup(userId);
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
+  const activeCat = resolveSkillCategory(catId);
 
-  const categories = [
-    { key: "ทำลายล้าง", title: "🔥 สายทำลายล้าง (เรียนไล่ทีละขั้น)" },
-    { key: "คุมเกม", title: "❄️ สายคุมเกม / ดีบัฟ (เรียนไล่ทีละขั้น)" },
-    { key: "ซัพพอร์ต", title: "💚 สายซัพพอร์ต / ปาร์ตี้ (เรียนไล่ทีละขั้น)" },
-    { key: "ศาสตร์มืด", title: "💀 สายศาสตร์มืด (เรียนไล่ทีละขั้น)" },
-  ];
+  const catSkills = LEARNABLE_SKILLS.map((k) => SKILLS[k]).filter(
+    (s) => s.category === activeCat.key
+  );
 
-  const fields = categories.map((cat) => {
-    const items = LEARNABLE_SKILLS.map((k) => SKILLS[k]).filter(
-      (s) => s.category === cat.key
-    );
-    const val = items
-      .map((s) => {
-        const tier = getSkillTier(s.key);
-        const owned = setup.learned.includes(s.key);
-        const prereqOk = hasPrereqMet(setup.learned, s.key);
-        const badge = owned
-          ? "✅"
-          : !prereqOk
-            ? `🔒เรียน ${SKILLS[s.prereq].shortLabel}`
-            : `\`${fmt(s.price)} G\` • ⚡${tier.staminaCost}`;
-        return `${tier.emoji}${s.emoji} **${s.name}** (${badge})`;
-      })
-      .join("\n");
-    return { name: cat.title, value: val || "-" };
+  const listLines = catSkills.map((s) => {
+    const tier = getSkillTier(s.key);
+    const owned = setup.learned.includes(s.key);
+    const prereqOk = hasPrereqMet(setup.learned, s.key);
+    const badge = owned
+      ? "✅ เรียนแล้ว"
+      : !prereqOk
+        ? `🔒 ผ่าน **${SKILLS[s.prereq].shortLabel}** ก่อน`
+        : `🟢 \`${fmt(s.price)} G\` • ⚡${tier.staminaCost}`;
+    const mpTag = s.mpCost > 0 ? `-${s.mpCost} MP` : `+${Math.abs(s.mpCost)} MP`;
+    const cdTag = s.cooldown > 0 ? ` • CD ${s.cooldown}` : "";
+    const dgTag = s.dungeonOnly ? " • ⛔เฉพาะดัน" : "";
+    return `${tier.emoji}${s.emoji} **${s.name}** (${badge})\n> *${mpTag}${cdTag}${dgTag}* — ${s.desc}`;
   });
 
-  // เรียงวิชาที่เรียนได้ตอนนี้ไว้บนสุดก่อน เพื่อไม่ให้ตกหน้า 25 ตัวเลือกของ Discord!
-  const learnOptions = LEARNABLE_SKILLS.filter(
-    (k) => !setup.learned.includes(k)
-  )
-    .sort((a, b) => {
-      const aOk = hasPrereqMet(setup.learned, a) ? 0 : 1;
-      const bOk = hasPrereqMet(setup.learned, b) ? 0 : 1;
-      return aOk - bOk;
-    })
-    .map((k) => {
-      const s = SKILLS[k];
-      const tier = getSkillTier(k);
-      const prereqOk = hasPrereqMet(setup.learned, k);
+  const learnOptions = catSkills
+    .filter((s) => !setup.learned.includes(s.key))
+    .map((s) => {
+      const tier = getSkillTier(s.key);
+      const prereqOk = hasPrereqMet(setup.learned, s.key);
       const goldOk = ecoUser.galleons >= s.price;
       const tag = !prereqOk
-        ? `🔒 ต้องผ่าน ${SKILLS[s.prereq].shortLabel} ก่อน`
+        ? `🔒 ต้องผ่าน ${SKILLS[s.prereq].shortLabel}`
         : !goldOk
           ? `เงินไม่พอ (${fmt(s.price)} G)`
-          : `สอบ ${tier.stages} ด่าน • ${fmt(s.price)} G • ⚡${tier.staminaCost}`;
+          : `${fmt(s.price)} G • ⚡${tier.staminaCost}`;
       return {
         label: `${s.name} — ${tag}`.slice(0, 100),
         description: `${tier.emoji} ${tier.label} | ${s.desc}`.slice(0, 100),
-        value: k,
+        value: s.key,
         emoji: s.emoji,
       };
     });
 
-  const header = notice ? `${notice}\n\n` : "";
+  const header = notice ? `> ${notice}\n\n` : "";
+  const ownedInCat = catSkills.filter((s) => setup.learned.includes(s.key)).length;
   const embed = new EmbedBuilder()
-    .setTitle(`🎓 หลักสูตรเรียนรู้คาถาฮอกวอตส์ (${LEARNABLE_SKILLS.length} วิชา • 4 ระดับชั้น)`)
+    .setTitle(`🎓 เรียนคาถา — หมวด ${activeCat.emoji} ${activeCat.label} (${ownedInCat}/${catSkills.length})`)
     .setDescription(
-      `${header}💰 เงินของคุณ: **${fmt(ecoUser.galleons)} G** | 📚 บรรลุแล้ว **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n` +
-        `📘 พื้นฐาน (1 ด่าน • ⚡5) • 📙 กลาง (2 ด่าน • ⚡10) • 📕 สูง (3 ด่าน • ⚡15) • 👑 ปรมาจารย์ (3 ด่าน • ⚡20)`
+      `${header}💰 เงิน: **${fmt(ecoUser.galleons)} G** • 📚 เรียนแล้วรวม **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n` +
+        `*(กดปุ่มแท็บด้านล่างเพื่อสลับดูอีก 3 หมวดได้ทันที!)*\n\n` +
+        `${listLines.join("\n")}`
     )
-    .addFields(fields)
-    .setColor(0x9b59b6);
+    .setColor(activeCat.color);
 
-  const components = [];
+  const components = [buildCategoryTabRow("skill:shop_c", activeCat.id)];
   if (learnOptions.length > 0) {
     components.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
-          .setCustomId("skill:buy_select")
-          .setPlaceholder("เลือกวิชาคาถาที่ต้องการลงทะเบียนเรียน & สอบ...")
+          .setCustomId(`skill:buy_select:${activeCat.id}`)
+          .setPlaceholder(`🎓 เลือกเรียนคาถาหมวด${activeCat.label}...`)
           .addOptions(learnOptions.slice(0, 25))
       )
     );
@@ -1083,7 +1098,7 @@ function buildSkillShopView(userId, notice = "") {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId("skill:equip_dungeon")
-        .setLabel("ไปจัดสกิลดันเจี้ยน")
+        .setLabel("จัดสกิลดันเจี้ยน")
         .setEmoji("⚔️")
         .setStyle(ButtonStyle.Danger),
       new ButtonBuilder()
@@ -1093,7 +1108,7 @@ function buildSkillShopView(userId, notice = "") {
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId("skill:mybook")
-        .setLabel("สมุดคาถาของฉัน")
+        .setLabel("สมุดคาถา")
         .setEmoji("📖")
         .setStyle(ButtonStyle.Secondary)
     )
@@ -1269,97 +1284,134 @@ function buildExamResultView({
   return { embeds: [embed], components: [row] };
 }
 
-// ===== มุมมองจัดสกิลดันเจี้ยน 4 ช่อง (รองรับครบ 30 สกิล เรียงขั้นสูงก่อน + สลับหน้า!) =====
+// ===== มุมมองจัดสกิลดันเจี้ยน 4 ช่อง (แยกแท็บ 4 หมวดหมู่ • กดเพิ่ม/ถอดทีละสกิลได้ข้ามหมวด!) =====
 function sortSkillsHighFirst(keys) {
   const rank = { master: 0, high: 1, mid: 2, basic: 3 };
   return [...keys].sort((a, b) => (rank[SKILLS[a]?.tier] ?? 9) - (rank[SKILLS[b]?.tier] ?? 9));
 }
 
-function buildEquipDungeonView(userId, notice = "", page = 0) {
+function buildEquipDungeonView(userId, notice = "", catId = "dest") {
   const setup = getUserSkillSetup(userId);
-  const header = notice ? `${notice}\n\n` : "";
+  const activeCat = resolveSkillCategory(catId);
+  const header = notice ? `> ${notice}\n\n` : "";
+
   const curLines = setup.dungeonLoadout
-    .map((k, i) => `${i + 1}. ${SKILLS[k].emoji} **${SKILLS[k].name}** — ${SKILLS[k].desc}`)
+    .map((k, i) => {
+      const s = SKILLS[k];
+      const mpTag = s.mpCost > 0 ? `-${s.mpCost} MP` : `+${Math.abs(s.mpCost)} MP`;
+      const cdTag = s.cooldown > 0 ? ` • CD ${s.cooldown}` : "";
+      return `\`${i + 1}.\` ${s.emoji} **${s.name}** *(${mpTag}${cdTag})*`;
+    })
     .join("\n");
 
-  const sorted = sortSkillsHighFirst(setup.learned);
-  const pageSize = 25;
-  const maxPage = Math.max(0, Math.ceil(sorted.length / pageSize) - 1);
-  const safePage = Math.max(0, Math.min(maxPage, page));
-  const slice = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const catAllKeys = SKILL_ORDER.filter((k) => SKILLS[k].category === activeCat.key);
+  const catLearnedKeys = sortSkillsHighFirst(
+    setup.learned.filter((k) => SKILLS[k]?.category === activeCat.key)
+  );
 
-  const options = slice.map((k) => {
+  const catListText =
+    catLearnedKeys.length > 0
+      ? catLearnedKeys
+          .map((k) => {
+            const s = SKILLS[k];
+            const equipped = setup.dungeonLoadout.includes(k);
+            const mpTag = s.mpCost > 0 ? `-${s.mpCost} MP` : `+${Math.abs(s.mpCost)} MP`;
+            const cdTag = s.cooldown > 0 ? ` • CD ${s.cooldown}` : "";
+            return `${equipped ? "✅" : "⬜"} ${s.emoji} **${s.name}** *(${mpTag}${cdTag})*\n> ${s.desc}`;
+          })
+          .join("\n")
+      : `*ยังไม่ได้เรียนสกิลในหมวด **${activeCat.label}** เลย (กด **🎓 เรียนคาถาเพิ่ม** ได้เลย!)*`;
+
+  const options = catLearnedKeys.map((k) => {
     const s = SKILLS[k];
+    const equipped = setup.dungeonLoadout.includes(k);
+    const mpTag = s.mpCost > 0 ? `-${s.mpCost} MP` : `+${Math.abs(s.mpCost)} MP`;
+    const tag = equipped ? " [ใส่อยู่ • กดถอด]" : ` [${mpTag}]`;
     return {
-      label: `${s.name} [${s.category}]`.slice(0, 100),
+      label: `${s.name}${tag}`.slice(0, 100),
       description: s.desc.slice(0, 95),
       value: k,
       emoji: s.emoji,
-      default: setup.dungeonLoadout.includes(k),
     };
   });
 
   const embed = new EmbedBuilder()
     .setTitle(
-      `⚔️ จัดชุดสกิลลงดันเจี้ยน (เลือกได้สูงสุด 4 สกิล)${maxPage > 0 ? ` — หน้า ${safePage + 1}/${maxPage + 1}` : ""}`
+      `⚔️ จัดสกิลลงดันเจี้ยน — หมวด ${activeCat.emoji} ${activeCat.label} (${catLearnedKeys.length}/${catAllKeys.length})`
     )
     .setDescription(
-      `${header}ชุดสกิลปัจจุบันของคุณ *(ใช้คู่กับท่าพื้นฐาน ⚡ ปลดอาวุธ +20 MP)*:\n` +
+      `${header}**🎯 ชุดสกิลปัจจุบัน (${setup.dungeonLoadout.length}/${MAX_DUNGEON_SLOTS} ช่อง):**\n` +
         `${curLines}\n\n` +
-        "👇 *เลือก 1–4 สกิลจากเมนูด้านล่างแล้วกดตกลงเพื่อเปลี่ยนชุดสกิลทันที! (เรียงมหาคาถาขั้นสูงไว้หน้าแรก)*"
+        `**${activeCat.emoji} สกิลหมวด${activeCat.label}ที่คุณมี:**\n` +
+        `${catListText}`
     )
-    .setColor(0xe74c3c);
+    .setColor(activeCat.color)
+    .setFooter({
+      text: "สลับหมวดจากปุ่มด้านล่าง • กดเลือกสกิลเพื่อใส่เพิ่ม หรือกดซ้ำเพื่อถอดออก (ผสมข้ามหมวดได้เลย!)",
+    });
 
-  const navRow = new ActionRowBuilder();
-  if (maxPage > 0) {
-    const nextPage = safePage === 0 ? 1 : 0;
-    navRow.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`skill:equip_dungeon_p:${nextPage}`)
-        .setLabel(nextPage === 1 ? "ดูสกิลหน้า 2 (พื้นฐาน)" : "กลับหน้า 1 (มหาคาถาขั้นสูง)")
-        .setEmoji("🔄")
-        .setStyle(ButtonStyle.Primary)
-    );
-  }
-  navRow.addComponents(
-    new ButtonBuilder()
-      .setCustomId("skill:mybook")
-      .setLabel("กลับไปสมุดคาถา")
-      .setEmoji("📖")
-      .setStyle(ButtonStyle.Secondary)
-  );
+  const components = [buildCategoryTabRow("skill:equip_dungeon_c", activeCat.id)];
 
-  return {
-    embeds: [embed],
-    components: [
+  if (options.length > 0) {
+    components.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
-          .setCustomId("skill:set_dungeon")
-          .setPlaceholder("เลือกสกิลลงดันเจี้ยน (1–4 สกิล)...")
-          .setMinValues(1)
-          .setMaxValues(Math.min(MAX_DUNGEON_SLOTS, options.length))
-          .addOptions(options)
-      ),
-      navRow,
-    ],
-  };
+          .setCustomId(`skill:toggle_dungeon:${activeCat.id}`)
+          .setPlaceholder(`${activeCat.emoji} กดใส่ / ถอดสกิลหมวด${activeCat.label}...`)
+          .addOptions(options.slice(0, 25))
+      )
+    );
+  }
+
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("skill:mybook")
+        .setLabel("สมุดคาถา")
+        .setEmoji("📖")
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`skill:shop_c:${activeCat.id}`)
+        .setLabel("เรียนคาถาเพิ่ม")
+        .setEmoji("🎓")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId("skill:equip_pvp")
+        .setLabel("ตั้งสกิล PvP")
+        .setEmoji("⚡")
+        .setStyle(ButtonStyle.Success)
+    )
+  );
+
+  return { embeds: [embed], components };
 }
 
-// ===== มุมมองเลือกสกิลประจำตัว PvP (1 ท่าต่อแมตช์ • รองรับครบ 30 สกิล!) =====
-function buildEquipPvpView(userId, notice = "", page = 0) {
+// ===== มุมมองเลือกสกิลประจำตัว PvP (แยกแท็บ 4 หมวดหมู่!) =====
+function buildEquipPvpView(userId, notice = "", catId = "dest") {
   const setup = getUserSkillSetup(userId);
+  const activeCat = resolveSkillCategory(catId);
   const cur = SKILLS[setup.pvpSignature];
-  const header = notice ? `${notice}\n\n` : "";
+  const header = notice ? `> ${notice}\n\n` : "";
 
-  const sorted = sortSkillsHighFirst(
-    setup.learned.filter((k) => !SKILLS[k]?.dungeonOnly)
+  const catPvpKeys = sortSkillsHighFirst(
+    setup.learned.filter(
+      (k) => !SKILLS[k]?.dungeonOnly && SKILLS[k]?.category === activeCat.key
+    )
   );
-  const pageSize = 25;
-  const maxPage = Math.max(0, Math.ceil(sorted.length / pageSize) - 1);
-  const safePage = Math.max(0, Math.min(maxPage, page));
-  const slice = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
 
-  const options = slice.map((k) => {
+  const listText =
+    catPvpKeys.length > 0
+      ? catPvpKeys
+          .map((k) => {
+            const s = SKILLS[k];
+            const isCur = k === setup.pvpSignature;
+            const costTag = s.pvpCost > 0 ? `-${s.pvpCost}` : `+${Math.abs(s.pvpCost)}`;
+            return `${isCur ? "⭐" : "⬜"} ${s.emoji} **${s.name}** *(${costTag} แรง)* — ${s.pvpDesc}`;
+          })
+          .join("\n")
+      : `*ยังไม่มีสกิลที่ใช้ใน PvP ได้ในหมวด **${activeCat.label}** (มหาคาถาดันเจี้ยนห้ามใช้ใน PvP)*`;
+
+  const options = catPvpKeys.map((k) => {
     const s = SKILLS[k];
     return {
       label: `${s.name} (${s.pvpCost > 0 ? `-${s.pvpCost}` : `+${Math.abs(s.pvpCost)}`} แรง)`.slice(0, 100),
@@ -1371,47 +1423,42 @@ function buildEquipPvpView(userId, notice = "", page = 0) {
   });
 
   const embed = new EmbedBuilder()
-    .setTitle(
-      `⚡ ตั้งสกิลประจำตัว PvP (Signature Skill)${maxPage > 0 ? ` — หน้า ${safePage + 1}/${maxPage + 1}` : ""}`
-    )
+    .setTitle(`⚡ ตั้งสกิล PvP — หมวด ${activeCat.emoji} ${activeCat.label}`)
     .setDescription(
-      `${header}สกิลประจำตัว PvP จะปรากฏเป็นปุ่ม **⭐ ท่าไม้ตายประจำตัว** ในลานประลอง **1v1 / 3v3 / 5v5** *(ใช้ได้ 1 ครั้งต่อแมตช์!)*\n\n` +
-        `⭐ **กำลังตั้งอยู่:** ${cur.emoji} **${cur.name}** *(พลาด ${Math.round(getSkillMiscastChance(cur.key) * 100)}%)*\n` +
-        `└ ${cur.pvpDesc}`
+      `${header}⭐ **กำลังตั้งอยู่:** ${cur.emoji} **${cur.name}** *(พลาด ${Math.round(getSkillMiscastChance(cur.key, setup.level) * 100)}%)*\n` +
+        `└ ${cur.pvpDesc}\n\n` +
+        `**${activeCat.emoji} สกิลหมวด${activeCat.label}ที่ใช้ใน PvP ได้:**\n` +
+        `${listText}`
     )
-    .setColor(0x2ecc71);
+    .setColor(activeCat.color);
 
-  const navRow = new ActionRowBuilder();
-  if (maxPage > 0) {
-    const nextPage = safePage === 0 ? 1 : 0;
-    navRow.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`skill:equip_pvp_p:${nextPage}`)
-        .setLabel(nextPage === 1 ? "ดูสกิลหน้า 2 (พื้นฐาน)" : "กลับหน้า 1 (มหาคาถาขั้นสูง)")
-        .setEmoji("🔄")
-        .setStyle(ButtonStyle.Primary)
-    );
-  }
-  navRow.addComponents(
-    new ButtonBuilder()
-      .setCustomId("skill:mybook")
-      .setLabel("กลับไปสมุดคาถา")
-      .setEmoji("📖")
-      .setStyle(ButtonStyle.Secondary)
-  );
-
-  return {
-    embeds: [embed],
-    components: [
+  const components = [buildCategoryTabRow("skill:equip_pvp_c", activeCat.id)];
+  if (options.length > 0) {
+    components.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
-          .setCustomId("skill:set_pvp")
-          .setPlaceholder("เลือกสกิลประจำตัวสำหรับ PvP...")
-          .addOptions(options)
-      ),
-      navRow,
-    ],
-  };
+          .setCustomId(`skill:set_pvp:${activeCat.id}`)
+          .setPlaceholder(`⚡ เลือกสกิล PvP หมวด${activeCat.label}...`)
+          .addOptions(options.slice(0, 25))
+      )
+    );
+  }
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("skill:equip_dungeon")
+        .setLabel("จัดสกิลดันเจี้ยน")
+        .setEmoji("⚔️")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId("skill:mybook")
+        .setLabel("สมุดคาถา")
+        .setEmoji("📖")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return { embeds: [embed], components };
 }
 
 // ===== คำสั่งพิมพ์ !skill / !สกิล / !ห้องสมุด =====
@@ -1438,7 +1485,11 @@ async function handleSkillInteraction(interaction) {
   };
 
   if (interaction.isStringSelectMenu()) {
-    if (interaction.customId === "skill:buy_select") {
+    if (
+      interaction.customId === "skill:buy_select" ||
+      interaction.customId.startsWith("skill:buy_select:")
+    ) {
+      const catId = interaction.customId.split(":")[2] || "dest";
       const skillKey = interaction.values[0];
       const skill = SKILLS[skillKey];
       if (!skill) return false;
@@ -1447,7 +1498,7 @@ async function handleSkillInteraction(interaction) {
       const u = getRpgUser(stats, userId);
       if (u.learnedSkills.includes(skillKey)) {
         await interaction.update(
-          buildSkillShopView(userId, `✅ มึงเรียนผ่าน **${skill.name}** ไปแล้วเพื่อน!`)
+          buildSkillShopView(userId, `✅ มึงเรียนผ่าน **${skill.name}** ไปแล้วเพื่อน!`, catId)
         );
         return true;
       }
@@ -1456,7 +1507,8 @@ async function handleSkillInteraction(interaction) {
         await interaction.update(
           buildSkillShopView(
             userId,
-            `🔒 ยังลงเรียน **${skill.name}** ไม่ได้เพื่อน! ต้องเรียนและสอบผ่าน ${pre.emoji} **${pre.name}** ในสาย${skill.category}ก่อนนะ!`
+            `🔒 ยังลงเรียน **${skill.name}** ไม่ได้เพื่อน! ต้องเรียนและสอบผ่าน ${pre.emoji} **${pre.name}** ในสาย${skill.category}ก่อนนะ!`,
+            catId
           )
         );
         return true;
@@ -1467,6 +1519,48 @@ async function handleSkillInteraction(interaction) {
       return true;
     }
 
+    // ใส่ / ถอดสกิลดันเจี้ยนทีละสกิลแบบแยกหมวดหมู่!
+    if (interaction.customId.startsWith("skill:toggle_dungeon:")) {
+      const catId = interaction.customId.split(":")[2] || "dest";
+      const chosenKey = interaction.values[0];
+      const skill = SKILLS[chosenKey];
+      const stats = loadRpgStats();
+      const u = getRpgUser(stats, userId);
+      const setup = getUserSkillSetup(userId);
+
+      if (!skill || !setup.learned.includes(chosenKey)) {
+        await interaction.update(
+          buildEquipDungeonView(userId, "❌ ยังไม่ได้เรียนสกิลนี้เพื่อน", catId)
+        );
+        return true;
+      }
+
+      const cur = [...setup.dungeonLoadout];
+      let notice = "";
+      if (cur.includes(chosenKey)) {
+        if (cur.length <= 1) {
+          notice = "⚠️ ต้องเหลือสกิลลงดันเจี้ยนไว้อย่างน้อย 1 สกิลนะเพื่อน!";
+        } else {
+          u.dungeonLoadout = cur.filter((k) => k !== chosenKey);
+          saveRpgStats(stats);
+          notice = `🗑️ ถอด ${skill.emoji} **${skill.name}** ออกจากชุดแล้ว *(เหลือ ${u.dungeonLoadout.length}/${MAX_DUNGEON_SLOTS} ช่อง)*`;
+        }
+      } else if (cur.length < MAX_DUNGEON_SLOTS) {
+        u.dungeonLoadout = [...cur, chosenKey];
+        saveRpgStats(stats);
+        notice = `✅ ใส่ ${skill.emoji} **${skill.name}** เข้าชุดเรียบร้อย! *(${u.dungeonLoadout.length}/${MAX_DUNGEON_SLOTS} ช่อง)*`;
+      } else {
+        const replaced = SKILLS[cur[0]];
+        u.dungeonLoadout = [...cur.slice(1), chosenKey];
+        saveRpgStats(stats);
+        notice = `🔄 ช่องเต็ม (4/4) — สลับถอด ${replaced.emoji} **${replaced.shortLabel}** แล้วใส่ ${skill.emoji} **${skill.name}** แทนเรียบร้อย!`;
+      }
+
+      await interaction.update(buildEquipDungeonView(userId, notice, catId));
+      return true;
+    }
+
+    // รองรับเมนูเลือกแบบเก่าถ้ามีข้อความเปิดค้างไว้
     if (interaction.customId === "skill:set_dungeon") {
       const chosen = interaction.values
         .filter((k) => Boolean(SKILLS[k]))
@@ -1492,13 +1586,17 @@ async function handleSkillInteraction(interaction) {
       return true;
     }
 
-    if (interaction.customId === "skill:set_pvp") {
+    if (
+      interaction.customId === "skill:set_pvp" ||
+      interaction.customId.startsWith("skill:set_pvp:")
+    ) {
+      const catId = interaction.customId.split(":")[2] || "dest";
       const chosen = interaction.values[0];
       const stats = loadRpgStats();
       const u = getRpgUser(stats, userId);
       if (!SKILLS[chosen] || !u.learnedSkills.includes(chosen)) {
         await interaction.update(
-          buildEquipPvpView(userId, "❌ ยังไม่ได้เรียนสกิลนี้เพื่อน")
+          buildEquipPvpView(userId, "❌ ยังไม่ได้เรียนสกิลนี้เพื่อน", catId)
         );
         return true;
       }
@@ -1506,7 +1604,8 @@ async function handleSkillInteraction(interaction) {
         await interaction.update(
           buildEquipPvpView(
             userId,
-            `⛔ มหาคาถา **${SKILLS[chosen].name}** ใช้ได้เฉพาะลง **#ดันเจี้ยน** เท่านั้น (ห้ามใช้ใน PvP เพื่อความสมดุล!)`
+            `⛔ มหาคาถา **${SKILLS[chosen].name}** ใช้ได้เฉพาะลง **#ดันเจี้ยน** เท่านั้น (ห้ามใช้ใน PvP เพื่อความสมดุล!)`,
+            catId
           )
         );
         return true;
@@ -1518,7 +1617,8 @@ async function handleSkillInteraction(interaction) {
       await interaction.update(
         buildEquipPvpView(
           userId,
-          `✅ ตั้งสกิลประจำตัว PvP เป็น ${s.emoji} **${s.name}** เรียบร้อย! *(พร้อมใช้ในลานประลอง 1v1 / 3v3 / 5v5!)*`
+          `✅ ตั้งสกิลประจำตัว PvP เป็น ${s.emoji} **${s.name}** เรียบร้อย! *(พร้อมใช้ในลานประลอง 1v1 / 3v3 / 5v5!)*`,
+          catId
         )
       );
       return true;
@@ -1539,22 +1639,32 @@ async function handleSkillInteraction(interaction) {
     await respond(buildSkillShopView(userId));
     return true;
   }
+  if (action === "shop_c") {
+    await respond(buildSkillShopView(userId, "", parts[2] || "dest"));
+    return true;
+  }
   if (action === "equip_dungeon") {
     await respond(buildEquipDungeonView(userId));
     return true;
   }
+  if (action === "equip_dungeon_c") {
+    await respond(buildEquipDungeonView(userId, "", parts[2] || "dest"));
+    return true;
+  }
   if (action === "equip_dungeon_p") {
-    const p = parseInt(parts[2], 10) || 0;
-    await respond(buildEquipDungeonView(userId, "", p));
+    await respond(buildEquipDungeonView(userId, "", "dest"));
     return true;
   }
   if (action === "equip_pvp") {
     await respond(buildEquipPvpView(userId));
     return true;
   }
+  if (action === "equip_pvp_c") {
+    await respond(buildEquipPvpView(userId, "", parts[2] || "dest"));
+    return true;
+  }
   if (action === "equip_pvp_p") {
-    const p = parseInt(parts[2], 10) || 0;
-    await respond(buildEquipPvpView(userId, "", p));
+    await respond(buildEquipPvpView(userId, "", "dest"));
     return true;
   }
   if (action === "confirm") {
