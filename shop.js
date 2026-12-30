@@ -4,7 +4,10 @@ const {
   ButtonStyle,
   EmbedBuilder,
   MessageFlags,
+  ModalBuilder,
   StringSelectMenuBuilder,
+  TextInputBuilder,
+  TextInputStyle,
 } = require("discord.js");
 const {
   loadEconomy,
@@ -746,12 +749,103 @@ function buildBagView(userId, displayName, notice = "") {
   return { embeds: [embed], components };
 }
 
-function processPurchase(userId, itemKey) {
+function buildQuantityPickerView(userId, itemKey) {
+  const item = SHOP_ITEMS[itemKey];
+  if (!item || item.shopHidden) {
+    return buildPersonalShopView(
+      userId,
+      "❌ คาถาระดับนี้ไม่มีขายในร้าน ต้องไปเข้าเรียนสอบที่ `#ศูนย์เรียนคาถา` เท่านั้น!"
+    );
+  }
+
+  const data = loadEconomy();
+  const user = getEconomyUser(data, userId);
+  const owned = user.inventory[itemKey] || 0;
+  const maxAfford = Math.min(99, Math.floor(user.galleons / item.price));
+  const fmt = (n) => Math.floor(Number(n) || 0).toLocaleString();
+
+  let warningLine = "";
+  if (item.type === "scroll") {
+    const advLevel = getRpgUser(loadRpgStats(), userId).level;
+    const scrollMissText = formatMiscastPct(getScrollMiscastChance(advLevel));
+    warningLine = `\n⚠️ *ม้วนคาถาใช้ได้ครั้งเดียว และมีโอกาสร่ายพลาด **${scrollMissText}** (ที่ Lv.${advLevel})*`;
+  }
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🛒 เลือกจำนวนที่จะซื้อ — ${item.name}`)
+    .setDescription(
+      `📝 ${item.desc}${warningLine}\n\n` +
+        `🏷️ **ราคาต่อชิ้น:** \`${fmt(item.price)} G\`\n` +
+        `🎒 **มีในกระเป๋าตอนนี้:** **×${fmt(owned)}**\n` +
+        `💰 **เงินของคุณ:** **${fmt(user.galleons)} G** *(ซื้อได้สูงสุด **${maxAfford} ชิ้น**)*\n\n` +
+        `เลือกจำนวนที่ต้องการซื้อจากปุ่มด้านล่าง หรือกด **⌨️ ระบุจำนวนเอง** ได้เลย!`
+    )
+    .setColor(0xf1c40f);
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`shop:buyqty:${itemKey}:1`)
+      .setLabel(`×1 (${fmt(item.price)} G)`)
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.galleons < item.price),
+    new ButtonBuilder()
+      .setCustomId(`shop:buyqty:${itemKey}:5`)
+      .setLabel(`×5 (${fmt(item.price * 5)} G)`)
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.galleons < item.price * 5),
+    new ButtonBuilder()
+      .setCustomId(`shop:buyqty:${itemKey}:10`)
+      .setLabel(`×10 (${fmt(item.price * 10)} G)`)
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.galleons < item.price * 10),
+    new ButtonBuilder()
+      .setCustomId(`shop:buyqty:${itemKey}:20`)
+      .setLabel(`×20 (${fmt(item.price * 20)} G)`)
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.galleons < item.price * 20),
+    new ButtonBuilder()
+      .setCustomId(`shop:buyqty_custom:${itemKey}`)
+      .setLabel("ระบุจำนวนเอง")
+      .setEmoji("⌨️")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(maxAfford <= 0)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`shop:buyqty_max:${itemKey}:${Math.max(1, maxAfford)}`)
+      .setLabel(
+        maxAfford > 0
+          ? `ซื้อสูงสุด ×${maxAfford} (${fmt(item.price * maxAfford)} G)`
+          : "เงินไม่พอซื้อ"
+      )
+      .setEmoji("💰")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(maxAfford <= 0),
+    new ButtonBuilder()
+      .setCustomId("shop:qty_back")
+      .setLabel("กลับหน้าร้านค้า")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row1, row2] };
+}
+
+function processPurchase(userId, itemKey, rawQty = 1) {
   const item = SHOP_ITEMS[itemKey];
   if (!item || item.shopHidden) {
     return {
       ok: false,
       message: "❌ คาถาระดับนี้ไม่มีขายในร้าน ต้องไปเข้าเรียนสอบที่ `#ศูนย์เรียนคาถา` เท่านั้น!",
+    };
+  }
+
+  const qty = item.type === "wand" ? 1 : Math.floor(Number(rawQty));
+  if (!Number.isFinite(qty) || qty < 1 || qty > 99) {
+    return {
+      ok: false,
+      message: "❌ กรุณาระบุจำนวนเป็นตัวเลขระหว่าง **1–99 ชิ้น** นะเพื่อน!",
     };
   }
 
@@ -765,17 +859,19 @@ function processPurchase(userId, itemKey) {
     };
   }
 
-  if (user.galleons < item.price) {
+  const totalCost = item.price * qty;
+  const fmt = (n) => Math.floor(Number(n) || 0).toLocaleString();
+  if (user.galleons < totalCost) {
     return {
       ok: false,
-      message: `❌ เงินไม่พอซื้อเพื่อน ต้องใช้ **${item.price} G** (ตอนนี้มี **${user.galleons} G** — ร้อนเงินกดปุ่ม **🏦 ธนาคาร** กู้ได้นะ)`,
+      message: `❌ เงินไม่พอซื้อ **${item.name} ×${qty}** ต้องใช้ **${fmt(totalCost)} G** (ตอนนี้มี **${fmt(user.galleons)} G** — ร้อนเงินกดปุ่ม **🏦 ธนาคาร** กู้ได้นะ)`,
     };
   }
 
-  user.galleons -= item.price;
-  user.inventory[itemKey] = (user.inventory[itemKey] || 0) + 1;
+  user.galleons -= totalCost;
+  user.inventory[itemKey] = (user.inventory[itemKey] || 0) + qty;
 
-  let extraMsg = `ในกระเป๋า: **×${user.inventory[itemKey]}**`;
+  let extraMsg = `ในกระเป๋า: **×${fmt(user.inventory[itemKey])}**`;
   if (item.type === "wand") {
     user.equippedWand = itemKey;
     extraMsg = "🪄 **สวมใส่ไม้กายสิทธิ์ให้อัตโนมัติแล้ว!**";
@@ -786,9 +882,10 @@ function processPurchase(userId, itemKey) {
   }
 
   saveEconomy(data);
+  const qtyTag = item.type === "wand" ? "" : ` ×${qty}`;
   return {
     ok: true,
-    message: `✅ ซื้อ **${item.name}** สำเร็จ! (คงเหลือ **${user.galleons} G** | ${extraMsg})`,
+    message: `✅ ซื้อ **${item.name}${qtyTag}** สำเร็จ! *(จ่าย ${fmt(totalCost)} G • คงเหลือ **${fmt(user.galleons)} G** | ${extraMsg})*`,
   };
 }
 
@@ -875,12 +972,76 @@ async function handleShopCommand(message) {
 
 // ===== จัดการปุ่มกดและเมนูเลือกของร้านค้า & กระเป๋า =====
 async function handleShopInteraction(interaction) {
+  // ===== Modal Submit: ระบุจำนวนซื้อเอง (1-99 ชิ้น) =====
+  if (
+    interaction.isModalSubmit() &&
+    interaction.customId.startsWith("shop:buyqty_modal:")
+  ) {
+    const itemKey = interaction.customId.split(":")[2];
+    const rawQty = (interaction.fields.getTextInputValue("buy_qty") || "").trim();
+    const res = processPurchase(interaction.user.id, itemKey, rawQty);
+    const view = buildPersonalShopView(interaction.user.id, res.message);
+    if (interaction.isFromMessage()) {
+      await interaction.update(view);
+    } else {
+      await interaction.reply({ ...view, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
   if (interaction.isButton()) {
     if (interaction.customId === "shop:menu:buy") {
       await interaction.reply({
         ...buildPersonalShopView(interaction.user.id),
         flags: MessageFlags.Ephemeral,
       });
+      return true;
+    }
+
+    if (interaction.customId === "shop:qty_back") {
+      await interaction.update(buildPersonalShopView(interaction.user.id));
+      return true;
+    }
+
+    if (interaction.customId.startsWith("shop:buyqty_custom:")) {
+      const itemKey = interaction.customId.split(":")[2];
+      const item = SHOP_ITEMS[itemKey];
+      if (!item || item.shopHidden || item.type === "wand") {
+        await interaction.update(
+          buildPersonalShopView(interaction.user.id, "❌ ไม่พบสินค้านี้ในร้าน")
+        );
+        return true;
+      }
+      const user = getEconomyUser(loadEconomy(), interaction.user.id);
+      const maxAfford = Math.min(99, Math.floor(user.galleons / item.price));
+      const modal = new ModalBuilder()
+        .setCustomId(`shop:buyqty_modal:${itemKey}`)
+        .setTitle(`ซื้อ ${item.name}`.slice(0, 45));
+      const qtyInput = new TextInputBuilder()
+        .setCustomId("buy_qty")
+        .setLabel(
+          `ระบุจำนวน (1–${Math.max(1, maxAfford)} ชิ้น • ${item.price} G/ชิ้น)`.slice(0, 45)
+        )
+        .setPlaceholder(`เช่น 3, 15, หรือ ${Math.max(1, maxAfford)}`)
+        .setStyle(TextInputStyle.Short)
+        .setRequired(true)
+        .setMaxLength(2);
+      modal.addComponents(new ActionRowBuilder().addComponents(qtyInput));
+      await interaction.showModal(modal);
+      return true;
+    }
+
+    if (
+      interaction.customId.startsWith("shop:buyqty:") ||
+      interaction.customId.startsWith("shop:buyqty_max:")
+    ) {
+      const parts = interaction.customId.split(":");
+      const itemKey = parts[2];
+      const qty = parseInt(parts[3], 10) || 1;
+      const res = processPurchase(interaction.user.id, itemKey, qty);
+      await interaction.update(
+        buildPersonalShopView(interaction.user.id, res.message)
+      );
       return true;
     }
 
@@ -902,7 +1063,16 @@ async function handleShopInteraction(interaction) {
     interaction.customId.startsWith("shop:")
   ) {
     if (interaction.customId === "shop:panel_buy") {
-      const res = processPurchase(interaction.user.id, interaction.values[0]);
+      const itemKey = interaction.values[0];
+      const item = SHOP_ITEMS[itemKey];
+      // ไม้กายสิทธิ์ซื้อครั้งเดียวถาวร -> ซื้อเลย; น้ำยา & ม้วนคาถา -> เด้งหน้าเลือกจำนวนชิ้น!
+      if (item && !item.shopHidden && item.type !== "wand") {
+        await interaction.update(
+          buildQuantityPickerView(interaction.user.id, itemKey)
+        );
+        return true;
+      }
+      const res = processPurchase(interaction.user.id, itemKey, 1);
       await interaction.update(
         buildPersonalShopView(interaction.user.id, res.message)
       );
