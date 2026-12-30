@@ -2086,16 +2086,16 @@ function buildPartyBattlePayload(party, logText = "") {
     if (dead) {
       return `💀 ~~<@${f.id}>~~ *(Lv.${f.level} — หมดสติ)*`;
     }
-    const barLen = isTurn ? 6 : 5;
+    const barLen = isTurn ? 7 : 6;
     const hpColor = getPlayerHpBarEmoji(f.hp, f.maxHp);
     const hpBar = makeHpBar(f.hp, f.maxHp, barLen, hpColor);
     const mpBar = makeHpBar(f.mp, f.maxMp, barLen, "🟦");
     const buffs = formatFighterBuffs(f);
-    const statsLine = `┗ ❤️ ${hpBar} **${f.hp}/${f.maxHp}** | 💧 ${mpBar} **${f.mp}/${f.maxMp}**`;
+    const statsBlock = `❤️ ${hpBar} **${f.hp}/${f.maxHp}**\n💧 ${mpBar} **${f.mp}/${f.maxMp}**`;
     if (isTurn) {
-      return `🔥 **▶ [ตาตอนนี้!]** <@${f.id}> *(Lv.${f.level})*${buffs}\n${statsLine}`;
+      return `🔥 **▶ [ตาตอนนี้!]** <@${f.id}> *(Lv.${f.level})*${buffs}\n${statsBlock}`;
     }
-    return `▫️ <@${f.id}> *(Lv.${f.level})*${buffs}\n${statsLine}`;
+    return `▫️ <@${f.id}> *(Lv.${f.level})*${buffs}\n${statsBlock}`;
   });
 
   const bossTitleTag = spec.isAbyssBoss
