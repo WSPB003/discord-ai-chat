@@ -4,8 +4,11 @@ const {
   ButtonStyle,
   EmbedBuilder,
   MessageFlags,
+  ModalBuilder,
   PermissionFlagsBits,
   StringSelectMenuBuilder,
+  TextInputBuilder,
+  TextInputStyle,
   UserSelectMenuBuilder,
 } = require("discord.js");
 const {
@@ -40,6 +43,7 @@ const { GEMS, GEM_ORDER, getWandEffectiveInfo } = require("./mining");
 const { MAX_ENERGY, restoreEnergy } = require("./stamina");
 
 const MAX_VAULT_SLOTS = 40;
+const pendingGiftSelection = new Map(); // senderId -> { targetId, kind, itemId, page }
 
 const ADMIN_ITEM_COMMANDS = new Set(["!additem", "!removeitem"]);
 const VAULT_COMMANDS = new Set([
@@ -789,7 +793,8 @@ function buildGiftItemPickerView(
     const item = SHOP_ITEMS[key];
     options.push({
       label: `${item?.name || key} [×${qty}]`.slice(0, 100),
-      description: "กดเพื่อส่งให้เพื่อน 1 ชิ้น",
+      description:
+        qty > 1 ? "กดเพื่อเลือกจำนวนที่จะส่งให้เพื่อน" : "กดเพื่อส่งให้เพื่อน 1 ชิ้น",
       value: `shop:${key}`,
       display: `• **${item?.name || key}** ×${qty}`,
     });
@@ -800,7 +805,10 @@ function buildGiftItemPickerView(
       const g = GEMS[gKey];
       options.push({
         label: `${g.emoji} ${g.name} [×${qty}]`.slice(0, 100),
-        description: "กดเพื่อส่งอัญมณีให้เพื่อน 1 เม็ด",
+        description:
+          qty > 1
+            ? "กดเพื่อเลือกจำนวนอัญมณีที่จะส่ง"
+            : "กดเพื่อส่งอัญมณีให้เพื่อน 1 เม็ด",
         value: `gem:${gKey}`,
         display: `• ${g.emoji} **${g.name}** ×${qty}`,
       });
@@ -809,7 +817,10 @@ function buildGiftItemPickerView(
   for (const [name, qty] of customEntries) {
     options.push({
       label: `🎁 ${name} [×${qty}]`.slice(0, 100),
-      description: "กดเพื่อส่งไอเทมพิเศษ 1 ชิ้น",
+      description:
+        qty > 1
+          ? "กดเพื่อเลือกจำนวนไอเทมพิเศษที่จะส่ง"
+          : "กดเพื่อส่งไอเทมพิเศษ 1 ชิ้น",
       value: `custom:${name.slice(0, 90)}`,
       display: `• 🏆 **${name}** ×${qty}`,
     });
@@ -844,7 +855,7 @@ function buildGiftItemPickerView(
         `${listPreview}`
     )
     .setColor(notice.startsWith("❌") || notice.startsWith("⚠️") ? 0xe74c3c : 0x2ecc71)
-    .setFooter({ text: "เลือกของจากเมนูกดส่งทีละ 1 ชิ้นได้เลย (ส่งเสร็จของหักทันที!)" });
+    .setFooter({ text: "เลือกของจากเมนูเพื่อเลือกจำนวนที่จะส่ง (ถ้ามี 1 ชิ้นจะส่งทันที!)" });
 
   const selectRow = new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
@@ -911,12 +922,229 @@ function buildGiftItemPickerView(
   };
 }
 
+function getGiftItemInfo(user, kind, itemId) {
+  if (kind === "shop") {
+    const item = SHOP_ITEMS[itemId];
+    const owned = user.inventory?.[itemId] || 0;
+    if (!item || owned <= 0) return null;
+    return { name: item.name, owned, unit: "ชิ้น" };
+  }
+  if (kind === "gem") {
+    const gem = GEMS[itemId];
+    const owned = user.gems?.[itemId] || 0;
+    if (!gem || owned <= 0) return null;
+    return { name: `${gem.emoji} ${gem.name}`, owned, unit: "เม็ด" };
+  }
+  if (kind === "custom") {
+    const owned = user.customItems?.[itemId] || 0;
+    if (owned <= 0) return null;
+    return { name: `🏆 ${itemId}`, owned, unit: "ชิ้น" };
+  }
+  return null;
+}
+
+function buildGiftQuantityView(senderId, pending, notice = "") {
+  const data = loadEconomy();
+  const user = getEconomyUser(data, senderId);
+  const info = getGiftItemInfo(user, pending.kind, pending.itemId);
+  if (!info) return null;
+
+  const noticeBlock = notice ? `> ${notice}\n\n` : "";
+  const embed = new EmbedBuilder()
+    .setTitle("🎁 เลือกจำนวนที่จะส่งให้เพื่อน")
+    .setDescription(
+      `${noticeBlock}👤 **ผู้รับ:** <@${pending.targetId}>\n` +
+        `📦 **ไอเทม:** **${info.name}**\n` +
+        `🔢 **จำนวนที่มีในคลัง:** **${info.owned.toLocaleString()} ${info.unit}**\n\n` +
+        `เลือกปุ่มจำนวนด้านล่าง หรือกด **✏️ พิมพ์จำนวนเอง** ได้เลยครับ`
+    )
+    .setColor(notice.startsWith("❌") ? 0xe74c3c : 0x2ecc71);
+
+  const qtyRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("vault:gift_qty:1")
+      .setLabel("ส่ง ×1")
+      .setStyle(ButtonStyle.Primary)
+  );
+  if (info.owned >= 5) {
+    qtyRow.addComponents(
+      new ButtonBuilder()
+        .setCustomId("vault:gift_qty:5")
+        .setLabel("ส่ง ×5")
+        .setStyle(ButtonStyle.Primary)
+    );
+  }
+  if (info.owned >= 10) {
+    qtyRow.addComponents(
+      new ButtonBuilder()
+        .setCustomId("vault:gift_qty:10")
+        .setLabel("ส่ง ×10")
+        .setStyle(ButtonStyle.Primary)
+    );
+  }
+  qtyRow.addComponents(
+    new ButtonBuilder()
+      .setCustomId("vault:gift_qty:all")
+      .setLabel(`ส่งทั้งหมด (×${info.owned})`)
+      .setStyle(ButtonStyle.Success)
+  );
+
+  const ctrlRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("vault:gift_qty_modal")
+      .setLabel("พิมพ์จำนวนเอง")
+      .setEmoji("✏️")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`vault:gift_page:${pending.targetId}:${pending.page || 0}`)
+      .setLabel("เลือกของชิ้นอื่น")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("vault:refresh")
+      .setLabel("กลับหน้าคลัง")
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return {
+    content: "",
+    embeds: [embed],
+    components: [qtyRow, ctrlRow],
+  };
+}
+
+function executeGiftTransfer(senderId, targetId, kind, itemId, requestedQty) {
+  const data = loadEconomy();
+  const sender = getEconomyUser(data, senderId);
+  const receiver = getEconomyUser(data, targetId);
+  const info = getGiftItemInfo(sender, kind, itemId);
+
+  if (!info) {
+    return { ok: false, notice: "❌ ไม่มีไอเทมนี้ในคลังแล้วเพื่อน", publicMsg: "" };
+  }
+
+  const qty =
+    requestedQty === "all" ? info.owned : Math.floor(Number(requestedQty));
+  if (!Number.isFinite(qty) || qty <= 0) {
+    return {
+      ok: false,
+      notice: "❌ กรุณาระบุจำนวนเป็นตัวเลขตั้งแต่ **1** ขึ้นไปครับ",
+      publicMsg: "",
+    };
+  }
+  if (qty > info.owned) {
+    return {
+      ok: false,
+      notice: `❌ ส่งเกินจำนวนที่มี! คุณมี **${info.name}** แค่ **×${info.owned}**`,
+      publicMsg: "",
+    };
+  }
+
+  let left = 0;
+  if (kind === "shop") {
+    sender.inventory[itemId] -= qty;
+    left = Math.max(0, sender.inventory[itemId]);
+    if (left <= 0) delete sender.inventory[itemId];
+    unequipItemIfDepleted(sender, itemId);
+    receiver.inventory[itemId] = (receiver.inventory[itemId] || 0) + qty;
+  } else if (kind === "gem") {
+    sender.gems[itemId] -= qty;
+    left = Math.max(0, sender.gems[itemId]);
+    if (left <= 0) delete sender.gems[itemId];
+    if (!receiver.gems || typeof receiver.gems !== "object") receiver.gems = {};
+    receiver.gems[itemId] = (receiver.gems[itemId] || 0) + qty;
+  } else if (kind === "custom") {
+    sender.customItems[itemId] -= qty;
+    left = Math.max(0, sender.customItems[itemId]);
+    if (left <= 0) delete sender.customItems[itemId];
+    receiver.customItems[itemId] = (receiver.customItems[itemId] || 0) + qty;
+  }
+
+  saveEconomy(data);
+  flushAllCaches();
+
+  const notice = `✅ ส่ง **${info.name}** ×${qty.toLocaleString()} ให้ <@${targetId}> เรียบร้อย! *(เหลือในคลัง: ×${left.toLocaleString()})*`;
+  const publicMsg = `🎁 <@${senderId}> ส่ง **${info.name}** ×${qty.toLocaleString()} ให้ <@${targetId}>!`;
+  return { ok: true, notice, publicMsg };
+}
+
 // ===== จัดการปุ่มและดรอปดาวน์ทั้งหมดของคลังเก็บของ =====
 async function handleVaultInteraction(interaction) {
   const displayName =
     interaction.member?.displayName ||
     interaction.user.displayName ||
     interaction.user.username;
+
+  // 0. Modal Submit: พิมพ์จำนวนส่งของให้เพื่อนเอง
+  if (
+    interaction.isModalSubmit() &&
+    interaction.customId === "vault:gift_qty_submit"
+  ) {
+    const pending = pendingGiftSelection.get(interaction.user.id);
+    const respond = async (payload) => {
+      if (interaction.isFromMessage?.()) {
+        await interaction.update(payload);
+      } else {
+        await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+      }
+    };
+    if (!pending) {
+      await respond({
+        content: "",
+        ...buildVaultView(
+          interaction.user.id,
+          displayName,
+          "⏳ รายการส่งของหมดอายุแล้ว กรุณากดเลือกของใหม่อีกครั้งครับ"
+        ),
+      });
+      return true;
+    }
+
+    const rawQty = (interaction.fields.getTextInputValue("gift_qty") || "").trim();
+    const qtyNum = parseInt(rawQty.replace(/,/g, ""), 10);
+    const res = executeGiftTransfer(
+      interaction.user.id,
+      pending.targetId,
+      pending.kind,
+      pending.itemId,
+      qtyNum
+    );
+
+    if (!res.ok) {
+      const qtyView = buildGiftQuantityView(
+        interaction.user.id,
+        pending,
+        res.notice
+      );
+      if (qtyView) {
+        await respond(qtyView);
+        return true;
+      }
+    }
+
+    pendingGiftSelection.delete(interaction.user.id);
+    const nextView = buildGiftItemPickerView(
+      interaction.user.id,
+      pending.targetId,
+      "",
+      pending.page || 0,
+      res.notice
+    );
+    if (nextView.empty) {
+      await respond({
+        content: "",
+        ...buildVaultView(interaction.user.id, displayName, res.notice),
+      });
+    } else {
+      await respond(nextView.payload);
+    }
+
+    if (res.publicMsg) {
+      await interaction.channel?.send(res.publicMsg).catch(() => {});
+    }
+    return true;
+  }
 
   // 1. ปุ่มเปิดคลัง / รีเฟรช / เริ่มส่งของ (รองรับปุ่มเก่า shop:menu:bag ด้วย!)
   if (interaction.isButton()) {
@@ -986,6 +1214,7 @@ async function handleVaultInteraction(interaction) {
     }
 
     if (id.startsWith("vault:gift_page:")) {
+      pendingGiftSelection.delete(interaction.user.id);
       const [, , targetId, pageStr] = id.split(":");
       const page = parseInt(pageStr, 10) || 0;
       const view = buildGiftItemPickerView(interaction.user.id, targetId, "", page);
@@ -1001,6 +1230,99 @@ async function handleVaultInteraction(interaction) {
         return true;
       }
       await interaction.update(view.payload);
+      return true;
+    }
+
+    if (id === "vault:gift_qty_modal") {
+      const pending = pendingGiftSelection.get(interaction.user.id);
+      if (!pending) {
+        await interaction.update({
+          content: "",
+          ...buildVaultView(
+            interaction.user.id,
+            displayName,
+            "⏳ รายการส่งของหมดอายุแล้ว กรุณากดเลือกของใหม่อีกครั้งครับ"
+          ),
+        });
+        return true;
+      }
+      const data = loadEconomy();
+      const user = getEconomyUser(data, interaction.user.id);
+      const info = getGiftItemInfo(user, pending.kind, pending.itemId);
+      if (!info) {
+        pendingGiftSelection.delete(interaction.user.id);
+        await interaction.update({
+          content: "",
+          ...buildVaultView(
+            interaction.user.id,
+            displayName,
+            "❌ ไม่มีไอเทมนี้ในคลังแล้วเพื่อน"
+          ),
+        });
+        return true;
+      }
+      const modal = new ModalBuilder()
+        .setCustomId("vault:gift_qty_submit")
+        .setTitle(`ส่งของให้เพื่อน (มี ×${info.owned})`.slice(0, 45))
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId("gift_qty")
+              .setLabel(`ระบุจำนวนที่จะส่ง (1 - ${info.owned})`)
+              .setPlaceholder(`พิมพ์ตัวเลข 1 ถึง ${info.owned}`)
+              .setStyle(TextInputStyle.Short)
+              .setMinLength(1)
+              .setMaxLength(10)
+              .setRequired(true)
+          )
+        );
+      await interaction.showModal(modal);
+      return true;
+    }
+
+    if (id.startsWith("vault:gift_qty:")) {
+      const qtyToken = id.split(":")[2];
+      const pending = pendingGiftSelection.get(interaction.user.id);
+      if (!pending) {
+        await interaction.update({
+          content: "",
+          ...buildVaultView(
+            interaction.user.id,
+            displayName,
+            "⏳ รายการส่งของหมดอายุแล้ว กรุณากดเลือกของใหม่อีกครั้งครับ"
+          ),
+        });
+        return true;
+      }
+
+      const res = executeGiftTransfer(
+        interaction.user.id,
+        pending.targetId,
+        pending.kind,
+        pending.itemId,
+        qtyToken === "all" ? "all" : parseInt(qtyToken, 10)
+      );
+      pendingGiftSelection.delete(interaction.user.id);
+
+      const nextView = buildGiftItemPickerView(
+        interaction.user.id,
+        pending.targetId,
+        "",
+        pending.page || 0,
+        res.notice
+      );
+      if (nextView.empty) {
+        await interaction.update({
+          content: "",
+          ...buildVaultView(interaction.user.id, displayName, res.notice),
+        });
+      } else {
+        await interaction.update(nextView.payload);
+      }
+
+      if (res.publicMsg) {
+        await interaction.channel?.send(res.publicMsg).catch(() => {});
+      }
       return true;
     }
   }
@@ -1178,7 +1500,7 @@ async function handleVaultInteraction(interaction) {
       return true;
     }
 
-    // ส่งไอเทมให้เพื่อน
+    // ส่งไอเทมให้เพื่อน (ถ้ามีหลายชิ้น -> โชว์หน้าเลือกจำนวน! ถ้ามี 1 ชิ้น -> ส่งทันที!)
     if (interaction.customId.startsWith("vault:gift_item:")) {
       const idParts = interaction.customId.split(":");
       const targetId = idParts[2];
@@ -1190,75 +1512,67 @@ async function handleVaultInteraction(interaction) {
 
       const data = loadEconomy();
       const sender = getEconomyUser(data, interaction.user.id);
-      const receiver = getEconomyUser(data, targetId);
-      let notice = "";
-      let publicMsg = "";
+      const info = getGiftItemInfo(sender, kind, itemId);
 
-      if (kind === "shop") {
-        const item = SHOP_ITEMS[itemId];
-        if (!item || !(sender.inventory[itemId] > 0)) {
-          notice = "❌ ไม่มีไอเทมนี้ในคลังแล้วเพื่อน";
+      if (!info) {
+        const nextView = buildGiftItemPickerView(
+          interaction.user.id,
+          targetId,
+          "",
+          currentPage,
+          "❌ ไม่มีไอเทมนี้ในคลังแล้วเพื่อน"
+        );
+        if (nextView.empty) {
+          await interaction.update({
+            content: "",
+            ...buildVaultView(
+              interaction.user.id,
+              displayName,
+              "❌ ไม่มีไอเทมนี้ในคลังแล้วเพื่อน"
+            ),
+          });
         } else {
-          sender.inventory[itemId] -= 1;
-          const left = sender.inventory[itemId];
-          if (left <= 0) delete sender.inventory[itemId];
-          unequipItemIfDepleted(sender, itemId);
-          receiver.inventory[itemId] = (receiver.inventory[itemId] || 0) + 1;
-          saveEconomy(data);
-          flushAllCaches();
-          notice = `✅ ส่ง **${item.name}** ×1 ให้ <@${targetId}> เรียบร้อย! *(เหลือในคลัง: ×${Math.max(0, left)})*`;
-          publicMsg = `🎁 <@${interaction.user.id}> ส่ง **${item.name}** ×1 ให้ <@${targetId}>!`;
+          await interaction.update(nextView.payload);
         }
-      } else if (kind === "gem") {
-        const gem = GEMS[itemId];
-        if (!gem || !(sender.gems?.[itemId] > 0)) {
-          notice = "❌ ไม่มีอัญมณีชนิดนี้ในคลังแล้วเพื่อน";
-        } else {
-          sender.gems[itemId] -= 1;
-          const left = sender.gems[itemId];
-          if (left <= 0) delete sender.gems[itemId];
-          if (!receiver.gems || typeof receiver.gems !== "object") receiver.gems = {};
-          receiver.gems[itemId] = (receiver.gems[itemId] || 0) + 1;
-          saveEconomy(data);
-          flushAllCaches();
-          notice = `✅ ส่ง ${gem.emoji} **${gem.name}** ×1 ให้ <@${targetId}> เรียบร้อย! *(เหลือในคลัง: ×${Math.max(0, left)})*`;
-          publicMsg = `🎁 <@${interaction.user.id}> ส่ง ${gem.emoji} **${gem.name}** ×1 ให้ <@${targetId}>!`;
-        }
-      } else if (kind === "custom") {
-        if (!(sender.customItems[itemId] > 0)) {
-          notice = "❌ ไม่มีไอเทมพิเศษนี้ในคลังแล้วเพื่อน";
-        } else {
-          sender.customItems[itemId] -= 1;
-          const left = sender.customItems[itemId];
-          if (left <= 0) delete sender.customItems[itemId];
-          receiver.customItems[itemId] =
-            (receiver.customItems[itemId] || 0) + 1;
-          saveEconomy(data);
-          flushAllCaches();
-          notice = `✅ ส่งไอเทมพิเศษ **${itemId}** ×1 ให้ <@${targetId}> เรียบร้อย! *(เหลือในคลัง: ×${Math.max(0, left)})*`;
-          publicMsg = `🎁 <@${interaction.user.id}> ส่งไอเทมพิเศษ **${itemId}** ×1 ให้ <@${targetId}>!`;
-        }
+        return true;
       }
 
-      // อัปเดตหน้าต่างส่งของทันที (ก่อนส่งประกาศในห้อง เพื่อไม่ให้ timeout และเห็นของหายจากคลังทันที!)
+      // ถ้ามีมากกว่า 1 ชิ้น -> เปิดหน้าเลือกจำนวน (×1 / ×5 / ×10 / ส่งทั้งหมด / พิมพ์เอง!)
+      if (info.owned > 1) {
+        const pending = { targetId, kind, itemId, page: currentPage };
+        pendingGiftSelection.set(interaction.user.id, pending);
+        const qtyView = buildGiftQuantityView(interaction.user.id, pending);
+        await interaction.update(qtyView);
+        return true;
+      }
+
+      // ถ้ามีแค่ 1 ชิ้น -> ส่งทันทีเหมือนเดิมเลย!
+      const res = executeGiftTransfer(
+        interaction.user.id,
+        targetId,
+        kind,
+        itemId,
+        1
+      );
+
       const nextView = buildGiftItemPickerView(
         interaction.user.id,
         targetId,
         "",
         currentPage,
-        notice
+        res.notice
       );
       if (nextView.empty) {
         await interaction.update({
           content: "",
-          ...buildVaultView(interaction.user.id, displayName, notice),
+          ...buildVaultView(interaction.user.id, displayName, res.notice),
         });
       } else {
         await interaction.update(nextView.payload);
       }
 
-      if (publicMsg) {
-        await interaction.channel?.send(publicMsg).catch(() => {});
+      if (res.publicMsg) {
+        await interaction.channel?.send(res.publicMsg).catch(() => {});
       }
       return true;
     }
