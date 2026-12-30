@@ -650,10 +650,26 @@ function getSkillTier(skillKey) {
   return SPELL_TIERS[s?.tier] || SPELL_TIERS.basic;
 }
 
-function getSkillMiscastChance(skillKey) {
+function getSkillMiscastChance(skillKey, level = 1) {
   const s = SKILLS[skillKey];
   if (!s || s.noMiscast) return 0;
-  return getSkillTier(skillKey).miscastChance;
+  const base = getSkillTier(skillKey).miscastChance;
+  const lvl = Math.max(1, Number(level) || 1);
+  // เวลนักผจญภัยสูงขึ้นลดโอกาสร่ายพลาด -0.2% ต่อเลเวล (สูงสุด -6% ที่ Lv.31+ • เหลือต่ำสุด 1%)
+  const reduction = Math.min(0.06, (lvl - 1) * 0.002);
+  return Math.max(0.01, Number((base - reduction).toFixed(4)));
+}
+
+function getScrollMiscastChance(level = 1) {
+  const lvl = Math.max(1, Number(level) || 1);
+  // ม้วนคาถาเริ่มพลาด 22% ลดลงตามเลเวล -0.5% ต่อเลเวล (สูงสุด -12% ที่ Lv.25+ • เหลือต่ำสุด 10%)
+  const reduction = Math.min(0.12, (lvl - 1) * 0.005);
+  return Math.max(0.1, Number((SCROLL_MISCAST_CHANCE - reduction).toFixed(4)));
+}
+
+function formatMiscastPct(chance) {
+  const pct = Number(((Number(chance) || 0) * 100).toFixed(1));
+  return `${pct}%`;
 }
 
 function buildSkillBannerAttachment() {
@@ -716,10 +732,11 @@ function buildSkillPanelPayload() {
     .setTitle("📚 ห้องสมุดฮอกวอตส์ & ศูนย์เรียนคาถา | Hogwarts Spell Academy")
     .setDescription(
       "ลงทะเบียนเข้าเรียน & สอบภาคปฏิบัติกับศาสตราจารย์เพื่อบรรลุ **คาถาถาวร 24 บท (4 สาย • 4 ระดับชั้น)** — **ไม่ติดล็อกเลเวล แต่ต้องเรียนเรียงตามลำดับสาย!**\n\n" +
-        "• 📘 **ระดับพื้นฐาน:** สอบ `1 ด่าน` (`⚡5`) • ร่ายพลาดแค่ `3%`\n" +
-        "• 📙 **ระดับกลาง (ว.พ.ร.ส.):** สอบ `2 ด่าน` (`⚡10`) • ร่ายพลาดแค่ `5%`\n" +
-        "• 📕 **ระดับสูง (ส.พ.บ.ส.):** สอบ `3 ด่าน` (`⚡15`) • ร่ายพลาดแค่ `7%`\n" +
-        "• 👑 **ระดับปรมาจารย์ / ต้องห้าม:** สอบ `3 ด่าน` (`⚡20`) • ร่ายพลาด `10%` *(ไม่มีขายในร้าน ต้องเรียนเองเท่านั้น!)*\n\n" +
+        "• 📘 **ระดับพื้นฐาน:** สอบ `1 ด่าน` (`⚡5`) • ร่ายพลาดเริ่ม `3%`\n" +
+        "• 📙 **ระดับกลาง (ว.พ.ร.ส.):** สอบ `2 ด่าน` (`⚡10`) • ร่ายพลาดเริ่ม `5%`\n" +
+        "• 📕 **ระดับสูง (ส.พ.บ.ส.):** สอบ `3 ด่าน` (`⚡15`) • ร่ายพลาดเริ่ม `7%`\n" +
+        "• 👑 **ระดับปรมาจารย์ / ต้องห้าม:** สอบ `3 ด่าน` (`⚡20`) • ร่ายพลาดเริ่ม `10%` *(ไม่มีขายในร้าน ต้องเรียนเองเท่านั้น!)*\n" +
+        "⭐ **ยิ่งเลเวลนักผจญภัยสูง ยิ่งร่ายแม่น!** *(ลดโอกาสพลาดคาถา -0.2%/เวล ต่ำสุด 1% • ม้วนคาถา -0.5%/เวล จาก 22% ต่ำสุด 10%)*\n\n" +
         "⚠️ *สอบตกคืนค่าเรียน **50%** (เสียค่าสอบซ่อม 50% • สายศาสตร์มืดระดับสูงสอบตกโดนสะท้อนติด 🩹 บาดเจ็บเบา!)*\n" +
         "⚔️ *ใช้ได้ทั้งจัด 4 ช่องลงดันเจี้ยน & ตั้งเป็นสกิลไม้ตาย PvP!*"
     )
@@ -782,8 +799,8 @@ function buildMySpellbookView(userId, displayName, notice = "") {
     const s = SKILLS[k];
     const t = getSkillTier(k);
     const mpLabel = s.mpCost > 0 ? `-${s.mpCost} MP` : `+${Math.abs(s.mpCost)} MP`;
-    const missPct = Math.round(getSkillMiscastChance(k) * 100);
-    return `${idx + 1}. ${t.emoji}${s.emoji} **${s.name}** *(${mpLabel} • พลาด ${missPct}%)* — ${s.desc}`;
+    const missText = formatMiscastPct(getSkillMiscastChance(k, setup.level));
+    return `${idx + 1}. ${t.emoji}${s.emoji} **${s.name}** *(${mpLabel} • พลาด ${missText})* — ${s.desc}`;
   });
 
   const sig = SKILLS[setup.pvpSignature];
@@ -795,10 +812,10 @@ function buildMySpellbookView(userId, displayName, notice = "") {
   const embed = new EmbedBuilder()
     .setTitle(`📖 สมุดคาถาประจำตัวของ ${displayName}`)
     .setDescription(
-      `${header}💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 บรรลุแล้ว: **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n\n` +
+      `${header}⭐ เลเวลนักผจญภัย: **Lv.${setup.level}** | 💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 บรรลุแล้ว: **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n\n` +
         `⚔️ **ชุดสกิลลงดันเจี้ยน (${setup.dungeonLoadout.length}/${MAX_DUNGEON_SLOTS} ช่อง + ⚡ ปลดอาวุธ):**\n${dungeonLines.join("\n")}\n\n` +
         `⚡ **สกิลประจำตัว PvP (Signature 1 ครั้ง/แมตช์):**\n` +
-        `⭐ ${sig.emoji} **${sig.name}** *(พลาด ${Math.round(getSkillMiscastChance(sig.key) * 100)}%)* — *${sig.pvpDesc}*\n\n` +
+        `⭐ ${sig.emoji} **${sig.name}** *(พลาด ${formatMiscastPct(getSkillMiscastChance(sig.key, setup.level))})* — *${sig.pvpDesc}*\n\n` +
         `📜 **คาถาทั้งหมดที่เรียนผ่านแล้ว:**\n${learnedNames}`
     )
     .setColor(0x3498db);
@@ -926,9 +943,10 @@ function buildSkillShopView(userId, notice = "") {
 function buildEnrollConfirmView(userId, skillKey) {
   const skill = SKILLS[skillKey];
   const tier = getSkillTier(skillKey);
+  const setup = getUserSkillSetup(userId);
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
-  const missPct = Math.round(getSkillMiscastChance(skillKey) * 100);
+  const missText = formatMiscastPct(getSkillMiscastChance(skillKey, setup.level));
   const refundOnFail = Math.floor(skill.price * 0.5);
 
   const backlashLine = skill.darkBacklash
@@ -941,7 +959,7 @@ function buildEnrollConfirmView(userId, skillKey) {
       `• 🏷️ **สายวิชา:** ${skill.category} | **ระดับชั้น:** ${tier.emoji} **${tier.label}**\n` +
         `• ✨ **ผลคาถาในดันเจี้ยน:** ${skill.desc}\n` +
         `• ⚡ **ผลคาถาใน PvP:** ${skill.pvpDesc}\n` +
-        `• 🎯 **โอกาสร่ายพลาดหลังเรียนผ่าน:** แค่ **${missPct}%** *(แม่นกว่าม้วนคาถาจากร้านเยอะ!)*\n\n` +
+        `• 🎯 **โอกาสร่ายพลาดหลังเรียนผ่าน:** **${missText}** *(ที่ Lv.${setup.level} — ยิ่งเลเวลนักผจญภัยเยอะยิ่งแม่น!)*\n\n` +
         `💰 **ค่าเล่าเรียน:** **${fmt(skill.price)} G** *(มี ${fmt(ecoUser.galleons)} G)*\n` +
         `⚡ **ใช้สเตมิน่าเข้าเรียน:** **${tier.staminaCost} ⚡**\n` +
         `📝 **รูปแบบการสอบ:** มินิเกมภาคปฏิบัติ **${tier.stages} ด่าน** *(ต้องตอบถูกครบทุกด่านถึงจะผ่าน!)*\n` +
@@ -1371,7 +1389,7 @@ async function handleSkillInteraction(interaction) {
       buildSkillShopView(
         userId,
         `🎉🎓 **สอบผ่านครบ ${session.totalStages} ด่าน! บรรลุวิชา ${tier.emoji}${skill.emoji} ${skill.name} ถาวรแล้ว!!**\n` +
-          `*(โอกาสร่ายพลาดแค่ **${Math.round(getSkillMiscastChance(skill.key) * 100)}%** • กดปุ่ม **⚔️ ไปจัดสกิลดันเจี้ยน** หรือ **⚡ ตั้งสกิล PvP** เพื่อสวมใส่ได้เลย!)*`
+          `*(โอกาสร่ายพลาดแค่ **${formatMiscastPct(getSkillMiscastChance(skill.key, u.level))}** ที่ Lv.${u.level} • กดปุ่ม **⚔️ ไปจัดสกิลดันเจี้ยน** หรือ **⚡ ตั้งสกิล PvP** เพื่อสวมใส่ได้เลย!)*`
       )
     );
 
@@ -1396,6 +1414,8 @@ module.exports = {
   MAX_DUNGEON_SLOTS,
   getSkillTier,
   getSkillMiscastChance,
+  getScrollMiscastChance,
+  formatMiscastPct,
   isSkillCommand,
   getUserSkillSetup,
   buildSkillPanelPayload,

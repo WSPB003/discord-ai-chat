@@ -21,8 +21,9 @@ const { SHOP_ITEMS } = require("./shop");
 const { GEMS, getWandEffectiveInfo } = require("./mining");
 const {
   SKILLS,
-  SCROLL_MISCAST_CHANCE,
   getSkillMiscastChance,
+  getScrollMiscastChance,
+  formatMiscastPct,
   getUserSkillSetup,
 } = require("./skills");
 const {
@@ -417,7 +418,7 @@ function buildDungeonPanelPayload() {
         "• 🐉 **ชั้น 21–25:** รังมังกร *(บอส: 🐉 มังกรฮังการี)* | 💀 **ชั้น 26–30:** วิหารศาสตร์มืด *(บอส: 💀 โวลเดอมอร์)*\n\n" +
         "⚡ **ใช้สเตมิน่า:** ชั้น 1–10 (`15 ⚡`) • ชั้น 11–20 (`20 ⚡`) • ชั้น 21–30 (`25 ⚡`)\n" +
         "💀 **โหมดนรก (ตั้งแต่ชั้น 20 ขึ้นไป):** เลือด & ดาเมจมอนสเตอร์/บอส **ยากขึ้น ×2 เท่าตัว** + ปลดล็อก **สกิลตีหมู่ AoE 4 ท่า + บอสฮีลฟื้นเลือดได้ + โหมดคลั่ง (<50% HP)** — แลกกับ **เงินรางวัล ×2 • EXP ×1.8 • อัญมณี & ม้วนคาถาดรอปจัดเต็ม!**\n" +
-        "⭐ **อัปเลเวล:** ทุก 1 เลเวลได้ **+10 Max HP** & **+2 ดาเมจ** + ฟื้นสเตมิน่าเต็ม 100% ทันที! *(ใช้พลังไม้ตีบวก + น้ำยา/ม้วนคาถาได้จริง!)*"
+        "⭐ **อัปเลเวล:** ทุก 1 เลเวลได้ **+10 Max HP** • **+2 ดาเมจ** • **ลดโอกาสร่ายคาถาพลาด** + ฟื้นสเตมิน่าเต็ม 100% ทันที! *(ใช้พลังไม้ตีบวก + น้ำยา/ม้วนคาถาได้จริง!)*"
     )
     .setColor(0x8e44ad);
 
@@ -706,10 +707,11 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
     saveEconomy(eco);
     tickSkillCds();
 
-    // ม้วนคาถาซื้อใช้ครั้งเดียวมีโอกาสร่ายพลาด 22% (ยกเว้นมีน้ำยานำโชค การันตีไม่พลาด!)
-    if (!fighter.luckyCrit && Math.random() < SCROLL_MISCAST_CHANCE) {
+    // ม้วนคาถาซื้อใช้ครั้งเดียวมีโอกาสร่ายพลาด 22% (ลดลงตามเลเวลนักผจญภัย ต่ำสุด 10% • น้ำยานำโชคไม่พลาด 100%)
+    const scrollMissChance = getScrollMiscastChance(fighter.level);
+    if (!fighter.luckyCrit && Math.random() < scrollMissChance) {
       logs.push(
-        `💨 📜 **${fighter.name}** ฉีกม้วน **${scroll.name}** แต่ออกเสียงเพี้ยน! ม้วนไหม้เป็นควันฟู่ — **ร่ายพลาด!** *(โอกาสพลาดม้วน 22%)*`
+        `💨 📜 **${fighter.name}** ฉีกม้วน **${scroll.name}** แต่ออกเสียงเพี้ยน! ม้วนไหม้เป็นควันฟู่ — **ร่ายพลาด!** *(โอกาสพลาดม้วน ${formatMiscastPct(scrollMissChance)} ที่ Lv.${fighter.level})*`
       );
       return { ok: true, freeAction: false, logs };
     }
@@ -750,11 +752,11 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
       fighter.skillCds[moveType] = skillDef.cooldown;
     }
 
-    // คาถาที่เรียนมามีโอกาสร่ายพลาดน้อย (3-10% ตามระดับ • เกราะ/ฮีล และน้ำยานำโชคไม่พลาด 100%)
-    const missChance = getSkillMiscastChance(moveType);
+    // คาถาที่เรียนมามีโอกาสร่ายพลาดน้อยและยิ่งเลเวลสูงยิ่งแม่น (เกราะ/ฮีล และน้ำยานำโชคไม่พลาด 100%)
+    const missChance = getSkillMiscastChance(moveType, fighter.level);
     if (missChance > 0 && !fighter.luckyCrit && Math.random() < missChance) {
       logs.push(
-        `💨 ${skillDef.emoji} **${fighter.name}** ร่าย **${skillDef.name}** พลาดเป้า! *(ไม้กายสิทธิ์พ่นควันฟู่ — โอกาสพลาด ${Math.round(missChance * 100)}%)*`
+        `💨 ${skillDef.emoji} **${fighter.name}** ร่าย **${skillDef.name}** พลาดเป้า! *(ไม้กายสิทธิ์พ่นควันฟู่ — โอกาสพลาด ${formatMiscastPct(missChance)} ที่ Lv.${fighter.level})*`
       );
       return { ok: true, freeAction: false, logs };
     }

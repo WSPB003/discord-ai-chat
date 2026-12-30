@@ -6,7 +6,14 @@ const {
   MessageFlags,
   StringSelectMenuBuilder,
 } = require("discord.js");
-const { loadEconomy, saveEconomy, getEconomyUser } = require("./storage");
+const {
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+  loadRpgStats,
+  getRpgUser,
+} = require("./storage");
+const { getScrollMiscastChance, formatMiscastPct } = require("./skills");
 const {
   START_GALLEONS,
   MAX_LOAN,
@@ -120,7 +127,7 @@ function buildShopPanelPayload({ includeBankButtons = true } = {}) {
       "กดปุ่มด้านล่างได้เลย ไม่ต้องจำคำสั่ง!\n" +
         `• ทุกคนเริ่มต้นมีเงิน **${START_GALLEONS} G** และกดรับเงินรายวันได้ **+${DAILY_REWARD} G** ทุก 24 ชม.\n` +
         "• ซื้อไม้กายสิทธิ์ (ใส่ถาวร), น้ำยา, และ **ม้วนคาถาใช้ครั้งเดียว** *(ขายเฉพาะ 📙 ระดับกลาง & 📕 ระดับสูง)*\n" +
-        "• ⚠️ **คำเตือนม้วนคาถา:** ซื้อม้วนใช้ได้ครั้งเดียวและ **มีโอกาสร่ายพลาดสูง 22%** *(อยากใช้ถาวร + แทบไม่พลาด หรืออยากได้คาถา 👑 ระดับต้องห้าม ต้องไปเข้าเรียนสอบที่ `#ศูนย์เรียนคาถา`!)*\n" +
+        "• ⚠️ **คำเตือนม้วนคาถา:** ซื้อม้วนใช้ได้ครั้งเดียวและ **มีโอกาสร่ายพลาดสูง 22%** *(ลดลงตามเลเวลนักผจญภัย เหลือต่ำสุด 10% • อยากใช้ถาวร + แม่นกว่า หรืออยากได้คาถา 👑 ระดับต้องห้าม ให้ไปเข้าเรียนสอบที่ `#ศูนย์เรียนคาถา`!)*\n" +
         (includeBankButtons
           ? `• ร้อนเงินกู้กริงกอตส์ได้สูงสุด **${MAX_LOAN} G** *(ยิ่งกู้เยอะ แรงเริ่มประลองยิ่งลด เต็ม 1,000 G เหลือ 50%)*\n\n`
           : "\n") +
@@ -181,6 +188,8 @@ function buildPersonalShopView(userId, notice = "") {
   saveEconomy(data);
 
   const maxSt = getMaxStamina(user.debt);
+  const advLevel = getRpgUser(loadRpgStats(), userId).level;
+  const scrollMissText = formatMiscastPct(getScrollMiscastChance(advLevel));
   const buyableEntries = Object.entries(SHOP_ITEMS).filter(
     ([, i]) => !i.shopHidden
   );
@@ -220,7 +229,7 @@ function buildPersonalShopView(userId, notice = "") {
     .setTitle("🛒 ร้านค้าตรอกไดแอกอน & ตรอกน็อกเทิร์น")
     .setDescription(
       `${header}💰 เงินของคุณ: **${user.galleons} G** | 🏦 หนี้: **${user.debt}/${MAX_LOAN} G** (💧 แรงเริ่มประลอง **${maxSt}/100**)\n` +
-        `⚠️ *ม้วนคาถาที่ซื้อขายเฉพาะ **📙 ระดับกลาง & 📕 ระดับสูง** ใช้ได้ครั้งเดียวและมีโอกาสร่ายพลาด **22%** (ถ้าอยากได้ถาวร/พลาดน้อย ให้ไปเรียนที่ **#ศูนย์เรียนคาถา**)*`
+        `⚠️ *ม้วนคาถาขายเฉพาะ **📙 ระดับกลาง & 📕 ระดับสูง** ใช้ได้ครั้งเดียว มีโอกาสร่ายพลาด **${scrollMissText}** (ที่ Lv.${advLevel} • ยิ่งเวลนักผจญภัยเยอะยิ่งพลาดน้อย ต่ำสุด 10%)*`
     )
     .addFields(
       { name: "🪄 ไม้กายสิทธิ์ (สวมใส่ถาวร)", value: formatGroup(wands) },
@@ -358,7 +367,9 @@ function processPurchase(userId, itemKey) {
     user.equippedWand = itemKey;
     extraMsg = "🪄 **สวมใส่ไม้กายสิทธิ์ให้อัตโนมัติแล้ว!**";
   } else if (item.type === "scroll") {
-    extraMsg += " • ⚠️ *ใช้ได้ครั้งเดียว & มีโอกาสร่ายพลาด 22%*";
+    const advLevel = getRpgUser(loadRpgStats(), userId).level;
+    const scrollMissText = formatMiscastPct(getScrollMiscastChance(advLevel));
+    extraMsg += ` • ⚠️ *ใช้ได้ครั้งเดียว & โอกาสร่ายพลาด ${scrollMissText} (ที่ Lv.${advLevel})*`;
   }
 
   saveEconomy(data);

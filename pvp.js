@@ -10,8 +10,9 @@ const { SHOP_ITEMS } = require("./shop");
 const { getWandEffectiveInfo } = require("./mining");
 const {
   SKILLS,
-  SCROLL_MISCAST_CHANCE,
   getSkillMiscastChance,
+  getScrollMiscastChance,
+  formatMiscastPct,
   getUserSkillSetup,
 } = require("./skills");
 const { sendToHospital, getHospitalChannelId } = require("./hospital");
@@ -431,6 +432,7 @@ function createPlayer(id, name) {
     wandName: wandInfo.displayName,
     wandDmg: wandInfo.totalDmg,
     wandCrit: wandInfo.bonusCrit,
+    advLevel: skillSetup.level,
     sigSkill: skillSetup.pvpSignature,
     sigUsed: false,
     luckyCrit: false,
@@ -698,15 +700,16 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     );
   }
 
-  // คาถาที่เรียนมามีโอกาสร่ายพลาดน้อยมาก (3-10% • เกราะ/ฮีล และน้ำยานำโชคไม่พลาด 100%)
-  const sigMissChance = getSkillMiscastChance(skillKey);
+  // คาถาที่เรียนมามีโอกาสร่ายพลาดน้อยและยิ่งเลเวลสูงยิ่งแม่น (เกราะ/ฮีล และน้ำยานำโชคไม่พลาด 100%)
+  const advLevel = attacker.advLevel || 1;
+  const sigMissChance = getSkillMiscastChance(skillKey, advLevel);
   if (
     sigMissChance > 0 &&
     !attacker.luckyCrit &&
     Math.random() < sigMissChance
   ) {
     logs.push(
-      `💨 ⭐ ${actorTag} ร่ายสกิลประจำตัว **${sig.name}** พลาด! *(ไม้พ่นควันฟู่ — โอกาสพลาด ${Math.round(sigMissChance * 100)}%)*`
+      `💨 ⭐ ${actorTag} ร่ายสกิลประจำตัว **${sig.name}** พลาด! *(ไม้พ่นควันฟู่ — โอกาสพลาด ${formatMiscastPct(sigMissChance)} ที่ Lv.${advLevel})*`
     );
     return;
   }
@@ -1216,17 +1219,19 @@ function executeSpellEffect(
     }
   }
 
-  // ม้วนคาถาใช้ครั้งเดียวมีโอกาสร่ายพลาด 22% (ยกเว้นใช้น้ำยานำโชค การันตีไม่พลาด!)
+  // ม้วนคาถาใช้ครั้งเดียวมีโอกาสร่ายพลาดเริ่ม 22% (ลดลงตามเลเวลนักผจญภัย ต่ำสุด 10% • น้ำยานำโชคไม่พลาด 100%)
   let scrollMiscast = false;
+  const advLevel = attacker.advLevel || 1;
+  const scrollMissChance = getScrollMiscastChance(advLevel);
   if (
     !confusedFail &&
     fromScroll &&
     !attacker.luckyCrit &&
-    Math.random() < SCROLL_MISCAST_CHANCE
+    Math.random() < scrollMissChance
   ) {
     scrollMiscast = true;
     logs.push(
-      `💨 ${scrollPrefix}${atkTag} อ่านม้วน **${spell.name}** เพี้ยน! ม้วนไหม้เป็นควันฟู่ — **ร่ายพลาด!** *(โอกาสพลาดม้วน 22%)*`
+      `💨 ${scrollPrefix}${atkTag} อ่านม้วน **${spell.name}** เพี้ยน! ม้วนไหม้เป็นควันฟู่ — **ร่ายพลาด!** *(โอกาสพลาดม้วน ${formatMiscastPct(scrollMissChance)} ที่ Lv.${advLevel})*`
     );
   }
 

@@ -184,6 +184,7 @@ function createTeamEntity(teamKey, rawMembers, mode) {
       wandName: profile.wandName,
       wandDmg: profile.wandDmg,
       wandCrit: profile.wandCrit,
+      advLevel: profile.advLevel || 1,
       sigSkill: profile.sigSkill,
       sigUsed: false,
       maxStamina: profile.maxStamina,
@@ -207,6 +208,7 @@ function createTeamEntity(teamKey, rawMembers, mode) {
     maxStamina,
     wandDmg: 0,
     wandCrit: 0,
+    advLevel: 1,
     shield: false,
     luckyCrit: false,
     burn: 0,
@@ -231,6 +233,7 @@ function pickNextMember(team) {
   team.nextMemberIdx = (team.nextMemberIdx + 1) % team.members.length;
   team.wandDmg = member.wandDmg;
   team.wandCrit = member.wandCrit;
+  team.advLevel = member.advLevel || 1;
   team.casterTag = `<@${member.id}>`;
   return member;
 }
