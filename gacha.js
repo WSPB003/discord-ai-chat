@@ -118,7 +118,12 @@ const LOOT_POOLS = {
 
 // ===== ของ Exclusive เฉพาะกล่องพ่อมดชั้นสูง (30,000 G — ระดับกลาง!) =====
 const WIZARD_EXCLUSIVE_POOLS = {
-  epic: ["upgrade_stone_100"], // 💎 อัญมณีตีบวกติด 100% เฉพาะกล่องกลางเท่านั้น!
+  epic: [
+    "upgrade_stone_100", // 💎 อัญมณีตีบวกติด 100% เฉพาะกล่องกลางเท่านั้น!
+    "ring_ravenclaw", // 💍 +25 Max MP
+    "neck_time", // 📿 +30 Max MP + ฟื้น +6 MP/ตา
+    "brace_dragon", // 🪬 +25 Max MP + ตีแรง +12%
+  ],
 };
 
 // ===== ของ Exclusive เฉพาะหีบต้องห้าม SSR (100,000 G — เครื่องประดับ +MP & ไม้ตีแรงโคตร!) =====
@@ -187,7 +192,7 @@ const GACHA_BOXES = {
       { rarity: "ssr", weight: 7.5 },
       { rarity: "mythic", weight: 1.5 },
     ],
-    desc: "เฉพาะกล่องกลาง: 💎 อัญมณีตีบวกติด 100% + 🗡️ เจาะเกราะ / 🩸 ตัดดูดเลือด / 💥 ตีแรง +45% + สัตว์หายาก!",
+    desc: "เฉพาะกล่องกลาง: 💎 อัญมณีตีบวกติด 100% + 💍📿🪬 เครื่องประดับ +MP (Epic) + 🗡️ เจาะเกราะ / 🩸 ตัดดูดเลือด / 💥 ตีแรง!",
   },
   ssr_box: {
     key: "ssr_box",
@@ -379,8 +384,8 @@ function buildGachaRatesView() {
         `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +12 ของเฉพาะหีบแสน!)*`
     )
     .addFields(
-      { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList(ssrOnlyAll) },
-      { name: "🔮 เฉพาะกล่องพ่อมดชั้นสูง (30,000 G)", value: fmtList(WIZARD_EXCLUSIVE_POOLS.epic) },
+      { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList([...SSR_EXCLUSIVE_POOLS.mythic, ...SSR_EXCLUSIVE_POOLS.ssr]) },
+      { name: "🔮 กล่องพ่อมด 30k (+💎เฉพาะกล่องกลาง & เครื่องประดับ +MP Epic)", value: fmtList(WIZARD_EXCLUSIVE_POOLS.epic) },
       { name: "👑 MYTHIC (ตู้หลัก)", value: fmtList(LOOT_POOLS.mythic) },
       { name: "🌟 SSR (ตู้หลัก)", value: fmtList(LOOT_POOLS.ssr) },
       { name: "🟣 EPIC (ตู้หลัก)", value: fmtList(LOOT_POOLS.epic) },
