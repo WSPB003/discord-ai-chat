@@ -65,6 +65,17 @@ const SPELL_TIERS = {
 };
 
 const activeExamSessions = new Map(); // userId -> { skillKey, stageIdx, totalStages, questions, currentChoices, createdAt }
+let onSkillPublicEvent = null;
+
+function setOnSkillPublicEvent(cb) {
+  onSkillPublicEvent = typeof cb === "function" ? cb : null;
+}
+
+function notifySkillPublicEvent(channelId) {
+  if (typeof onSkillPublicEvent === "function") {
+    Promise.resolve(onSkillPublicEvent(channelId)).catch(() => {});
+  }
+}
 
 // ===== แค็ตตาล็อก 24 สกิลประจำตัว (4 สาย • สายละ 6 ขั้น — เรียนเรียงตามสาย ไม่ติดล็อกเลเวล!) =====
 const SKILLS = {
@@ -1013,6 +1024,96 @@ function buildExamStageView(session) {
   return { embeds: [embed], components: rows };
 }
 
+// ===== หน้าสรุปผลสอบคาถา (ผ่าน / ไม่ผ่าน ชัดเจน!) =====
+function buildExamResultView({
+  passed,
+  skill,
+  tier,
+  stageIdx,
+  totalStages,
+  advLevel,
+  pickedLabel = "",
+  correctLabel = "",
+  lost = 0,
+  refund = 0,
+  galleonsLeft = 0,
+}) {
+  if (passed) {
+    const missText = formatMiscastPct(getSkillMiscastChance(skill.key, advLevel));
+    const embed = new EmbedBuilder()
+      .setTitle(`🎉 ผลสอบ: ผ่านแล้ว! — บรรลุ ${skill.emoji} ${skill.name}`)
+      .setDescription(
+        `✅ **สถานะการสอบ:** **ผ่านครบทุกด่าน (${totalStages}/${totalStages} ด่าน)!**\n` +
+          `🏷️ **สายวิชา:** ${skill.category} | **ระดับชั้น:** ${tier.emoji} **${tier.label}**\n\n` +
+          `✨ **ผลคาถาในดันเจี้ยน:** ${skill.desc}\n` +
+          `⚡ **ผลคาถาใน PvP:** ${skill.pvpDesc}\n` +
+          `🎯 **โอกาสร่ายพลาดของคุณ:** **${missText}** *(ที่ Lv.${advLevel})*\n\n` +
+          `📌 *คาถานี้ถูกบันทึกเข้าสมุดคาถาถาวรแล้ว! กดปุ่มด้านล่างเพื่อจัดเข้าช่องดันเจี้ยนหรือตั้งเป็นไม้ตาย PvP ได้เลย*`
+      )
+      .setColor(0x2ecc71);
+
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("skill:equip_dungeon")
+        .setLabel("จัดสกิลดันเจี้ยน")
+        .setEmoji("⚔️")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId("skill:equip_pvp")
+        .setLabel("ตั้งสกิล PvP")
+        .setEmoji("⚡")
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId("skill:shop")
+        .setLabel("เรียนคาถาอื่นต่อ")
+        .setEmoji("🎓")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId("skill:mybook")
+        .setLabel("สมุดคาถาของฉัน")
+        .setEmoji("📖")
+        .setStyle(ButtonStyle.Secondary)
+    );
+
+    return { embeds: [embed], components: [row] };
+  }
+
+  const backlashLine = skill.darkBacklash
+    ? "\n🩹 **พลังศาสตร์มืดสะท้อนใส่ตัว!** คุณได้รับ **บาดเจ็บเบา** ถูกหามส่งห้องพยาบาล **5 นาที** *(ค่ารักษา 150 G)*!"
+    : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle(`💥 ผลสอบ: ไม่ผ่าน! — ${skill.emoji} ${skill.name}`)
+    .setDescription(
+      `❌ **สถานะการสอบ:** **สอบไม่ผ่าน** *(ตอบผิดในด่านที่ ${stageIdx + 1}/${totalStages})*\n` +
+        `🏷️ **สายวิชา:** ${skill.category} | **ระดับชั้น:** ${tier.emoji} **${tier.label}**\n\n` +
+        `📝 **คำตอบที่คุณเลือก:** ${pickedLabel}\n` +
+        `💡 **คำตอบที่ถูกต้อง:** ${correctLabel}\n\n` +
+        `💸 **ค่าสอบซ่อม:** เสีย **-${fmt(lost)} G** *(คืนค่าเล่าเรียน 50% = **+${fmt(refund)} G** • เงินคงเหลือ **${fmt(galleonsLeft)} G**)*${backlashLine}`
+    )
+    .setColor(0xe74c3c);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`skill:confirm:${skill.key}`)
+      .setLabel("ลงสอบซ่อมใหม่")
+      .setEmoji("🔄")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("skill:shop")
+      .setLabel("เลือกเรียนวิชาอื่น")
+      .setEmoji("🎓")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("skill:mybook")
+      .setLabel("สมุดคาถาของฉัน")
+      .setEmoji("📖")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row] };
+}
+
 // ===== มุมมองจัดสกิลดันเจี้ยน 4 ช่อง (Multi-select ทีเดียวจบ!) =====
 function buildEquipDungeonView(userId, notice = "") {
   const setup = getUserSkillSetup(userId);
@@ -1233,6 +1334,29 @@ async function handleSkillInteraction(interaction) {
     await respond(buildEquipPvpView(userId));
     return true;
   }
+  if (action === "confirm") {
+    const skillKey = parts[2];
+    const skill = SKILLS[skillKey];
+    if (!skill) return false;
+    const stats = loadRpgStats();
+    const u = getRpgUser(stats, userId);
+    if (u.learnedSkills.includes(skillKey)) {
+      await respond(buildSkillShopView(userId, `✅ มึงบรรลุ **${skill.name}** ไปแล้วเพื่อน!`));
+      return true;
+    }
+    if (!hasPrereqMet(u.learnedSkills, skillKey)) {
+      const pre = SKILLS[skill.prereq];
+      await respond(
+        buildSkillShopView(
+          userId,
+          `🔒 ต้องผ่านวิชา ${pre.emoji} **${pre.name}** ก่อนนะเพื่อน!`
+        )
+      );
+      return true;
+    }
+    await respond(buildEnrollConfirmView(userId, skillKey));
+    return true;
+  }
 
   // ===== เริ่มเข้าห้องสอบคาถา (หักค่าเรียน + สเตมิน่า) =====
   if (action === "exam_start") {
@@ -1344,17 +1468,36 @@ async function handleSkillInteraction(interaction) {
       ecoUser.galleons += refund;
       saveEconomy(eco);
 
-      const backlashText = skill.darkBacklash
-        ? "\n🩹 **พลังศาสตร์มืดสะท้อนใส่ตัว!** คุณได้รับ **บาดเจ็บเบา** ถูกหามส่งห้องพยาบาล **5 นาที** *(ค่ารักษา 150 G)*!"
-        : "";
+      const correctChoice =
+        session.currentChoices.find((c) => c.correct) ||
+        session.questions[session.stageIdx]?.choices?.find((c) => c.correct);
 
       await interaction.update(
-        buildSkillShopView(
-          userId,
-          `💥 **สอบตกด่านที่ ${session.stageIdx + 1}/${session.totalStages}!** ไม้กายสิทธิ์พ่นควันฟู่ขณะฝึก ${skill.emoji} **${skill.name}**!\n` +
-            `💸 เสียค่าสอบซ่อม **-${fmt(lost)} G** *(คืนค่าเล่าเรียนให้ 50% = **+${fmt(refund)} G** • คงเหลือ **${fmt(ecoUser.galleons)} G**)*${backlashText}`
-        )
+        buildExamResultView({
+          passed: false,
+          skill,
+          tier,
+          stageIdx: session.stageIdx,
+          totalStages: session.totalStages,
+          pickedLabel: picked.label,
+          correctLabel: correctChoice?.label || "-",
+          lost,
+          refund,
+          galleonsLeft: ecoUser.galleons,
+        })
       );
+
+      if (interaction.channel) {
+        const darkNote = skill.darkBacklash
+          ? " • 🩹 โดนศาสตร์มืดสะท้อนส่งห้องพยาบาล!"
+          : "";
+        await interaction.channel
+          .send(
+            `💥 **สอบไม่ผ่าน!** <@${userId}> สอบฝึกคาถา ${tier.emoji}${skill.emoji} **${skill.name}** พลาดในด่านที่ ${session.stageIdx + 1}/${session.totalStages} *(คืนค่าเรียน 50%${darkNote})*`
+          )
+          .catch(() => {});
+        notifySkillPublicEvent(interaction.channelId);
+      }
 
       if (skill.darkBacklash) {
         await sendToHospital(interaction.client, [userId], {
@@ -1386,19 +1529,23 @@ async function handleSkillInteraction(interaction) {
     }
 
     await interaction.update(
-      buildSkillShopView(
-        userId,
-        `🎉🎓 **สอบผ่านครบ ${session.totalStages} ด่าน! บรรลุวิชา ${tier.emoji}${skill.emoji} ${skill.name} ถาวรแล้ว!!**\n` +
-          `*(โอกาสร่ายพลาดแค่ **${formatMiscastPct(getSkillMiscastChance(skill.key, u.level))}** ที่ Lv.${u.level} • กดปุ่ม **⚔️ ไปจัดสกิลดันเจี้ยน** หรือ **⚡ ตั้งสกิล PvP** เพื่อสวมใส่ได้เลย!)*`
-      )
+      buildExamResultView({
+        passed: true,
+        skill,
+        tier,
+        stageIdx: session.stageIdx,
+        totalStages: session.totalStages,
+        advLevel: u.level,
+      })
     );
 
-    if (skill.tier === "high" || skill.tier === "master") {
-      await interaction.channel
-        ?.send(
-          `🎓✨ **ยินดีกับบัณฑิตเวทมนตร์!!** <@${userId}> สอบผ่านหลักสูตร **${tier.emoji} ${tier.label}** บรรลุคาถา ${skill.emoji} **${skill.name}** สำเร็จแล้ว!!`
-        )
-        .catch(() => {});
+    if (interaction.channel) {
+      const pubMsg =
+        skill.tier === "high" || skill.tier === "master"
+          ? `🎓✨ **สอบผ่านแล้ว!!** <@${userId}> บรรลุหลักสูตร **${tier.emoji} ${tier.label}** — ได้รับคาถา ${skill.emoji} **${skill.name}** ถาวรแล้ว!!`
+          : `🎓 **สอบผ่าน!** <@${userId}> เรียนจบคาถา ${tier.emoji}${skill.emoji} **${skill.name}** *(ผ่าน ${session.totalStages}/${session.totalStages} ด่าน)* แล้ว!`;
+      await interaction.channel.send(pubMsg).catch(() => {});
+      notifySkillPublicEvent(interaction.channelId);
     }
     return true;
   }
@@ -1422,4 +1569,5 @@ module.exports = {
   buildMySpellbookView,
   handleSkillCommand,
   handleSkillInteraction,
+  setOnSkillPublicEvent,
 };

@@ -120,6 +120,7 @@ const {
   buildSkillPanelPayload,
   handleSkillCommand,
   handleSkillInteraction,
+  setOnSkillPublicEvent,
 } = require("./skills");
 const {
   isRandomCommand,
@@ -827,6 +828,17 @@ setOnHospitalPublicEvent((channelId) => {
     "hospital",
     hospChannelId,
     () => buildHospitalPanelPayload(),
+    1800
+  );
+});
+setOnSkillPublicEvent((channelId) => {
+  const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
+  if (!skillChannelId) return;
+  if (channelId && channelId !== skillChannelId) return;
+  scheduleStickyPanel(
+    "skill",
+    skillChannelId,
+    () => buildSkillPanelPayload(),
     1800
   );
 });
