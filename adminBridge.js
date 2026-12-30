@@ -13,7 +13,7 @@ const {
   flushAllCaches,
 } = require("./storage");
 const { addMoney, removeMoney, setMoney } = require("./bank");
-const { LOOT_POOLS } = require("./gacha");
+const { LOOT_POOLS, setGachaLocked } = require("./gacha");
 const { SHOP_ITEMS } = require("./shop");
 const { PET_SPECIES, BARN_UPGRADE_COSTS } = require("./pets");
 
@@ -177,6 +177,18 @@ function safeEqual(a, b) {
 
 function handleAdminAction(payload) {
   const action = String(payload?.action || "").toLowerCase();
+
+  if (action === "gachaclose") {
+    setGachaLocked(true);
+    console.log("[Admin CLI] LOCKED Gacha system");
+    return { status: 200, body: { ok: true, action: "gachaclose", locked: true } };
+  }
+
+  if (action === "gachaopen") {
+    setGachaLocked(false);
+    console.log("[Admin CLI] UNLOCKED Gacha system");
+    return { status: 200, body: { ok: true, action: "gachaopen", locked: false } };
+  }
 
   if (action === "rollbackgacha") {
     const res = executeGachaRollback({

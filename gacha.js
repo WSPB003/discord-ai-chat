@@ -7,8 +7,15 @@ const {
   ButtonStyle,
   EmbedBuilder,
   MessageFlags,
+  PermissionFlagsBits,
 } = require("discord.js");
-const { loadEconomy, saveEconomy, getEconomyUser } = require("./storage");
+const {
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+  loadPanels,
+  savePanels,
+} = require("./storage");
 const { SHOP_ITEMS } = require("./shop");
 
 const ASSETS_DIR = path.join(__dirname, "assets");
@@ -22,6 +29,30 @@ let onGachaPublicEvent = null;
 function setOnGachaPublicEvent(cb) {
   onGachaPublicEvent = typeof cb === "function" ? cb : null;
 }
+
+function isGachaLocked() {
+  return Boolean(loadPanels()?._gachaLocked);
+}
+
+function setGachaLocked(locked) {
+  const panels = loadPanels();
+  panels._gachaLocked = Boolean(locked);
+  savePanels(panels);
+  return panels._gachaLocked;
+}
+
+function isGachaAdmin(message) {
+  if (message.guild?.ownerId === message.author.id) return true;
+  if (message.member?.permissions?.has(PermissionFlagsBits.Administrator)) return true;
+  const extraAdmins = (process.env.ADMIN_USER_IDS || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return extraAdmins.includes(message.author.id);
+}
+
+const GACHA_LOCKED_NOTICE =
+  "🔒 **ระบบกล่องสุ่มเวทมนตร์ปิดปรับปรุงชั่วคราว!** รอแอดมินประกาศเปิดอีกครั้งเร็วๆ นี้นะเพื่อน";
 
 const RARITIES = {
   common: { key: "common", label: "Common", emoji: "⚪", color: 0x95a5a6, beam: "⬜ แสงสีเงินอ่อน..." },
@@ -160,6 +191,9 @@ function pickRarityForBox(box, currentPity) {
 }
 
 function rollBoxItem(boxKey, userId) {
+  if (isGachaLocked()) {
+    return { ok: false, error: GACHA_LOCKED_NOTICE };
+  }
   const box = GACHA_BOXES[boxKey];
   if (!box) return { ok: false, error: "❌ ไม่พบกล่องสุ่มนี้" };
 
@@ -322,10 +356,51 @@ function makeRouletteStrip(highlightEmoji) {
 
 function isGachaCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
-  return cmd === "!gacha" || cmd === "!กล่องสุ่ม" || cmd === "!สุ่มกล่อง" || cmd === "!box";
+  return (
+    cmd === "!gacha" ||
+    cmd === "!กล่องสุ่ม" ||
+    cmd === "!สุ่มกล่อง" ||
+    cmd === "!box" ||
+    cmd === "!ปิดกล่องสุ่ม" ||
+    cmd === "!เปิดกล่องสุ่ม"
+  );
 }
 
 async function handleGachaCommand(message) {
+  const parts = message.content.trim().toLowerCase().split(/\s+/);
+  const cmd = parts[0];
+  const sub = parts[1] || "";
+
+  if (
+    cmd === "!ปิดกล่องสุ่ม" ||
+    (cmd === "!gacha" && (sub === "close" || sub === "lock" || sub === "off" || sub === "ปิด"))
+  ) {
+    if (!isGachaAdmin(message)) {
+      await message.reply("❌ เฉพาะแอดมินเท่านั้นที่ปิด/เปิดระบบกล่องสุ่มได้นะเพื่อน");
+      return;
+    }
+    setGachaLocked(true);
+    await message.reply("🔒 **ปิดระบบกล่องสุ่มเวทมนตร์ชั่วคราวเรียบร้อยแล้ว!** *(ผู้เล่นจะกดเปิดกล่องไม่ได้จนกว่าจะพิมพ์ `!เปิดกล่องสุ่ม` หรือ `!gacha open`)*");
+    return;
+  }
+
+  if (
+    cmd === "!เปิดกล่องสุ่ม" ||
+    (cmd === "!gacha" && (sub === "open" || sub === "unlock" || sub === "on" || sub === "เปิด"))
+  ) {
+    if (!isGachaAdmin(message)) {
+      await message.reply("❌ เฉพาะแอดมินเท่านั้นที่ปิด/เปิดระบบกล่องสุ่มได้นะเพื่อน");
+      return;
+    }
+    setGachaLocked(false);
+    await message.reply("🔓 **เปิดระบบกล่องสุ่มเวทมนตร์เรียบร้อยแล้ว!** ผู้เล่นสามารถเปิดกล่องสุ่มได้ตามปกติเลย!");
+    return;
+  }
+
+  if (isGachaLocked()) {
+    await message.reply(GACHA_LOCKED_NOTICE);
+    return;
+  }
   await message.reply(buildGachaMenuView(message.author.id));
 }
 
@@ -339,6 +414,22 @@ async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
   const isFromEphemeral = interaction.message?.flags?.has(
     MessageFlags.Ephemeral
   );
+
+  if (isGachaLocked() && (action === "menu" || action === "open")) {
+    const lockedPayload = {
+      content: GACHA_LOCKED_NOTICE,
+      embeds: [],
+      components: [],
+      files: [],
+      attachments: [],
+    };
+    if (isFromEphemeral) {
+      await interaction.update(lockedPayload);
+    } else {
+      await interaction.reply({ content: GACHA_LOCKED_NOTICE, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
 
   if (action === "menu") {
     const payload = buildGachaMenuView(userId);
@@ -517,6 +608,8 @@ module.exports = {
   RARITIES,
   LOOT_POOLS,
   SSR_PITY_LIMIT,
+  isGachaLocked,
+  setGachaLocked,
   rollBoxItem,
   isGachaCommand,
   buildGachaMenuView,

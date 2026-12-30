@@ -12,6 +12,8 @@ Usage (run inside the Railway Console / Shell where bot.js is running):
   node cli.js set <userId> <amount>              Set exact wallet Galleons
   node cli.js bal <userId>                       Check user's wallet, bank & debt
   node cli.js rollbackgacha [--dry-run] [rate]   Reclaim ALL Gacha items/eggs/rare pets & refund (default 2500 G/pull)
+  node cli.js gachaclose                         Lock/close Mystery Box system
+  node cli.js gachaopen                          Unlock/open Mystery Box system
 
 Examples:
   node cli.js add 534383658908385281 10000
@@ -22,7 +24,16 @@ Examples:
 
 const args = process.argv.slice(2);
 const action = (args[0] || "").toLowerCase();
-const validActions = new Set(["add", "addbank", "remove", "set", "bal", "rollbackgacha"]);
+const validActions = new Set([
+  "add",
+  "addbank",
+  "remove",
+  "set",
+  "bal",
+  "rollbackgacha",
+  "gachaclose",
+  "gachaopen",
+]);
 
 if (!action || !validActions.has(action)) {
   printUsage();
@@ -30,7 +41,9 @@ if (!action || !validActions.has(action)) {
 }
 
 let reqPayload;
-if (action === "rollbackgacha") {
+if (action === "gachaclose" || action === "gachaopen") {
+  reqPayload = { action };
+} else if (action === "rollbackgacha") {
   const dryRun = args.includes("--dry-run") || args.includes("--preview");
   const numArg = args.slice(1).find((a) => /^\d+$/.test(a));
   reqPayload = {
@@ -94,7 +107,13 @@ const req = http.request(
           process.exit(1);
         }
         const fmt = (n) => Math.floor(Number(n) || 0).toLocaleString();
-        if (data.action === "rollbackgacha") {
+        if (data.action === "gachaclose" || data.action === "gachaopen") {
+          console.log(
+            data.locked
+              ? "🔒 ปิดระบบกล่องสุ่มเวทมนตร์ชั่วคราวเรียบร้อยแล้ว!"
+              : "🔓 เปิดระบบกล่องสุ่มเวทมนตร์ให้ผู้เล่นเปิดได้ตามปกติแล้ว!"
+          );
+        } else if (data.action === "rollbackgacha") {
           const modeLabel = data.dryRun ? "🔍 [DRY-RUN PREVIEW — ยังไม่ได้ลบจริง]" : "🧹 [ROLLBACK GACHA + คอกสัตว์ สำเร็จ!!]";
           console.log(
             `${modeLabel}\n` +
