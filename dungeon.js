@@ -194,7 +194,7 @@ function getFloorSpec(floor) {
   const isAbyssZone = f >= 25; // ชั้น 25–30: เขตอเวจี ตีหมู่แรงมากทุกชั้น!
   const isAbyssBoss = isBoss && f >= 25; // บอสชั้น 25 & 30: บอสมหาภัยระดับอเวจี (ตีหมู่ทุกท่า + ร่างแท้จริง + สกิลครบชุด!)
   const diffMult = isNightmare ? 2.0 : 1.0;
-  const abyssHpMult = isAbyssBoss ? 1.6 : 1.0;
+  const abyssHpMult = isAbyssBoss ? 3.2 : isAbyssZone ? 1.5 : 1.0;
   const abyssAtkMult = isAbyssBoss ? 1.65 : isAbyssZone ? 1.35 : 1.0;
   const rewardGoldMult = (isNightmare ? 2.0 : 1.0) * (isAbyssBoss ? 1.5 : 1.0);
   const rewardXpMult = (isNightmare ? 1.8 : 1.0) * (isAbyssBoss ? 1.5 : 1.0);
