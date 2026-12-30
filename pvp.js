@@ -1125,16 +1125,18 @@ async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
   const result = recordDuelResult(winner.id, loser.id);
   endDuel(duelId);
 
-  const healMinutes = 3;
-  const healCost = 80;
-  await sendToHospital(discordClient, [loser.id], {
-    minutes: healMinutes,
-    healCost,
+  const severity = Math.random() < 0.25 ? "medium" : "light";
+  const hospRes = await sendToHospital(discordClient, [loser.id], {
+    severity,
     reason: `พ่ายแพ้การประลองเวท 1v1 ให้กับ ${winner.name}`,
   });
 
   const hospChId = getHospitalChannelId();
   const hospWhere = hospChId ? `<#${hospChId}>` : "ห้องพยาบาล";
+  const potNote =
+    hospRes.tier.potionCost > 0
+      ? ` หรือใช้ 🧪 น้ำยาฟื้นฟู ${hospRes.tier.potionCost} ขวดฟรี!`
+      : "";
 
   await updateUI({
     embeds: [
@@ -1144,7 +1146,7 @@ async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
           `${summaryLog}\n\n` +
             `💰 ผู้ชนะ <@${winner.id}> รับรางวัล: **+${WIN_REWARD} G** (ยอดรวม **${result.winner.galleons} G**)\n` +
             `💸 ผู้แพ้ <@${loser.id}> เสียเงิน: **-${result.loser.lostGalleons} G** (คงเหลือ **${result.loser.galleons} G**)\n` +
-            `🚑 <@${loser.id}> บาดเจ็บหนัก ถูกหามส่ง${hospWhere} พักฟื้น **${healMinutes} นาที** *(รักษาด่วน ${healCost} G หรือใช้ 🧪 น้ำยาฟื้นฟูฟรี!)*\n` +
+            `${hospRes.tier.emoji} <@${loser.id}> **${hospRes.tier.label}** ถูกหามส่ง${hospWhere} พักฟื้น **${hospRes.minutes} นาที** *(รักษาด่วน ${hospRes.healCost} G${potNote})*\n` +
             `📊 สถิติผู้ชนะ: ชนะ **${result.winner.wins}** | แพ้ **${result.winner.losses}** | 🔥 Streak: **${result.winner.streak}**`
         )
         .setColor(0xf1c40f),

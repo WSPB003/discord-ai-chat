@@ -1245,19 +1245,23 @@ client.on(Events.MessageCreate, async (message) => {
     }
   }
 
-  // ล็อกคำสั่งดันเจี้ยนและ PvP หากกำลังบาดเจ็บนอนห้องพยาบาล
-  if (
-    !isStatsWord &&
-    (isDungeonCommand(message.content) ||
+  // ล็อกคำสั่งดันเจี้ยนและ PvP หากกำลังบาดเจ็บนอนห้องพยาบาล (ถ้าบาดเจ็บหนัก/โคม่า ล็อกทำงานและขุดแร่ด้วย!)
+  if (!isStatsWord) {
+    const isCombatCmd =
+      isDungeonCommand(message.content) ||
       isDuelCommand(message.content) ||
-      isTeamCommand(message.content))
-  ) {
-    if (getHospitalStatus(message.author.id).injured) {
-      await message.reply({
-        content: formatHospitalBlockMessage(message.author.id),
-        allowedMentions: SAFE_ALLOWED_MENTIONS,
-      });
-      return;
+      isTeamCommand(message.content);
+    const isLaborCmd =
+      isWorkCommand(message.content) || isMineCommand(message.content);
+    if (isCombatCmd || isLaborCmd) {
+      const hospSt = getHospitalStatus(message.author.id);
+      if (hospSt.injured && (isCombatCmd || hospSt.blocksWorkMine)) {
+        await message.reply({
+          content: formatHospitalBlockMessage(message.author.id),
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+        return;
+      }
     }
   }
 
@@ -1948,21 +1952,25 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    // ล็อกปุ่มดันเจี้ยนและ PvP หากกำลังบาดเจ็บนอนห้องพยาบาล (อนุญาตให้ดูโปรไฟล์/สถิติได้)
-    const isInjuryBlockedPrefix =
+    // ล็อกปุ่มดันเจี้ยนและ PvP หากกำลังบาดเจ็บนอนห้องพยาบาล (ถ้าบาดเจ็บหนัก/โคม่า ล็อกทำงานและขุดแร่ด้วย!)
+    const isCombatInjuryPrefix =
       cid.startsWith("dungeon:") ||
       cid.startsWith("pvp:") ||
       cid.startsWith("team:");
+    const isLaborInjuryPrefix =
+      cid.startsWith("work:") || cid.startsWith("mine:");
     if (
-      isInjuryBlockedPrefix &&
-      !isReadOnlyAllowedInJail &&
-      getHospitalStatus(interaction.user.id).injured
+      (isCombatInjuryPrefix || isLaborInjuryPrefix) &&
+      !isReadOnlyAllowedInJail
     ) {
-      await interaction.reply({
-        content: formatHospitalBlockMessage(interaction.user.id),
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
+      const hospSt = getHospitalStatus(interaction.user.id);
+      if (hospSt.injured && (isCombatInjuryPrefix || hospSt.blocksWorkMine)) {
+        await interaction.reply({
+          content: formatHospitalBlockMessage(interaction.user.id),
+          flags: MessageFlags.Ephemeral,
+        });
+        return;
+      }
     }
 
     const handledRandom = await handleRandomInteraction(interaction);

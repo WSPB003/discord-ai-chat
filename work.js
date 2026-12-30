@@ -18,6 +18,7 @@ const {
 } = require("./storage");
 const { addMoney, removeMoney } = require("./bank");
 const { SHOP_ITEMS } = require("./shop");
+const { sendToHospital } = require("./hospital");
 const {
   REGEN_AMOUNT,
   PEPPERUP_RESTORE,
@@ -1155,6 +1156,15 @@ async function handleWorkInteraction(interaction) {
         ? job.ambushFailText
         : scenario.failText;
 
+    let injuryNote = "";
+    if (!isSuccess && job.key === "forest" && Math.random() < 0.3) {
+      const hospRes = await sendToHospital(interaction.client, [userId], {
+        severity: "light",
+        reason: "พลาดท่าโดนสัตว์วิเศษทำร้ายในป่าต้องห้าม",
+      });
+      injuryNote = `\n${hospRes.tier.emoji} **ได้รับ ${hospRes.tier.label}!** ถูกหามส่งห้องพยาบาล **${hospRes.minutes} นาที** *(ค่ารักษาด่วน ${hospRes.healCost} G)*`;
+    }
+
     const banner = buildImageAttachment(isSuccess ? "success" : "fail");
     const resultEmbed = new EmbedBuilder()
       .setTitle(
@@ -1164,7 +1174,7 @@ async function handleWorkInteraction(interaction) {
       )
       .setDescription(
         `${outcomeStory}\n\n` +
-          `${payText}${dropText}\n` +
+          `${payText}${dropText}${injuryNote}\n` +
           `${xpLine}\n` +
           `⚡ สเตมิน่าคงเหลือ: **${energyRes.stamina}/${energyRes.maxStamina}** ${energyRes.bar} *(ใช้ไป -${job.staminaCost} ⚡)*\n` +
           `⏱️ คูลดาวน์งานนี้: **${job.cooldownLabel}** *(งานอื่นที่ยังไม่ติดคูลดาวน์กดทำต่อได้เลย!)*`

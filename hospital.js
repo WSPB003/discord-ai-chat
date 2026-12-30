@@ -31,7 +31,52 @@ const FREE_NAP_COOLDOWN_MS = 30 * 60 * 1000; // งีบพักฟรีท�
 const FREE_NAP_RESTORE = 40; // งีบพักฟรีฟื้น +40 ⚡
 const HP_BUFF_COST = 100; // ยาบำรุงก่อนลงดันเจี้ยน +30 Max HP
 const HP_BUFF_AMOUNT = 30;
-const VISIT_REDUCE_MS = 60 * 1000; // เพื่อนเยี่ยมไข้ลดเวลาพักฟื้นฟรี -1 นาที
+const VISIT_REDUCE_MS = 2 * 60 * 1000; // เพื่อนเยี่ยมไข้ลดเวลาพักฟื้นฟรี -2 นาที
+
+// ===== ระดับอาการบาดเจ็บ 3 ระดับ (เบา / กลาง / หนัก-โคม่า) =====
+const INJURY_TIERS = {
+  light: {
+    key: "light",
+    emoji: "🩹",
+    label: "บาดเจ็บเบา",
+    minutes: 5,
+    healCost: 150,
+    potionCost: 1,
+    blocksWorkMine: false,
+    color: 0xf1c40f,
+  },
+  medium: {
+    key: "medium",
+    emoji: "🤕",
+    label: "บาดเจ็บกลาง",
+    minutes: 15,
+    healCost: 400,
+    potionCost: 2,
+    blocksWorkMine: false,
+    color: 0xe67e22,
+  },
+  heavy: {
+    key: "heavy",
+    emoji: "🚑",
+    label: "บาดเจ็บหนัก (โคม่า)",
+    minutes: 30,
+    healCost: 900,
+    potionCost: 0, // น้ำยาธรรมดาเอาไม่อยู่! ต้องจ่ายเงินรักษาหรือรอครบเวลา
+    blocksWorkMine: true,
+    color: 0xe74c3c,
+  },
+};
+
+function getInjuryTier(severity = "light") {
+  return INJURY_TIERS[severity] || INJURY_TIERS.light;
+}
+
+function formatPotionRule(tier) {
+  if (tier.potionCost <= 0) {
+    return "❌ น้ำยาธรรมดาเอาไม่อยู่! ต้องจ่ายเงินรักษา (หรือรอครบเวลา/ให้เพื่อนช่วยจ่าย)";
+  }
+  return `หรือใช้ 🧪 น้ำยาฟื้นฟู **${tier.potionCost} ขวด** ฟรี!`;
+}
 
 const ADMIN_HEAL_COMMANDS = new Set(["!heal", "!รักษา", "!cure"]);
 
@@ -108,16 +153,23 @@ function getHospitalStatus(userId) {
     return {
       injured: false,
       remainingMs: 0,
+      severity: null,
+      tier: null,
+      blocksWorkMine: false,
       reason: "",
       healCost: 0,
       hpBuff: u?.hpBuff || 0,
     };
   }
+  const tier = getInjuryTier(u.injurySeverity || "light");
   return {
     injured: true,
     remainingMs: u.injuredUntil - now,
+    severity: tier.key,
+    tier,
+    blocksWorkMine: Boolean(tier.blocksWorkMine),
     reason: u.injuryReason || "บาดเจ็บจากการลงดันเจี้ยน",
-    healCost: Math.max(50, Number(u.healCost) || 80),
+    healCost: Math.max(50, Number(u.healCost) || tier.healCost),
     hpBuff: u.hpBuff || 0,
   };
 }
@@ -128,11 +180,14 @@ function getAllActivePatients() {
   const list = [];
   for (const [uid, u] of Object.entries(stats)) {
     if (u && typeof u.injuredUntil === "number" && u.injuredUntil > now) {
+      const tier = getInjuryTier(u.injurySeverity || "light");
       list.push({
         userId: uid,
         remainingMs: u.injuredUntil - now,
+        severity: tier.key,
+        tier,
         reason: u.injuryReason || "สลบคาดันเจี้ยน",
-        healCost: Math.max(50, Number(u.healCost) || 80),
+        healCost: Math.max(50, Number(u.healCost) || tier.healCost),
       });
     }
   }
@@ -145,10 +200,13 @@ function formatHospitalBlockMessage(userId) {
   if (!st.injured) return "";
   const chId = getHospitalChannelId();
   const where = chId ? `ที่ห้อง <#${chId}>` : "ที่ห้องพยาบาล";
+  const lockDesc = st.blocksWorkMine
+    ? "ห้ามลงดันเจี้ยน, ห้าม PvP, ห้ามทำงาน และห้ามขุดแร่"
+    : "ห้ามลงดันเจี้ยนและห้ามประลอง PvP";
   return (
-    `🏥 **มึงยังบาดเจ็บนอนพักฟื้นอยู่ห้องพยาบาลเพื่อน!** *(${st.reason})*\n` +
-    `⏳ เหลือเวลาพักฟื้นอีก **${formatDuration(st.remainingMs)}** • 💊 ค่ารักษาด่วน: **${fmt(st.healCost)} G** *(หรือใช้ 🧪 น้ำยาฟื้นฟูฟรี!)*\n` +
-    `👉 ระหว่างบาดเจ็บห้ามลงดันเจี้ยนและห้ามประลอง PvP — ไปรักษาด่วนหรือให้เพื่อนมาเยี่ยมไข้ได้${where}!`
+    `🏥 **มึงกำลัง ${st.tier.emoji} ${st.tier.label} นอนพักฟื้นอยู่ห้องพยาบาลเพื่อน!** *(${st.reason})*\n` +
+    `⏳ เหลือเวลาพักฟื้นอีก **${formatDuration(st.remainingMs)}** • 💊 ค่ารักษาด่วน: **${fmt(st.healCost)} G** *(${formatPotionRule(st.tier)})*\n` +
+    `👉 ระหว่างนี้${lockDesc} — ไปรักษาด่วนหรือให้เพื่อนมาเยี่ยมไข้ได้${where}!`
   );
 }
 
@@ -156,42 +214,55 @@ function formatHospitalBlockMessage(userId) {
 async function sendToHospital(
   client,
   userIds,
-  { minutes = 3, healCost = 80, reason = "แพ้บอสในดันเจี้ยน" } = {}
+  { severity = "light", minutes, healCost, reason = "แพ้บอสในดันเจี้ยน" } = {}
 ) {
+  const tier = getInjuryTier(severity);
+  const finalMinutes = Number(minutes) > 0 ? Number(minutes) : tier.minutes;
+  const finalHealCost = Number(healCost) > 0 ? Number(healCost) : tier.healCost;
   const ids = Array.isArray(userIds) ? userIds : [userIds];
   const stats = loadRpgStats();
   const now = Date.now();
-  const addMs = minutes * 60 * 1000;
+  const addMs = finalMinutes * 60 * 1000;
 
   for (const uid of ids) {
     const u = getRpgUser(stats, uid);
     u.injuredUntil = now + addMs;
+    u.injurySeverity = tier.key;
     u.injuryReason = reason;
-    u.healCost = healCost;
+    u.healCost = finalHealCost;
     u.visitedBy = {};
   }
   saveRpgStats(stats);
 
   const chId = getHospitalChannelId();
-  if (!chId || !client) return;
+  if (!chId || !client) {
+    return { tier, minutes: finalMinutes, healCost: finalHealCost };
+  }
 
   try {
     const channel = await client.channels.fetch(chId);
-    if (!channel || !channel.isTextBased()) return;
+    if (!channel || !channel.isTextBased()) {
+      return { tier, minutes: finalMinutes, healCost: finalHealCost };
+    }
 
     const mentions = ids.map((id) => `<@${id}>`).join(", ");
+    const lockLine = tier.blocksWorkMine
+      ? "\n🚫 **ผลกระทบ:** ล็อก **PvP, ดันเจี้ยน, ทำงาน และขุดแร่** จนกว่าจะหาย!"
+      : "";
     const embed = new EmbedBuilder()
       .setTitle(
         ids.length > 1
-          ? `🚑 หามผู้บาดเจ็บยกตี้ ${ids.length} คนส่งห้องพยาบาล!`
-          : "🚑 หามผู้บาดเจ็บส่งห้องพยาบาลมาดามพอมฟรีย์!"
+          ? `${tier.emoji} หามผู้ป่วย [${tier.label}] ยกตี้ ${ids.length} คนส่งห้องพยาบาล!`
+          : `${tier.emoji} หามผู้ป่วย [${tier.label}] ส่งห้องพยาบาลมาดามพอมฟรีย์!`
       )
       .setDescription(
         `🤕 **คนไข้:** ${mentions}\n` +
-          `📜 **อาการ:** ${reason}\n` +
-          `⏳ **พักฟื้น:** **${minutes} นาที** | 💊 **ค่ารักษาด่วน:** **${fmt(healCost)} G**/คน *(หรือใช้ 🧪 น้ำยาฟื้นฟู 1 ขวดฟรี!)*`
+          `🩺 **ระดับอาการ:** ${tier.emoji} **${tier.label}**\n` +
+          `📜 **สาเหตุ:** ${reason}\n` +
+          `⏳ **พักฟื้น:** **${finalMinutes} นาที** | 💊 **ค่ารักษาด่วน:** **${fmt(finalHealCost)} G**/คน\n` +
+          `🧪 **การใช้น้ำยา:** ${formatPotionRule(tier)}${lockLine}`
       )
-      .setColor(0x1abc9c);
+      .setColor(tier.color);
 
     const components =
       ids.length === 1
@@ -199,12 +270,12 @@ async function sendToHospital(
             new ActionRowBuilder().addComponents(
               new ButtonBuilder()
                 .setCustomId(`hosp:heal_user:${ids[0]}`)
-                .setLabel(`ช่วยจ่ายค่ารักษา (${fmt(healCost)} G)`)
+                .setLabel(`ช่วยจ่ายค่ารักษา (${fmt(finalHealCost)} G)`)
                 .setEmoji("💊")
                 .setStyle(ButtonStyle.Success),
               new ButtonBuilder()
                 .setCustomId(`hosp:visit_user:${ids[0]}`)
-                .setLabel("เยี่ยมไข้ (-1 นาที ฟรี)")
+                .setLabel("เยี่ยมไข้ (-2 นาที ฟรี)")
                 .setEmoji("💐")
                 .setStyle(ButtonStyle.Primary)
             ),
@@ -216,6 +287,8 @@ async function sendToHospital(
   } catch (err) {
     console.error("[Hospital Post Error]", err.message);
   }
+
+  return { tier, minutes: finalMinutes, healCost: finalHealCost };
 }
 
 // ===== แผงหลักห้อง #ห้องพยาบาล =====
@@ -225,11 +298,13 @@ function buildHospitalPanelPayload() {
   const embed = new EmbedBuilder()
     .setTitle("🏥 ห้องพยาบาลฮอกวอตส์ | Madame Pomfrey's Hospital Wing")
     .setDescription(
-      "ศูนย์รักษาอาการบาดเจ็บจากดันเจี้ยนและฟื้นฟูสเตมิน่าพ่อมดแม่มด!\n\n" +
-        "• 💊 **รักษาอาการบาดเจ็บ:** รอพักฟื้นฟรีจนครบเวลา, จ่ายค่ารักษาด่วน, หรือกดใช้ **`🧪 น้ำยาฟื้นฟู`** จากคลังฟรี!\n" +
-        `• 🛏️ **ฟื้นฟูสเตมิน่า:** งีบพักฟรี **+${FREE_NAP_RESTORE} ⚡** *(ทุก 30 นาที)* หรือพักฟื้น VIP **${VIP_REST_COST} G** ฟื้นเต็ม **100/100 ⚡** ทันที!\n` +
-        `• ✨ **ยาบำรุงก่อนลงดัน (${HP_BUFF_COST} G):** บัฟ **+${HP_BUFF_AMOUNT} Max HP** สำหรับลุยดันเจี้ยนรอบถัดไป\n` +
-        "• 💐 **เยี่ยมไข้เพื่อน:** ส่งกำลังใจช่วยลดเวลาพักฟื้นให้เพื่อนฟรี **-1 นาที** *(หรือช่วยจ่ายค่ารักษาให้เพื่อนก็ได้!)*"
+      "ศูนย์รักษาอาการบาดเจ็บ 3 ระดับและฟื้นฟูสเตมิน่าพ่อมดแม่มด!\n\n" +
+        "**🩺 ระดับอาการบาดเจ็บ & ค่ารักษาด่วน:**\n" +
+        `• 🩹 **บาดเจ็บเบา:** พัก \`5 นาที\` • ค่ารักษา **150 G** • น้ำยาฟื้นฟู \`1 ขวด\` *(ล็อก PvP/ดัน)*\n` +
+        `• 🤕 **บาดเจ็บกลาง:** พัก \`15 นาที\` • ค่ารักษา **400 G** • น้ำยาฟื้นฟู \`2 ขวด\` *(ล็อก PvP/ดัน)*\n` +
+        `• 🚑 **บาดเจ็บหนัก (โคม่า):** พัก \`30 นาที\` • ค่ารักษา **900 G** • ❌ *น้ำยาเอาไม่อยู่!* *(ล็อก PvP/ดัน/ทำงาน/ขุดแร่)*\n\n` +
+        `• 🛏️ **ฟื้นฟูสเตมิน่า:** งีบพักฟรี **+${FREE_NAP_RESTORE} ⚡** *(ทุก 30 นาที)* หรือ VIP **${VIP_REST_COST} G** เต็ม **100 ⚡** ทันที!\n` +
+        `• ✨ **ยาบำรุงก่อนลงดัน (${HP_BUFF_COST} G):** บัฟ **+${HP_BUFF_AMOUNT} Max HP** | 💐 **เยี่ยมไข้เพื่อน:** ลดเวลาฟรี **-2 นาที**`
     )
     .setColor(0x1abc9c);
 
@@ -263,7 +338,7 @@ function buildHospitalPanelPayload() {
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("hosp:visit_menu")
-      .setLabel("เยี่ยมไข้เพื่อน (-1 นาที)")
+      .setLabel("เยี่ยมไข้เพื่อน (-2 นาที)")
       .setEmoji("💐")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
@@ -361,7 +436,7 @@ function buildHealMenuView(userId, notice = "") {
 
   const lines = patients.slice(0, 10).map((p) => {
     const tag = p.userId === userId ? " *(ตัวคุณเอง)*" : "";
-    return `• <@${p.userId}>${tag} — ค่ารักษา **${fmt(p.healCost)} G** *(เหลือพักฟื้น ${formatDuration(p.remainingMs)})*`;
+    return `• ${p.tier.emoji} <@${p.userId}>${tag} **[${p.tier.label}]** — ค่ารักษา **${fmt(p.healCost)} G** *(เหลือ ${formatDuration(p.remainingMs)})*`;
   });
 
   const embed = new EmbedBuilder()
@@ -374,6 +449,8 @@ function buildHealMenuView(userId, notice = "") {
 
   const components = [];
   if (selfSt.injured) {
+    const needPot = selfSt.tier.potionCost;
+    const potAllowed = needPot > 0;
     components.push(
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -384,10 +461,14 @@ function buildHealMenuView(userId, notice = "") {
           .setDisabled(ecoUser.galleons < selfSt.healCost),
         new ButtonBuilder()
           .setCustomId("hosp:heal_potion")
-          .setLabel(`ใช้น้ำยาฟื้นฟูฟรี [มี ${potionQty}]`)
+          .setLabel(
+            potAllowed
+              ? `ใช้น้ำยาฟื้นฟู ${needPot} ขวด [มี ${potionQty}]`
+              : "น้ำยาเอาไม่อยู่ (บาดเจ็บหนัก!)"
+          )
           .setEmoji("🧪")
-          .setStyle(ButtonStyle.Primary)
-          .setDisabled(potionQty <= 0)
+          .setStyle(potAllowed ? ButtonStyle.Primary : ButtonStyle.Secondary)
+          .setDisabled(!potAllowed || potionQty < needPot)
       )
     );
   }
@@ -441,7 +522,7 @@ function buildVisitMenuView(visitorId, notice = "") {
   return {
     embeds: [
       new EmbedBuilder()
-        .setTitle("💐 เยี่ยมไข้เพื่อน — ช่วยลดเวลาพักฟื้นฟรี -1 นาที")
+        .setTitle("💐 เยี่ยมไข้เพื่อน — ช่วยลดเวลาพักฟื้นฟรี -2 นาที")
         .setDescription(`${header}${lines.join("\n")}`)
         .setColor(0x3498db),
     ],
@@ -452,8 +533,8 @@ function buildVisitMenuView(visitorId, notice = "") {
           .setPlaceholder("เลือกเพื่อนที่จะเยี่ยมไข้ลดเวลาพักฟื้น...")
           .addOptions(
             patients.slice(0, 25).map((p) => ({
-              label: `เยี่ยมไข้คนไข้ ID ${p.userId.slice(-4)} (ลด -1 นาที ฟรี!)`,
-              description: `เหลือ ${formatDuration(p.remainingMs)} • ${p.reason.slice(0, 45)}`,
+              label: `เยี่ยมไข้คนไข้ ID ${p.userId.slice(-4)} (ลด -2 นาที ฟรี!)`,
+              description: `${p.tier.label} • เหลือ ${formatDuration(p.remainingMs)}`,
               value: p.userId,
               emoji: "💐",
             }))
@@ -490,6 +571,7 @@ async function processHealPayment(interaction, payerId, targetId) {
   const stats = loadRpgStats();
   const targetRpg = getRpgUser(stats, targetId);
   targetRpg.injuredUntil = 0;
+  targetRpg.injurySeverity = null;
   targetRpg.healCost = 0;
   targetRpg.injuryReason = "";
   targetRpg.visitedBy = {};
@@ -537,6 +619,7 @@ async function processVisitPatient(interaction, visitorId, targetId) {
   const fullyHealed = tUser.injuredUntil <= Date.now();
   if (fullyHealed) {
     tUser.injuredUntil = 0;
+    tUser.injurySeverity = null;
     tUser.healCost = 0;
     tUser.injuryReason = "";
     tUser.visitedBy = {};
@@ -552,7 +635,7 @@ async function processVisitPatient(interaction, visitorId, targetId) {
     ?.send(
       fullyHealed
         ? `💐💚 <@${visitorId}> มาเยี่ยมไข้จน <@${targetId}> หายดีออกจากห้องพยาบาลแล้ว!`
-        : `💐 <@${visitorId}> เอาช็อกโกแลตกบมาเยี่ยม <@${targetId}> ช่วยลดเวลาพักฟื้นลง **-1 นาที**!`
+        : `💐 <@${visitorId}> เอาช็อกโกแลตกบมาเยี่ยม <@${targetId}> ช่วยลดเวลาพักฟื้นลง **-2 นาที**!`
     )
     .catch(() => {});
   if (onHospitalPublicEvent && targetCh) onHospitalPublicEvent(targetCh.id);
@@ -561,7 +644,7 @@ async function processVisitPatient(interaction, visitorId, targetId) {
     ok: true,
     message: fullyHealed
       ? `💐 เยี่ยมไข้ <@${targetId}> สำเร็จ! เพื่อนหายดีออกจากห้องพยาบาลเลย!`
-      : `💐 เยี่ยมไข้ <@${targetId}> สำเร็จ! ลดเวลาพักฟื้นให้ฟรี **-1 นาที**`,
+      : `💐 เยี่ยมไข้ <@${targetId}> สำเร็จ! ลดเวลาพักฟื้นให้ฟรี **-2 นาที**`,
   };
 }
 
@@ -583,6 +666,7 @@ async function handleHospitalCommand(message) {
       for (const p of patients) {
         const u = getRpgUser(stats, p.userId);
         u.injuredUntil = 0;
+        u.injurySeverity = null;
         u.healCost = 0;
         u.injuryReason = "";
         u.visitedBy = {};
@@ -601,6 +685,7 @@ async function handleHospitalCommand(message) {
     const stats = loadRpgStats();
     const u = getRpgUser(stats, target.id);
     u.injuredUntil = 0;
+    u.injurySeverity = null;
     u.healCost = 0;
     u.injuryReason = "";
     u.visitedBy = {};
@@ -680,7 +765,7 @@ async function handleHospitalInteraction(interaction) {
       return true;
     }
     const lines = patients.slice(0, 15).map((p, i) => {
-      return `${i + 1}. <@${p.userId}> — เหลือ **${formatDuration(p.remainingMs)}** • ค่ารักษา **${fmt(p.healCost)} G** *(${p.reason})*`;
+      return `${i + 1}. ${p.tier.emoji} <@${p.userId}> **[${p.tier.label}]** — เหลือ **${formatDuration(p.remainingMs)}** • ค่ารักษา **${fmt(p.healCost)} G** *(${p.reason})*`;
     });
     await respond({
       embeds: [
@@ -698,7 +783,7 @@ async function handleHospitalInteraction(interaction) {
             .setStyle(ButtonStyle.Success),
           new ButtonBuilder()
             .setCustomId("hosp:visit_menu")
-            .setLabel("เยี่ยมไข้ลดเวลา (-1 นาที)")
+            .setLabel("เยี่ยมไข้ลดเวลา (-2 นาที)")
             .setEmoji("💐")
             .setStyle(ButtonStyle.Primary)
         ),
@@ -725,7 +810,7 @@ async function handleHospitalInteraction(interaction) {
           .setTitle("🔍 ใบตรวจสุขภาพของคุณ")
           .setDescription(
             (st.injured
-              ? `🔴 **สถานะ: บาดเจ็บพักฟื้น** *(${st.reason})*\n⏳ เหลือเวลา: **${formatDuration(st.remainingMs)}** • ค่ารักษา: **${fmt(st.healCost)} G**\n\n`
+              ? `${st.tier.emoji} **สถานะ: ${st.tier.label}** *(${st.reason})*\n⏳ เหลือเวลา: **${formatDuration(st.remainingMs)}** • ค่ารักษา: **${fmt(st.healCost)} G** *(${formatPotionRule(st.tier)})*\n\n`
               : "🟢 **สถานะ: แข็งแรงดี พร้อมลงดันเจี้ยน!**\n\n") +
               `⚡ สเตมิน่า: **${energy.stamina}/${energy.maxStamina}** ${energy.bar}${fullNote}\n` +
               `${buffLine}`
@@ -782,7 +867,7 @@ async function handleHospitalInteraction(interaction) {
     return true;
   }
 
-  // ใช้น้ำยาฟื้นฟู (episkey_kit) จากคลังรักษาตัวเองฟรี!
+  // ใช้น้ำยาฟื้นฟู (episkey_kit) จากคลังรักษาตัวเอง (เบา 1 ขวด / กลาง 2 ขวด / หนักใช้ไม่ได้!)
   if (action === "heal_potion") {
     const st = getHospitalStatus(userId);
     if (!st.injured) {
@@ -791,22 +876,37 @@ async function handleHospitalInteraction(interaction) {
       );
       return true;
     }
+    const needPot = st.tier.potionCost;
+    if (needPot <= 0) {
+      await interaction.update(
+        buildHealMenuView(
+          userId,
+          `❌ อาการ **${st.tier.emoji} ${st.tier.label}** น้ำยาธรรมดาเอาไม่อยู่เพื่อน! ต้องจ่ายค่ารักษา **${fmt(st.healCost)} G** หรือรอครบเวลา`
+        )
+      );
+      return true;
+    }
     const eco = loadEconomy();
     const ecoUser = getEconomyUser(eco, userId);
-    if ((ecoUser.inventory?.episkey_kit || 0) <= 0) {
+    const havePot = ecoUser.inventory?.episkey_kit || 0;
+    if (havePot < needPot) {
       await interaction.update(
-        buildHealMenuView(userId, "❌ ไม่มี **🧪 น้ำยาฟื้นฟู** ในคลังเลยเพื่อน")
+        buildHealMenuView(
+          userId,
+          `❌ น้ำยาไม่พอเพื่อน! อาการ **${st.tier.label}** ต้องใช้ **🧪 น้ำยาฟื้นฟู ${needPot} ขวด** *(ตอนนี้มี ${havePot} ขวด)*`
+        )
       );
       return true;
     }
 
-    ecoUser.inventory.episkey_kit -= 1;
+    ecoUser.inventory.episkey_kit -= needPot;
     if (ecoUser.inventory.episkey_kit <= 0) delete ecoUser.inventory.episkey_kit;
     saveEconomy(eco);
 
     const stats = loadRpgStats();
     const rUser = getRpgUser(stats, userId);
     rUser.injuredUntil = 0;
+    rUser.injurySeverity = null;
     rUser.healCost = 0;
     rUser.injuryReason = "";
     rUser.visitedBy = {};
@@ -815,7 +915,7 @@ async function handleHospitalInteraction(interaction) {
     await interaction.update(
       buildHealMenuView(
         userId,
-        "🧪 ซด **น้ำยาฟื้นฟู** 1 ขวดหายเจ็บปลิดทิ้ง! พร้อมกลับไปลุยดันเจี้ยนต่อแล้ว!"
+        `🧪 ซด **น้ำยาฟื้นฟู ${needPot} ขวด** รักษาอาการ **${st.tier.label}** หายปลิดทิ้ง! พร้อมลุยต่อแล้ว!`
       )
     );
     return true;
@@ -924,6 +1024,8 @@ async function handleHospitalInteraction(interaction) {
 }
 
 module.exports = {
+  INJURY_TIERS,
+  getInjuryTier,
   getHospitalChannelId,
   isHospitalCommand,
   isAdminHealCommand,

@@ -604,20 +604,22 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
   endTeamBattle(matchId);
 
   const isBig5v5 = (mode.maxPerTeam || 3) >= 5;
-  const healMinutes = isBig5v5 ? 5 : 4;
-  const healCost = isBig5v5 ? 150 : 100;
-  await sendToHospital(
+  const severity = isBig5v5 ? "heavy" : "medium";
+  const hospRes = await sendToHospital(
     discordClient,
     losers.map((m) => m.id),
     {
-      minutes: healMinutes,
-      healCost,
+      severity,
       reason: `พ่ายแพ้ศึกแข่งทีม (${mode.label || "PvP ทีม"}) ให้กับ ${getTeamLabel(winningTeamKey)}`,
     }
   );
 
   const hospChId = getHospitalChannelId();
   const hospWhere = hospChId ? `<#${hospChId}>` : "ห้องพยาบาล";
+  const potNote =
+    hospRes.tier.potionCost > 0
+      ? ` หรือใช้ 🧪 น้ำยาฟื้นฟู ${hospRes.tier.potionCost} ขวดฟรี!`
+      : " — ❌ บาดเจ็บหนัก น้ำยาเอาไม่อยู่!";
 
   await updateUI({
     embeds: [
@@ -627,7 +629,7 @@ async function finishTeamMatch(updateUI, matchId, winningTeamKey, summaryLog) {
           `${summaryLog}\n\n` +
             `💰 **ฝั่งชนะ (+${mode.winReward} G/คน):**\n${winnerSummaries.join("\n")}\n\n` +
             `💸 **ฝั่งแพ้ (-${mode.losePenalty} G/คน):**\n${loserSummaries.join("\n")}\n\n` +
-            `🚑 **ฝั่งแพ้บาดเจ็บยกทีม!** ถูกหามส่ง${hospWhere} พักฟื้น **${healMinutes} นาที** *(รักษาด่วน ${healCost} G/คน หรือใช้ 🧪 น้ำยาฟื้นฟูฟรี!)*`
+            `${hospRes.tier.emoji} **ฝั่งแพ้ ${hospRes.tier.label} ยกทีม!** ถูกหามส่ง${hospWhere} พักฟื้น **${hospRes.minutes} นาที** *(รักษาด่วน ${hospRes.healCost} G/คน${potNote})*`
         )
         .setColor(winningTeamKey === "A" ? 0xe74c3c : 0x3498db),
     ],

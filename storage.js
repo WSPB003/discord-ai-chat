@@ -339,6 +339,7 @@ function getRpgUser(stats, userId) {
       clearedRuns: 0,
       bossesKilled: 0,
       injuredUntil: 0,
+      injurySeverity: null,
       injuryReason: "",
       healCost: 0,
       visitedBy: {},
@@ -357,6 +358,7 @@ function getRpgUser(stats, userId) {
   if (typeof u.clearedRuns !== "number") u.clearedRuns = 0;
   if (typeof u.bossesKilled !== "number") u.bossesKilled = 0;
   if (typeof u.injuredUntil !== "number") u.injuredUntil = 0;
+  if (u.injurySeverity === undefined) u.injurySeverity = null;
   if (typeof u.injuryReason !== "string") u.injuryReason = "";
   if (typeof u.healCost !== "number") u.healCost = 0;
   if (!u.visitedBy || typeof u.visitedBy !== "object") u.visitedBy = {};

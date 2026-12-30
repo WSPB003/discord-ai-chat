@@ -204,8 +204,9 @@ function getFloorSpec(floor) {
   const goldMax = Math.round((90 + f * 52) * (isBoss ? 1.65 : 1.0) * rewardGoldMult);
   const xpReward = Math.round((30 + f * 11) * (isBoss ? 1.55 : 1.0) * rewardXpMult);
 
-  const hospitalMinutes = f <= 10 ? 3 : f <= 20 ? 5 : 8;
-  const hospitalCost = Math.min(350, 40 + f * 10);
+  const hospitalSeverity = f >= 20 ? "heavy" : f >= 11 ? "medium" : "light";
+  const hospitalMinutes = f >= 20 ? 30 : f >= 11 ? 15 : 5;
+  const hospitalCost = f >= 20 ? 900 : f >= 11 ? 400 : 150;
 
   return {
     floor: f,
@@ -222,6 +223,7 @@ function getFloorSpec(floor) {
     goldMin,
     goldMax,
     xpReward,
+    hospitalSeverity,
     hospitalMinutes,
     hospitalCost,
   };
@@ -1513,7 +1515,8 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
       return `• <@${uid}> ได้ EXP ปลอบใจ **+${c.consolationXp} XP**`;
     });
 
-    await sendToHospital(party.client, memberIds, {
+    const hospRes = await sendToHospital(party.client, memberIds, {
+      severity: spec.hospitalSeverity,
       minutes: spec.hospitalMinutes,
       healCost: spec.hospitalCost,
       reason: `แพ้ ${spec.enemyName} ที่ดันเจี้ยนชั้น ${spec.floor}`,
@@ -1522,7 +1525,7 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
     const embed = new EmbedBuilder()
       .setTitle(`💀 ตี้พ่ายแพ้ที่ดันเจี้ยนชั้น ${spec.floor}!`)
       .setDescription(
-        `${logHeader}🚑 ทุกคนในตี้หมดสติ ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${spec.hospitalMinutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(spec.hospitalCost)} G**)*\n\n` +
+        `${logHeader}${hospRes.tier.emoji} ทุกคนในตี้ **${hospRes.tier.label}** ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${hospRes.minutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(hospRes.healCost)} G**)*\n\n` +
           `${failLines.join("\n")}`
       )
       .setColor(0xe74c3c);
@@ -1890,11 +1893,16 @@ async function handleDungeonInteraction(interaction) {
     if (run.fighter.hp <= 0) {
       activeSoloRuns.delete(userId);
       const c = grantConsolationXp(userId, run.spec);
-      await sendToHospital(interaction.client, [userId], {
+      const hospRes = await sendToHospital(interaction.client, [userId], {
+        severity: run.spec.hospitalSeverity,
         minutes: run.spec.hospitalMinutes,
         healCost: run.spec.hospitalCost,
         reason: `แพ้ ${run.spec.enemyName} ที่ดันเจี้ยนชั้น ${run.spec.floor}`,
       });
+      const potHint =
+        hospRes.tier.potionCost > 0
+          ? ` *(หรือใช้ 🧪 น้ำยาฟื้นฟู ${hospRes.tier.potionCost} ขวดฟรี!)*`
+          : " *(❌ บาดเจ็บหนัก น้ำยาเอาไม่อยู่ ต้องจ่ายเงินรักษาหรือรอครบเวลา!)*";
 
       await interaction.update({
         content: "",
@@ -1903,8 +1911,8 @@ async function handleDungeonInteraction(interaction) {
             .setTitle(`💀 พ่ายแพ้ที่ดันเจี้ยนชั้น ${run.spec.floor}!`)
             .setDescription(
               `${logs.join("\n")}\n\n` +
-                `🚑 คุณหมดสติและถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์**!\n` +
-                `⏳ พักฟื้น: **${run.spec.hospitalMinutes} นาที** • 💊 ค่ารักษาด่วน: **${fmt(run.spec.hospitalCost)} G** *(หรือใช้ 🧪 น้ำยาฟื้นฟูฟรี!)*\n` +
+                `${hospRes.tier.emoji} คุณ **${hospRes.tier.label}** และถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์**!\n` +
+                `⏳ พักฟื้น: **${hospRes.minutes} นาที** • 💊 ค่ารักษาด่วน: **${fmt(hospRes.healCost)} G**${potHint}\n` +
                 `⭐ ได้ EXP ปลอบใจ: **+${c.consolationXp} XP**`
             )
             .setColor(0xe74c3c),
