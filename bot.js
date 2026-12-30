@@ -146,6 +146,8 @@ const {
   savePanels,
   resetAllPlayerData,
   resetUserData,
+  flushAllCaches,
+  getCacheStats,
 } = require("./storage");
 
 function isServerAdmin(message) {
@@ -905,6 +907,7 @@ async function performFullBotRefresh(targetClient) {
     cleanupRandomizerOnShutdown(),
   ]);
 
+  flushAllCaches();
   const syncedCount = await syncAllPanels(targetClient, { forceRepost: true });
   return { syncedCount };
 }
@@ -1890,8 +1893,9 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   if (cmd === "!ping") {
+    const cs = getCacheStats();
     await message.reply({
-      content: `ยังอยู่ดีเพื่อน ยังไม่ตุย (${Math.round(client.ws.ping)}ms)`,
+      content: `ยังอยู่ดีเพื่อน ยังไม่ตุย (${Math.round(client.ws.ping)}ms | Cache: ${cs.hits} hits / ${cs.diskReads} reads / ${cs.diskWrites} writes)`,
       allowedMentions: SAFE_ALLOWED_MENTIONS,
     });
     return;
@@ -2147,6 +2151,10 @@ async function shutdown(signal) {
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
+  const flushed = flushAllCaches();
+  if (flushed > 0) {
+    console.log(`[Storage] บันทึกข้อมูล Cache ค้าง ${flushed} ไฟล์ลงดิสก์เรียบร้อยก่อนปิดบอท`);
+  }
   client.destroy();
   process.exit(0);
 }

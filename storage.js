@@ -15,6 +15,20 @@ const CRIME_STATS_FILE = path.join(DATA_DIR, "crime-stats.json");
 const RPG_STATS_FILE = path.join(DATA_DIR, "rpg-stats.json");
 const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
+const FLUSH_DEBOUNCE_MS = 1200; // รวมรอบเขียนไฟล์ภายใน 1.2 วิ ลด Disk I/O บน Railway
+const FLUSH_MAX_WAIT_MS = 4000; // บังคับเขียนอย่างน้อยทุก 4 วิแม้มีคนกดรัวต่อเนื่อง
+
+const jsonCache = new Map(); // filePath -> parsed object (In-Memory Read Cache)
+const dirtyFiles = new Set(); // filePath ที่มีการแก้ไขและรอเขียนลงดิสก์
+const flushTimers = new Map(); // filePath -> debounce timer
+const firstDirtyAt = new Map(); // filePath -> timestamp แรกที่เริ่ม dirty
+const cacheMetrics = {
+  hits: 0,
+  diskReads: 0,
+  saveCalls: 0,
+  diskWrites: 0,
+};
+
 function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -23,7 +37,8 @@ function getBackupPath(filePath) {
   return filePath.replace(/\.json$/i, ".bak.json");
 }
 
-function readJsonSafe(filePath) {
+function readJsonFromDisk(filePath) {
+  cacheMetrics.diskReads += 1;
   const backupPath = getBackupPath(filePath);
 
   for (const target of [filePath, backupPath]) {
@@ -48,6 +63,16 @@ function readJsonSafe(filePath) {
   return {};
 }
 
+function readJsonSafe(filePath) {
+  if (jsonCache.has(filePath)) {
+    cacheMetrics.hits += 1;
+    return jsonCache.get(filePath);
+  }
+  const parsed = readJsonFromDisk(filePath);
+  jsonCache.set(filePath, parsed);
+  return parsed;
+}
+
 // เขียนไฟล์แบบ Atomic (เขียน .tmp แล้วค่อยสลับชื่อ) + สำรองไฟล์เก่าอัตโนมัติ กันไฟล์พังหรือถูกเขียนทับไม่สมบูรณ์
 function writeJsonAtomic(filePath, data) {
   try {
@@ -64,10 +89,82 @@ function writeJsonAtomic(filePath, data) {
 
     fs.writeFileSync(tmpPath, serialized, "utf8");
     fs.renameSync(tmpPath, filePath);
+    cacheMetrics.diskWrites += 1;
   } catch (err) {
     console.error(`[Storage Write Error] ${path.basename(filePath)}:`, err.message);
   }
 }
+
+function flushFileNow(filePath) {
+  const timer = flushTimers.get(filePath);
+  if (timer) {
+    clearTimeout(timer);
+    flushTimers.delete(filePath);
+  }
+  firstDirtyAt.delete(filePath);
+  if (!dirtyFiles.delete(filePath)) return false;
+  if (!jsonCache.has(filePath)) return false;
+  writeJsonAtomic(filePath, jsonCache.get(filePath));
+  return true;
+}
+
+function saveJsonCached(filePath, data, { immediate = false } = {}) {
+  cacheMetrics.saveCalls += 1;
+  jsonCache.set(filePath, data);
+  dirtyFiles.add(filePath);
+
+  if (immediate) {
+    flushFileNow(filePath);
+    return;
+  }
+
+  const now = Date.now();
+  if (!firstDirtyAt.has(filePath)) {
+    firstDirtyAt.set(filePath, now);
+  }
+  const elapsed = now - firstDirtyAt.get(filePath);
+  if (elapsed >= FLUSH_MAX_WAIT_MS) {
+    flushFileNow(filePath);
+    return;
+  }
+
+  const oldTimer = flushTimers.get(filePath);
+  if (oldTimer) clearTimeout(oldTimer);
+  const waitMs = Math.min(FLUSH_DEBOUNCE_MS, FLUSH_MAX_WAIT_MS - elapsed);
+  const timer = setTimeout(() => {
+    flushFileNow(filePath);
+  }, Math.max(50, waitMs));
+  timer.unref?.();
+  flushTimers.set(filePath, timer);
+}
+
+// บังคับเขียนทุกไฟล์ที่ค้างอยู่ใน Cache ลงดิสก์ทันที (เรียกตอนปิดบอท / รีสตาร์ท / รีเฟรช)
+function flushAllCaches() {
+  let flushed = 0;
+  for (const filePath of [...dirtyFiles]) {
+    if (flushFileNow(filePath)) flushed += 1;
+  }
+  return flushed;
+}
+
+function getCacheStats() {
+  return {
+    cachedFiles: jsonCache.size,
+    dirtyFiles: dirtyFiles.size,
+    hits: cacheMetrics.hits,
+    diskReads: cacheMetrics.diskReads,
+    saveCalls: cacheMetrics.saveCalls,
+    diskWrites: cacheMetrics.diskWrites,
+  };
+}
+
+process.on("beforeExit", () => {
+  flushAllCaches();
+});
+
+process.on("exit", () => {
+  flushAllCaches();
+});
 
 // ย้ายข้อมูลจาก stats.json เวอร์ชันเก่าอัตโนมัติ (รันครั้งเดียวถ้ามีไฟล์เก่าอยู่)
 function migrateLegacyStatsIfNeeded() {
@@ -125,7 +222,7 @@ function loadPvpStats() {
 }
 
 function savePvpStats(stats) {
-  writeJsonAtomic(PVP_STATS_FILE, stats);
+  saveJsonCached(PVP_STATS_FILE, stats);
 }
 
 function getPvpUser(stats, userId) {
@@ -146,7 +243,7 @@ function loadEconomy() {
 }
 
 function saveEconomy(economy) {
-  writeJsonAtomic(ECONOMY_FILE, economy);
+  saveJsonCached(ECONOMY_FILE, economy);
 }
 
 function getEconomyUser(economy, userId) {
@@ -188,7 +285,7 @@ function loadWorkStats() {
 }
 
 function saveWorkStats(stats) {
-  writeJsonAtomic(WORK_STATS_FILE, stats);
+  saveJsonCached(WORK_STATS_FILE, stats);
 }
 
 function getWorkUser(stats, userId) {
@@ -218,7 +315,7 @@ function loadCasinoStats() {
 }
 
 function saveCasinoStats(stats) {
-  writeJsonAtomic(CASINO_STATS_FILE, stats);
+  saveJsonCached(CASINO_STATS_FILE, stats);
 }
 
 function getCasinoUser(stats, userId) {
@@ -250,7 +347,7 @@ function loadMiningStats() {
 }
 
 function saveMiningStats(stats) {
-  writeJsonAtomic(MINING_STATS_FILE, stats);
+  saveJsonCached(MINING_STATS_FILE, stats);
 }
 
 function getMiningUser(stats, userId) {
@@ -280,7 +377,7 @@ function loadCrimeStats() {
 }
 
 function saveCrimeStats(stats) {
-  writeJsonAtomic(CRIME_STATS_FILE, stats);
+  saveJsonCached(CRIME_STATS_FILE, stats);
 }
 
 function getCrimeUser(stats, userId) {
@@ -326,7 +423,7 @@ function loadRpgStats() {
 }
 
 function saveRpgStats(stats) {
-  writeJsonAtomic(RPG_STATS_FILE, stats);
+  saveJsonCached(RPG_STATS_FILE, stats);
 }
 
 function getRpgUser(stats, userId) {
@@ -382,46 +479,46 @@ function getRpgUser(stats, userId) {
 
 // ===== Admin Reset Helpers (ไม่ลบ panels.json เพื่อไม่ให้แผงปุ่มกดทุกห้องพัง) =====
 function resetAllPlayerData({ includeStats = true } = {}) {
-  saveEconomy({});
+  saveJsonCached(ECONOMY_FILE, {}, { immediate: true });
   if (includeStats) {
-    savePvpStats({});
-    saveWorkStats({});
-    saveCasinoStats({});
-    saveMiningStats({});
-    saveCrimeStats({});
-    saveRpgStats({});
+    saveJsonCached(PVP_STATS_FILE, {}, { immediate: true });
+    saveJsonCached(WORK_STATS_FILE, {}, { immediate: true });
+    saveJsonCached(CASINO_STATS_FILE, {}, { immediate: true });
+    saveJsonCached(MINING_STATS_FILE, {}, { immediate: true });
+    saveJsonCached(CRIME_STATS_FILE, {}, { immediate: true });
+    saveJsonCached(RPG_STATS_FILE, {}, { immediate: true });
   }
 }
 
 function resetUserData(userId, { includeStats = true } = {}) {
   const eco = loadEconomy();
   delete eco[userId];
-  saveEconomy(eco);
+  saveJsonCached(ECONOMY_FILE, eco, { immediate: true });
 
   if (includeStats) {
     const pvp = loadPvpStats();
     delete pvp[userId];
-    savePvpStats(pvp);
+    saveJsonCached(PVP_STATS_FILE, pvp, { immediate: true });
 
     const work = loadWorkStats();
     delete work[userId];
-    saveWorkStats(work);
+    saveJsonCached(WORK_STATS_FILE, work, { immediate: true });
 
     const casino = loadCasinoStats();
     delete casino[userId];
-    saveCasinoStats(casino);
+    saveJsonCached(CASINO_STATS_FILE, casino, { immediate: true });
 
     const mining = loadMiningStats();
     delete mining[userId];
-    saveMiningStats(mining);
+    saveJsonCached(MINING_STATS_FILE, mining, { immediate: true });
 
     const crime = loadCrimeStats();
     delete crime[userId];
-    saveCrimeStats(crime);
+    saveJsonCached(CRIME_STATS_FILE, crime, { immediate: true });
 
     const rpg = loadRpgStats();
     delete rpg[userId];
-    saveRpgStats(rpg);
+    saveJsonCached(RPG_STATS_FILE, rpg, { immediate: true });
   }
 }
 
@@ -431,7 +528,7 @@ function loadPanels() {
 }
 
 function savePanels(panels) {
-  writeJsonAtomic(PANELS_FILE, panels);
+  saveJsonCached(PANELS_FILE, panels, { immediate: true });
 }
 
 module.exports = {
@@ -445,6 +542,8 @@ module.exports = {
   RPG_STATS_FILE,
   PANELS_FILE,
   START_GALLEONS,
+  flushAllCaches,
+  getCacheStats,
   loadPvpStats,
   savePvpStats,
   getPvpUser,
