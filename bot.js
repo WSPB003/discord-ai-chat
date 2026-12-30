@@ -121,6 +121,15 @@ const {
   handleSkillInteraction,
 } = require("./skills");
 const {
+  isRandomCommand,
+  buildRandomPanelPayload,
+  handleRandomCommand,
+  handleRandomInteraction,
+  setOnRandomPublicEvent,
+  hasActiveRaffleInChannel,
+  cleanupRandomizerOnShutdown,
+} = require("./randomizer");
+const {
   DATA_DIR,
   START_GALLEONS,
   loadPanels,
@@ -183,10 +192,21 @@ let currentKeyIndex = 0;
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
   ],
 });
+
+function getRandomChannelId() {
+  return (
+    process.env.RANDOM_CHANNEL_ID?.trim() ||
+    process.env.GUILD_MEMBERS_CHANNEL_ID?.trim() ||
+    process.env.GUILD_MEMBERS?.trim() ||
+    "1587764881036157010"
+  );
+}
 
 const MAX_HISTORY = 24;
 const HISTORY_TTL_MS = 6 * 60 * 60 * 1000; // ล้างบริบทอัตโนมัติถ้าห้องเงียบเกิน 6 ชั่วโมง
@@ -704,6 +724,9 @@ function scheduleStickyPanel(panelKey, channelId, payloadFn, delayMs = 1500) {
     if (panelKey === "dungeon" && hasActiveDungeonPartyInChannel(channelId)) {
       return;
     }
+    if (panelKey === "random" && hasActiveRaffleInChannel(channelId)) {
+      return;
+    }
     await syncPanelMessage(client, channelId, panelKey, payloadFn());
   }, delayMs);
   timer.unref?.();
@@ -798,6 +821,17 @@ setOnDungeonPublicEvent((channelId) => {
     1800
   );
 });
+setOnRandomPublicEvent((channelId) => {
+  const randomChannelId = getRandomChannelId();
+  if (!randomChannelId) return;
+  if (channelId && channelId !== randomChannelId) return;
+  scheduleStickyPanel(
+    "random",
+    randomChannelId,
+    () => buildRandomPanelPayload(),
+    1800
+  );
+});
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
@@ -819,6 +853,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   const hospitalChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
   const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
   const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
+  const randomChannelId = getRandomChannelId();
   await syncPanelMessage(
     readyClient,
     process.env.PVP_CHANNEL_ID?.trim(),
@@ -919,6 +954,14 @@ client.once(Events.ClientReady, async (readyClient) => {
       buildSkillPanelPayload()
     );
   }
+  if (randomChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      randomChannelId,
+      "random",
+      buildRandomPanelPayload()
+    );
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -938,6 +981,7 @@ client.on(Events.MessageCreate, async (message) => {
   const hospitalChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
   const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
   const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
+  const randomChannelId = getRandomChannelId();
 
   // ===== คำสั่งแอดมินรีเซ็ตเงิน/ของ/ข้อมูลทั้งหมดก่อนเปิดเซิร์ฟจริง (!resetall / !reseteco / !resetuser) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1166,6 +1210,16 @@ client.on(Events.MessageCreate, async (message) => {
       );
       return;
     }
+    if (randomChannelId && message.channelId === randomChannelId) {
+      await syncPanelMessage(
+        client,
+        randomChannelId,
+        "random",
+        buildRandomPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
   }
 
   // ล็อกคำสั่งมินิเกมทั้งหมดหากผู้ใช้กำลังติดคุกอัซคาบัน
@@ -1325,8 +1379,24 @@ client.on(Events.MessageCreate, async (message) => {
         () => buildSkillPanelPayload(),
         1800
       );
+    } else if (randomChannelId && message.channelId === randomChannelId) {
+      scheduleStickyPanel(
+        "random",
+        randomChannelId,
+        () => buildRandomPanelPayload(),
+        1800
+      );
     }
   };
+
+  // จัดการระบบถ้วยอัคนีสุ่มรายชื่อ (!สุ่ม / !random / !pick / !จับฉลาก ใช้ได้ทุกห้อง)
+  if (isRandomCommand(message.content)) {
+    await handleRandomCommand(message).catch((err) => {
+      console.error("[Randomizer Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการห้องสมุด & ศูนย์เรียนสกิล (!skill / !สกิล / !คาถา / !ห้องสมุด) แยกห้องตาม SKILL_CHANNEL_ID
   if (isSkillCommand(message.content)) {
@@ -1688,7 +1758,8 @@ client.on(Events.MessageCreate, async (message) => {
     (jailChannelId && message.channelId === jailChannelId) ||
     (hospitalChannelId && message.channelId === hospitalChannelId) ||
     (dungeonChannelId && message.channelId === dungeonChannelId) ||
-    (skillChannelId && message.channelId === skillChannelId)
+    (skillChannelId && message.channelId === skillChannelId) ||
+    (randomChannelId && message.channelId === randomChannelId)
   ) {
     maybeStickyShopOrBank();
   } else if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -1894,6 +1965,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
+    const handledRandom = await handleRandomInteraction(interaction);
+    if (handledRandom) return;
     const handledJail = await handleJailInteraction(interaction);
     if (handledJail) return;
     const handledHospital = await handleHospitalInteraction(interaction);
@@ -1966,6 +2039,7 @@ async function shutdown(signal) {
       cleanupCasinoOnShutdown(),
       cleanupHeistOnShutdown(),
       cleanupDungeonOnShutdown(),
+      cleanupRandomizerOnShutdown(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
