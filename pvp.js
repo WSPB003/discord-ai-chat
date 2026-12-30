@@ -603,14 +603,25 @@ function buildPotionRow(player, duelId, inv) {
         .setDisabled(player.stamina >= player.maxStamina)
     );
   }
+  const maxHp = player.maxHp || 100;
   if ((inv.episkey_kit || 0) > 0) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:episkey_kit`)
-        .setLabel(`น้ำยาฟื้นฟู +30 เลือด [${inv.episkey_kit}]`)
+        .setLabel(`ฟื้นฟู +30 [${inv.episkey_kit}]`)
         .setEmoji("💚")
         .setStyle(ButtonStyle.Success)
-        .setDisabled(player.hp >= 100)
+        .setDisabled(player.hp >= maxHp)
+    );
+  }
+  if ((inv.heal_elixir || 0) > 0) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`duel:item:${duelId}:heal_elixir`)
+        .setLabel(`ฟื้นฟู +100 [${inv.heal_elixir}]`)
+        .setEmoji("❤️")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(player.hp >= maxHp)
     );
   }
   if ((inv.mana_elixir || 0) > 0) {
@@ -1990,14 +2001,27 @@ async function handleDuelInteraction(interaction) {
       player.stamina = Math.min(player.maxStamina, player.stamina + 40);
       log = `🧪 <@${player.id}> ดื่ม **น้ำยาชูกำลัง** ฟื้นแรง **+40**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
     } else if (itemKey === "episkey_kit") {
-      if (player.hp >= 100) {
+      const maxHp = player.maxHp || 100;
+      if (player.hp >= maxHp) {
         return interaction.reply({
-          content: "เลือดเต็ม 100 แล้วเพื่อน เก็บไว้กินตอนใกล้ตุยเหอะ",
+          content: `เลือดเต็ม ${maxHp} แล้วเพื่อน เก็บไว้กินตอนใกล้ตุยเหอะ`,
           flags: MessageFlags.Ephemeral,
         });
       }
-      player.hp = Math.min(100, player.hp + 30);
-      log = `💚 <@${player.id}> ดื่ม **น้ำยาฟื้นฟู** ฟื้นเลือด **+30**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      const healed = Math.min(maxHp - player.hp, 30);
+      player.hp = Math.min(maxHp, player.hp + 30);
+      log = `💚 <@${player.id}> ดื่ม **น้ำยาฟื้นฟู** ฟื้นเลือด **+${healed}**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+    } else if (itemKey === "heal_elixir") {
+      const maxHp = player.maxHp || 100;
+      if (player.hp >= maxHp) {
+        return interaction.reply({
+          content: `เลือดเต็ม ${maxHp} แล้วเพื่อน เก็บไว้กินตอนใกล้ตุยเหอะ`,
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      const healed = Math.min(maxHp - player.hp, 100);
+      player.hp = Math.min(maxHp, player.hp + 100);
+      log = `❤️ <@${player.id}> ดื่ม **น้ำยาฟื้นฟูขั้นสูง** ฟื้นเลือด **+${healed}**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
     } else if (itemKey === "mana_elixir") {
       if (player.stamina >= player.maxStamina) {
         return interaction.reply({

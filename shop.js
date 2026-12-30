@@ -74,6 +74,12 @@ const SHOP_ITEMS = {
     price: 200,
     desc: "กดใช้ใน !duel / ดันเจี้ยน: ฟื้นเลือด +30/+45 (ไม่เสียเทิร์น)",
   },
+  heal_elixir: {
+    name: "น้ำยาฟื้นฟูขั้นสูง (+100 HP)",
+    type: "consumable",
+    price: 400,
+    desc: "กดใช้ในดันเจี้ยน / PvP: ฟื้นเลือดทันที +100 HP (ไม่เสียเทิร์น)",
+  },
   mana_elixir: {
     name: "น้ำยามานาบริสุทธิ์ (+100 MP)",
     type: "consumable",

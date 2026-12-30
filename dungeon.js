@@ -778,12 +778,33 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     if ((ecoUser.inventory?.episkey_kit || 0) <= 0) {
       return { ok: false, error: "❌ ไม่มี **🧪 น้ำยาฟื้นฟู** ในคลังเลยเพื่อน" };
     }
+    if (fighter.hp >= fighter.maxHp) {
+      return { ok: false, error: `❤️ เลือดเต็มหลอด (${fighter.maxHp} HP) อยู่แล้วเพื่อน!` };
+    }
     ecoUser.inventory.episkey_kit -= 1;
     if (ecoUser.inventory.episkey_kit <= 0) delete ecoUser.inventory.episkey_kit;
     saveEconomy(eco);
     const healed = Math.min(fighter.maxHp - fighter.hp, 45);
     fighter.hp = Math.min(fighter.maxHp, fighter.hp + 45);
     logs.push(`🧪 **${fighter.name}** ซดน้ำยาฟื้นฟู เลือดเพิ่ม **+${healed} HP** *(ไม่เสียเทิร์น!)*`);
+    return { ok: true, freeAction: true, logs };
+  }
+
+  if (moveType === "potion_heal_100") {
+    if ((ecoUser.inventory?.heal_elixir || 0) <= 0) {
+      return { ok: false, error: "❌ ไม่มี **❤️ น้ำยาฟื้นฟูขั้นสูง (+100 HP)** ในคลังเลยเพื่อน" };
+    }
+    if (fighter.hp >= fighter.maxHp) {
+      return { ok: false, error: `❤️ เลือดเต็มหลอด (${fighter.maxHp} HP) อยู่แล้วเพื่อน!` };
+    }
+    ecoUser.inventory.heal_elixir -= 1;
+    if (ecoUser.inventory.heal_elixir <= 0) delete ecoUser.inventory.heal_elixir;
+    saveEconomy(eco);
+    const healed = Math.min(fighter.maxHp - fighter.hp, 100);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + 100);
+    logs.push(
+      `❤️ **${fighter.name}** ซด **น้ำยาฟื้นฟูขั้นสูง** เลือดเพิ่ม **+${healed} HP** *(ตอนนี้ ${fighter.hp}/${fighter.maxHp} HP • ไม่เสียเทิร์น!)*`
+    );
     return { ok: true, freeAction: true, logs };
   }
 
@@ -1815,6 +1836,7 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
   const eco = loadEconomy();
   const u = getEconomyUser(eco, fighter.id);
   const healPotQty = u.inventory?.episkey_kit || 0;
+  const heal100Qty = u.inventory?.heal_elixir || 0;
   const manaPotQty = u.inventory?.mana_elixir || 0;
   const luckyPotQty = u.inventory?.felix_felicis || 0;
   const featherQty = u.inventory?.phoenix_feather || 0;
@@ -1854,23 +1876,29 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
     );
   }
 
-  // แถว 2: ไอเทมจากคลังเก็บของ (+ ถอยหนีเมื่อไม่มีเพื่อนล้ม)
+  // แถว 2: น้ำยา & ม้วนคาถาจากคลังเก็บของ (ครบ 5 ปุ่มพอดี)
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`${prefix}:potion_heal${tail}`)
-      .setLabel(`น้ำยาฟื้นฟู [${healPotQty}]`)
+      .setLabel(`ฟื้นฟู +45 [${healPotQty}]`)
       .setEmoji("🧪")
       .setStyle(ButtonStyle.Secondary)
-      .setDisabled(healPotQty <= 0),
+      .setDisabled(healPotQty <= 0 || fighter.hp >= fighter.maxHp),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:potion_heal_100${tail}`)
+      .setLabel(`ฟื้นฟู +100 [${heal100Qty}]`)
+      .setEmoji("❤️")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(heal100Qty <= 0 || fighter.hp >= fighter.maxHp),
     new ButtonBuilder()
       .setCustomId(`${prefix}:potion_mana${tail}`)
-      .setLabel(`น้ำยามานา +100 [${manaPotQty}]`)
+      .setLabel(`มานา +100 [${manaPotQty}]`)
       .setEmoji("💧")
       .setStyle(ButtonStyle.Primary)
       .setDisabled(manaPotQty <= 0 || fighter.mp >= fighter.maxMp),
     new ButtonBuilder()
       .setCustomId(`${prefix}:potion_lucky${tail}`)
-      .setLabel(`น้ำยานำโชค [${luckyPotQty}]`)
+      .setLabel(`นำโชค [${luckyPotQty}]`)
       .setEmoji("🍀")
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(luckyPotQty <= 0 || fighter.luckyCrit),
@@ -1884,24 +1912,19 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
       .setDisabled(!bestScroll)
   );
 
+  // แถว 3: ชุบเพื่อน (ถ้ามีเพื่อนหมดสติ) + ถอยหนี
+  const row3 = new ActionRowBuilder();
   if (hasFallenAlly) {
-    const row3 = new ActionRowBuilder().addComponents(
+    row3.addComponents(
       new ButtonBuilder()
         .setCustomId(`${prefix}:revive_ally${tail}`)
         .setLabel(`ชุบเพื่อน [${featherQty}]`)
         .setEmoji("🪶")
         .setStyle(ButtonStyle.Success)
-        .setDisabled(featherQty <= 0),
-      new ButtonBuilder()
-        .setCustomId(`${prefix}:flee${tail}`)
-        .setLabel("ถอยหนี")
-        .setEmoji("🏃")
-        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(featherQty <= 0)
     );
-    return [row1, row2, row3];
   }
-
-  row2.addComponents(
+  row3.addComponents(
     new ButtonBuilder()
       .setCustomId(`${prefix}:flee${tail}`)
       .setLabel("ถอยหนี")
@@ -1909,7 +1932,7 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
       .setStyle(ButtonStyle.Secondary)
   );
 
-  return [row1, row2];
+  return [row1, row2, row3];
 }
 
 // =========================================================

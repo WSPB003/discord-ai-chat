@@ -530,8 +530,18 @@ function buildTeamBattleComponents(match, matchId) {
     potionButtons.push(
       new ButtonBuilder()
         .setCustomId(`team:item:${matchId}:episkey_kit`)
-        .setLabel(`น้ำยาฟื้นฟู +30 เลือด [${inv.episkey_kit}]`)
+        .setLabel(`ฟื้นฟู +30 [${inv.episkey_kit}]`)
         .setEmoji("💚")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(activeTeam.hp >= activeTeam.maxHp)
+    );
+  }
+  if ((inv.heal_elixir || 0) > 0) {
+    potionButtons.push(
+      new ButtonBuilder()
+        .setCustomId(`team:item:${matchId}:heal_elixir`)
+        .setLabel(`ฟื้นฟู +100 [${inv.heal_elixir}]`)
+        .setEmoji("❤️")
         .setStyle(ButtonStyle.Success)
         .setDisabled(activeTeam.hp >= activeTeam.maxHp)
     );
@@ -1093,8 +1103,19 @@ async function handleTeamInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
+      const healed = Math.min(attackerTeam.maxHp - attackerTeam.hp, 30);
       attackerTeam.hp = Math.min(attackerTeam.maxHp, attackerTeam.hp + 30);
-      log = `💚 <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟู** ฮีลเลือดทีม **+30**!`;
+      log = `💚 <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟู** ฮีลเลือดทีม **+${healed}**!`;
+    } else if (itemKey === "heal_elixir") {
+      if (attackerTeam.hp >= attackerTeam.maxHp) {
+        return interaction.reply({
+          content: `เลือดทีมเต็ม ${attackerTeam.maxHp} แล้วเพื่อน เก็บไว้กินตอนใกล้ตุยเหอะ`,
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      const healed = Math.min(attackerTeam.maxHp - attackerTeam.hp, 100);
+      attackerTeam.hp = Math.min(attackerTeam.maxHp, attackerTeam.hp + 100);
+      log = `❤️ <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟูขั้นสูง** ฮีลเลือดทีม **+${healed}**!`;
     } else if (itemKey === "mana_elixir") {
       if (attackerTeam.stamina >= attackerTeam.maxStamina) {
         return interaction.reply({
