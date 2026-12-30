@@ -124,7 +124,17 @@ const SHOP_ITEMS = {
     desc: "ใช้ 1 ครั้ง ปิดฉาก (⚠️ พลาด 22% — ไม่มีขายในร้าน)",
   },
 
-  // ===== 🪄 5 ไม้กายสิทธิ์ลิมิเต็ดจากกล่องสุ่ม (ไม่มีขายในร้าน • ตีบวก +1..+10 ต่อได้!) =====
+  // ===== 🪄 ไม้กายสิทธิ์ลิมิเต็ดจากกล่องสุ่ม (ไม่มีขายในร้าน • ตีบวก +1..+10 ต่อได้!) =====
+  wand_willow: {
+    name: "🌿 ไม้กิ่งวิลโลว์จอมซน [Common]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "common",
+    price: 700,
+    bonusDmg: 4,
+    bonusCrit: 0.02,
+    desc: "ลิมิเต็ดกล่องสุ่ม: ดาเมจ +4 | คริ +2% (ตีบวก +10 ได้)",
+  },
   wand_frost: {
     name: "❄️ ไม้ผลึกเหมันต์ [Rare]",
     type: "wand",
@@ -134,6 +144,17 @@ const SHOP_ITEMS = {
     bonusDmg: 7,
     bonusCrit: 0.05,
     desc: "ลิมิเต็ดกล่องสุ่ม: ดาเมจ +7 | คริ +5% (ตีบวก +10 ได้)",
+  },
+  wand_merfolk: {
+    name: "🌊 ไม้แกนเกล็ดเงือก [Rare]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "rare",
+    price: 1800,
+    bonusDmg: 8,
+    bonusCrit: 0.06,
+    mpRegen: 3,
+    desc: "ลิมิเต็ดกล่องสุ่ม: ดาเมจ +8 | คริ +6% | ฟื้น +3 MP/ตา (ตีบวก +10 ได้)",
   },
   wand_thunder: {
     name: "⚡ ไม้แกนพายุสายฟ้า [Epic]",
@@ -155,6 +176,17 @@ const SHOP_ITEMS = {
     bonusCrit: 0.1,
     desc: "ลิมิเต็ดกล่องสุ่ม: ดาเมจ +12 | คริ +10% (ตีบวก +10 ได้)",
   },
+  wand_slytherin_fang: {
+    name: "🐍 ไม้เขี้ยวสลิธีริน [Epic]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "epic",
+    price: 5500,
+    bonusDmg: 14,
+    bonusCrit: 0.1,
+    antiHeal: 0.5,
+    desc: "ลิมิเต็ดกล่องสุ่ม: ดาเมจ +14 | คริ +10% | ตัดดูดเลือดศัตรู -50%!",
+  },
   wand_phoenix_gold: {
     name: "🐦 ไม้ทองคำฟีนิกซ์ [SSR]",
     type: "wand",
@@ -164,6 +196,17 @@ const SHOP_ITEMS = {
     bonusDmg: 15,
     bonusCrit: 0.12,
     desc: "ลิมิเต็ดกล่องสุ่ม SSR: ดาเมจ +15 | คริ +12% (ตีบวก +10 ได้)",
+  },
+  wand_gryffindor_lion: {
+    name: "🦁 ไม้ราชสีห์กริฟฟินดอร์ [SSR]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 12000,
+    bonusDmg: 22,
+    bonusCrit: 0.14,
+    dmgMult: 0.12,
+    desc: "ลิมิเต็ดกล่องสุ่ม SSR: ดาเมจ +22 | คริ +14% | ตีแรงขึ้น +12%!",
   },
   wand_galaxy: {
     name: "💫 ไม้ดาราจักรนิรันดร์ [Mythic]",
@@ -176,7 +219,7 @@ const SHOP_ITEMS = {
     desc: "สุดยอดไม้ Mythic: ดาเมจ +20 | คริ +15% (ตีบวก +10 ได้)",
   },
 
-  // ===== 🪄 3 ไม้กายสิทธิ์สายตีแรงโคตรใหม่ (Exclusive เฉพาะ 👑 หีบต้องห้าม SSR 100,000 G!) =====
+  // ===== 🪄 ไม้กายสิทธิ์สายตีแรงโคตร (Exclusive เฉพาะ 👑 หีบต้องห้าม SSR 100,000 G!) =====
   wand_dark_phoenix: {
     name: "🔥 ไม้เพลิงโลกันตร์ฟีนิกซ์ดำ [SSR]",
     type: "wand",
@@ -188,6 +231,19 @@ const SHOP_ITEMS = {
     bonusCrit: 0.16,
     dmgMult: 0.15,
     desc: "หีบ SSR เท่านั้น: ดาเมจ +26 | คริ +16% | ตีแรงขึ้น +15% (ตีบวก +10 ได้)",
+  },
+  wand_nebula: {
+    name: "🌌 ไม้เนบิวลาอาถรรพ์ [SSR]",
+    type: "wand",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "ssr",
+    price: 22000,
+    bonusDmg: 28,
+    bonusCrit: 0.18,
+    dmgMult: 0.18,
+    mpRegen: 8,
+    desc: "หีบ SSR เท่านั้น: ดาเมจ +28 | คริ +18% | ตีแรง +18% + ฟื้น +8 MP/ตา!",
   },
   wand_merlin_bolt: {
     name: "⚡ ไม้สายฟ้าเมอร์ลินโบราณ [Mythic]",
@@ -201,6 +257,20 @@ const SHOP_ITEMS = {
     dmgMult: 0.25,
     armorPierce: true,
     desc: "หีบ SSR เท่านั้น: ดาเมจ +34 | คริ +22% | ตีแรง +25% + เจาะเกราะ 100%!",
+  },
+  wand_ancient_dragon: {
+    name: "🐉 ไม้หัวใจมังกรบรรพกาล [Mythic]",
+    type: "wand",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "mythic",
+    price: 42000,
+    bonusDmg: 38,
+    bonusCrit: 0.24,
+    dmgMult: 0.3,
+    armorPierce: true,
+    antiHeal: 0.75,
+    desc: "หีบ SSR เท่านั้น: ดาเมจ +38 | คริ +24% | ตีแรง +30% + เจาะเกราะ 100% + ตัดดูดเลือด -75%!",
   },
   wand_death_elder: {
     name: "☠️ ไม้เอลเดอร์แห่งยมทูต [Mythic]",
@@ -217,7 +287,7 @@ const SHOP_ITEMS = {
     desc: "ท็อปสุดในเกม (หีบ SSR): ดาเมจ +42 | คริ +25% | ตีแรง +35% + เจาะเกราะ 100% + ดูดเลือด 15%!",
   },
 
-  // ===== 🛡️ 6 ชุดเกราะเวทมนตร์จากกล่องสุ่ม (อัปเกรด Epic/SSR/Mythic บวก +Max MP ด้วย!) =====
+  // ===== 🛡️ 12 เสื้อคลุม & ชุดเกราะเวทมนตร์จากกล่องสุ่ม =====
   armor_robe: {
     name: "🧥 เสื้อคลุมนักเรียนเสริมเวท [Common]",
     type: "armor",
@@ -228,6 +298,17 @@ const SHOP_ITEMS = {
     bonusMp: 0,
     dmgReduce: 0,
     desc: "เกราะถาวร: Max HP +15 ในดันเจี้ยน & PvP",
+  },
+  armor_house_cloak: {
+    name: "🧣 เสื้อคลุมบ้านฮอกวอตส์ [Common]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "common",
+    price: 900,
+    bonusHp: 15,
+    bonusMp: 10,
+    dmgReduce: 0,
+    desc: "เสื้อคลุมถาวร: Max HP +15 | Max MP +10",
   },
   armor_shadow: {
     name: "🦇 ผ้าคลุมเงารัตติกาล [Rare]",
@@ -240,6 +321,17 @@ const SHOP_ITEMS = {
     dmgReduce: 0.03,
     desc: "เกราะถาวร: Max HP +20 | ลดดาเมจที่โดน -3%",
   },
+  armor_seer_cloak: {
+    name: "🦉 เสื้อคลุมนักพยากรณ์ [Rare]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "rare",
+    price: 1800,
+    bonusHp: 25,
+    bonusMp: 15,
+    dmgReduce: 0.03,
+    desc: "เสื้อคลุมถาวร: Max HP +25 | Max MP +15 | ลดดาเมจ -3%",
+  },
   armor_auror: {
     name: "🛡️ เกราะมือปราบมาร [Rare]",
     type: "armor",
@@ -250,6 +342,18 @@ const SHOP_ITEMS = {
     bonusMp: 0,
     dmgReduce: 0.05,
     desc: "เกราะถาวร: Max HP +30 | ลดดาเมจที่โดน -5%",
+  },
+  armor_moon_cloak: {
+    name: "🌙 ผ้าคลุมจันทราสีเงิน [Epic]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "epic",
+    price: 5000,
+    bonusHp: 40,
+    bonusMp: 25,
+    mpRegen: 5,
+    dmgReduce: 0.07,
+    desc: "เสื้อคลุม Epic: Max HP +40 | Max MP +25 | ฟื้น +5 MP/ตา | ลดดาเมจ -7%",
   },
   armor_dragon: {
     name: "🐉 เกราะเกล็ดมังกร [Epic]",
@@ -262,6 +366,18 @@ const SHOP_ITEMS = {
     dmgReduce: 0.08,
     desc: "เกราะถาวร: Max HP +45 | Max MP +15 | ลดดาเมจ -8%",
   },
+  armor_order_cloak: {
+    name: "⚔️ เสื้อคลุมภาคีนกฟีนิกซ์ [Epic]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "epic",
+    price: 6000,
+    bonusHp: 50,
+    bonusMp: 20,
+    dmgReduce: 0.09,
+    dmgMult: 0.08,
+    desc: "เสื้อคลุม Epic: Max HP +50 | Max MP +20 | ลดดาเมจ -9% | ตีแรง +8%!",
+  },
   armor_phoenix: {
     name: "🔥 เสื้อคลุมขนฟีนิกซ์ [SSR]",
     type: "armor",
@@ -273,6 +389,18 @@ const SHOP_ITEMS = {
     dmgReduce: 0.11,
     desc: "เกราะ SSR ถาวร: Max HP +60 | Max MP +30 | ลดดาเมจ -11%",
   },
+  armor_merlin_robe: {
+    name: "🦅 เสื้อคลุมมหาจอมเวทเมอร์ลิน [SSR]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 14000,
+    bonusHp: 65,
+    bonusMp: 45,
+    mpRegen: 8,
+    dmgReduce: 0.12,
+    desc: "เสื้อคลุม SSR: Max HP +65 | Max MP +45 | ฟื้น +8 MP/ตา | ลดดาเมจ -12%!",
+  },
   armor_hogwarts: {
     name: "👑 ผ้าคลุมผู้พิทักษ์ฮอกวอตส์ [Mythic]",
     type: "armor",
@@ -283,6 +411,20 @@ const SHOP_ITEMS = {
     bonusMp: 50,
     dmgReduce: 0.15,
     desc: "เกราะ Mythic ถาวร: Max HP +80 | Max MP +50 | ลดดาเมจ -15%",
+  },
+  armor_death_cloak: {
+    name: "👻 ผ้าคลุมล่องหนยมทูต [Mythic]",
+    type: "armor",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "mythic",
+    price: 45000,
+    bonusHp: 95,
+    bonusMp: 65,
+    dmgReduce: 0.18,
+    bonusCrit: 0.1,
+    dmgMult: 0.15,
+    desc: "เสื้อคลุม Mythic (หีบ SSR): HP +95 | Max MP +65 | ลดดาเมจ -18% | คริ +10% | ตีแรง +15%!",
   },
 
   // ===== 💍📿🪬 9 เครื่องประดับถาวร (+Max MP • เจาะเกราะ • ตัดดูดเลือด • ตีแรง! Exclusive หีบ SSR 100k!) =====
@@ -725,7 +867,7 @@ function getEquipmentBonusSummary(economyUser) {
   const gearList = [armor, ring, necklace, bracelet].filter(Boolean);
   let bonusHp = 0;
   let bonusMp = 0;
-  let mpRegen = 0;
+  let mpRegen = wand?.mpRegen || 0;
   let dmgReduce = 0;
   let accBonusDmg = 0;
   let accBonusCrit = 0;

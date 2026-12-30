@@ -71,6 +71,8 @@ const LOOT_POOLS = {
     "rob_cloak",
     "gold_pouch_s",
     "armor_robe",
+    "armor_house_cloak",
+    "wand_willow",
   ],
   rare: [
     "elixir_stamina",
@@ -82,8 +84,10 @@ const LOOT_POOLS = {
     "time_hourglass",
     "gem_bundle",
     "armor_shadow",
+    "armor_seer_cloak",
     "armor_auror",
     "wand_frost",
+    "wand_merfolk",
     "egg_niffler",
     "egg_hippogriff",
     "egg_wolf",
@@ -96,11 +100,14 @@ const LOOT_POOLS = {
     "anti_heal_vial",
     "gold_pouch_l",
     "armor_dragon",
+    "armor_moon_cloak",
+    "armor_order_cloak",
     "ring_ravenclaw",
     "neck_time",
     "brace_dragon",
     "wand_thunder",
     "wand_bloodmoon",
+    "wand_slytherin_fang",
     "egg_unicorn",
   ],
   ssr: [
@@ -108,7 +115,9 @@ const LOOT_POOLS = {
     "phoenix_tear",
     "titan_elixir",
     "armor_phoenix",
+    "armor_merlin_robe",
     "wand_phoenix_gold",
+    "wand_gryffindor_lion",
     "egg_phoenix",
     "egg_basilisk",
   ],
@@ -123,19 +132,22 @@ const LOOT_POOLS = {
 // ===== ของ Exclusive เฉพาะกล่องพ่อมดชั้นสูง (30,000 G) =====
 const WIZARD_EXCLUSIVE_POOLS = {};
 
-// ===== ของ Exclusive เฉพาะหีบต้องห้าม SSR (100,000 G — เครื่องประดับ SSR/Mythic & ไม้ตีแรงโคตร!) =====
+// ===== ของ Exclusive เฉพาะหีบต้องห้าม SSR (100,000 G — เครื่องประดับ SSR/Mythic, ผ้าคลุมยมทูต & ไม้ตีแรงโคตร!) =====
 const SSR_EXCLUSIVE_POOLS = {
   ssr: [
     "ring_armor_pierce",
     "neck_anti_heal",
     "brace_berserk",
     "wand_dark_phoenix",
+    "wand_nebula",
   ],
   mythic: [
     "ring_resurrection",
     "neck_slytherin",
     "brace_phoenix",
+    "armor_death_cloak",
     "wand_merlin_bolt",
+    "wand_ancient_dragon",
     "wand_death_elder",
   ],
 };
@@ -311,8 +323,8 @@ function buildGachaMenuView(userId, notice = "") {
         `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
         `✨ **ของรางวัลลิมิเต็ดที่มีเอฟเฟกต์จริงทุกชิ้น:**\n` +
         `• 💍📿🪬 **9 เครื่องประดับถาวร (+Max MP!):** ระดับ Epic ออกได้ทั้ง 3 กล่อง • ระดับ SSR/Mythic เฉพาะหีบแสน!\n` +
-        `• 🪄 **8 ไม้กายสิทธิ์ลิมิเต็ด** *(ท็อปสุด ☠️ ไม้เอลเดอร์แห่งยมทูต +42 ดาเมจ +35% เจาะเกราะ + ดูดเลือด!)*\n` +
-        `• 🛡️ **6 ชุดเกราะเวทมนตร์** *(+15 ถึง +80 Max HP • +Max MP • ลดดาเมจ -15%!)*\n` +
+        `• 🪄 **14 ไม้กายสิทธิ์ลิมิเต็ด** *(ตั้งแต่ Common ยัน ☠️ ไม้เอลเดอร์แห่งยมทูต +42 ดาเมจ +35% เจาะเกราะ + ดูดเลือด!)*\n` +
+        `• 🛡️ **12 เสื้อคลุม & ชุดเกราะเวทมนตร์** *(สูงสุด 👻 ผ้าคลุมล่องหนยมทูต +95 HP +65 MP ลดดาเมจ -18% ตีแรง +15%!)*\n` +
         `• 💎 **อัญมณีตีบวกติด 100% (ออกได้ทั้ง 3 กล่อง!)** • 🗡️ **รูนเจาะเกราะ** • 🩸 **ขวดตัดดูดเลือด** • 💥 **น้ำยาตีแรง +45%!**\n` +
         `• 🥚 **ไข่สัตว์หายาก 4 ชนิด & ไข่สัตว์ในตำนาน 3 ชนิด** *(ฟีนิกซ์ / บาซิลิสก์ / มังกร!)*`
     )
@@ -376,7 +388,7 @@ function buildGachaRatesView() {
     .setDescription(
       `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n` +
         `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +9 ของเทพเฉพาะหีบแสน!)*`
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +12 ของเทพเฉพาะหีบแสน!)*`
     )
     .addFields(
       { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList(ssrOnlyAll) },
