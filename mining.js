@@ -25,7 +25,7 @@ const {
   findCachedChannelIdForGuild,
 } = require("./channels");
 
-const MINE_COOLDOWN_MS = 10 * 1000; // คูลดาวน์ขุดแร่ 10 วินาที
+const MINE_COOLDOWN_MS = 5 * 1000; // คูลดาวน์ขุดแร่ 5 วินาที
 const TRAINING_WAND_KEY = "wand_training";
 
 const ASSETS_DIR = path.join(__dirname, "assets");
@@ -427,7 +427,7 @@ function buildMinePanelPayload({ upgradeChannelId } = {}) {
         `⚠️ **เงื่อนไขเข้าเหมือง:** ต้องซื้อ **ที่ขุดแร่ (อีเต้อ)** ก่อนเริ่มขุด *(เริ่มต้น \`200 G\` ซื้อได้ที่${upgradeWhere})*\n` +
         "• 🪨 ควอตซ์ (`25 G`) • 🟢 มรกต (`60 G`) • 🔵 ไพลิน (`140 G`) • 🟣 อเมทิสต์ (`320 G`) • 🔴 ทับทิม (`800 G`)\n" +
         "⚡ **สเตมิน่าขุดแร่ตามระดับอีเต้อ:** 🪵 ไม้ (`⚡8`) → ⛏️ เหล็ก (`⚡6`) → 🥈 เงิน (`⚡4`) → 👑 ก็อบลิน (`⚡2`)\n\n" +
-        "⏱️ *คูลดาวน์ขุดแร่ **10 วินาที/รอบ** • อีเต้อยิ่งดี ยิ่งประหยัดสเตมิน่า ขุดได้เยอะ และเจอแร่ตำนานบ่อยขึ้น!*"
+        "⏱️ *คูลดาวน์ขุดแร่ **5 วินาที/รอบ** • อีเต้อยิ่งดี ยิ่งประหยัดสเตมิน่า ขุดได้เยอะ และเจอแร่ตำนานบ่อยขึ้น!*"
     )
     .setColor(0x1abc9c);
 
@@ -1149,7 +1149,7 @@ async function handleMineInteraction(interaction) {
           `${foundLines.join("\n")}\n\n` +
           `💵 มูลค่ารวมรอบนี้: **~${fmt(estVal)} G** *(เก็บเข้ากระเป๋าอัญมณีแล้ว!)*\n` +
           `⚡ สเตมิน่าคงเหลือ: **${energyRes.stamina}/${energyRes.maxStamina}** ${energyRes.bar} *(ใช้ไป -${currentPick.staminaCost} ⚡)*\n` +
-          `⏱️ คูลดาวน์ขุดรอบถัดไป: **10 วินาที**`
+          `⏱️ คูลดาวน์ขุดรอบถัดไป: **5 วินาที**`
       )
       .setColor(foundRare.length > 0 ? 0xe74c3c : 0x2ecc71);
 
