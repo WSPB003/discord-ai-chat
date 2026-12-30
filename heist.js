@@ -31,6 +31,7 @@ const ROB_SHIELD_MS = 30 * 60 * 1000; // โล่กันโดนเพื่
 const ROB_MIN_TARGET_GOLD = 500; // เหยื่อต้องมีเงินอย่างน้อย 500 G ถึงจะโดนปล้นได้
 const GANG_MAX_MEMBERS = 4;
 const GANG_LOBBY_TTL_MS = 2 * 60 * 1000;
+const GANG_STAGE_TIMEOUT_MS = 15 * 1000; // เวลาตัดสินใจแต่ละด่านของแก๊ง 15 วิ
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 const HEIST_BANNER_FILE = path.join(ASSETS_DIR, "heist-banner.png");
@@ -140,8 +141,366 @@ const DRAGON_HEIST = {
   jailMinutes: 120, // จำคุก 2 ชั่วโมง
   bailCost: 800,
   reason: "ร่วมแก๊งบุกปล้นห้องนิรภัยมังกรกริงกอตส์",
-  chanceBySize: { 2: 0.45, 3: 0.55, 4: 0.65 },
+  // โอกาสพื้นฐานตามจำนวนคน (เล่นมินิเกม 3 ด่านบวกเพิ่มได้ถึง +45% สูงสุด 95%!)
+  chanceBySize: { 2: 0.35, 3: 0.45, 4: 0.55 },
 };
+
+// ===== มินิเกมปฏิบัติการปล้นห้องนิรภัยมังกร 3 ด่าน (สลับคิวรับหน้าที่ทีละคน!) =====
+const GANG_HEIST_STAGES = [
+  {
+    stageNum: 1,
+    title: "🚪 ด่านที่ 1/3: ฝ่ายามก็อบลินหน้าประตูนิรภัย",
+    passBonusPct: 15,
+    failPenaltyPct: 10,
+    lootBonus: false,
+    scenarios: [
+      {
+        prompt: "ก็อบลินหัวหน้าเวรถือโคมเดินตรงมาตรวจรายชื่อหน้าทางลงชั้นลึก! ต้องรับมือยังไง?",
+        choices: [
+          { label: "🧥 สาดผงมืดเปรูแล้วคลุมผ้าคลุมล่องหนย่องผ่าน", correct: true },
+          { label: "🗣️ ตะโกนทักทายเสียงดังให้มันตกใจ", correct: false },
+          { label: "💰 โยนเหรียญทองปาหัวมันให้สลบ", correct: false },
+        ],
+        passText: "ย่องผ่านสายตาก็อบลินไปได้แบบไร้ร่องรอย!",
+        failText: "ทำเสียงดังจนก็อบลินเริ่มสงสัย รีบกดปุ่มเตือนภัยเบื้องต้น!",
+      },
+      {
+        prompt: "รถรางนิรภัยกำลังพุ่งเข้าโค้ง 'น้ำตกหัวขโมย' ที่จะล้างมนตร์ปลอมตัวออกหมด!",
+        choices: [
+          { label: "🛡️ ร่ายม่านกันน้ำและคาถาเบรกชะลอรถราง", correct: true },
+          { label: "🚀 เร่งความเร็วพุ่งทะลุน้ำตกไปตรงๆ", correct: false },
+          { label: "🤸 กระโดดลงจากรถรางกลางเหวมืด", correct: false },
+        ],
+        passText: "เบรกรถรางและกันน้ำตกไว้ได้เนียนกริบ ทั้งแก๊งไม่เปียกสักหยด!",
+        failText: "น้ำตกสาดเปียกโชกจนมนตร์ปลอมตัวหลุด ยามด้านล่างเห็นเงาแวบๆ!",
+      },
+      {
+        prompt: "หน้าประตูหินชั้นลึกมียามก็อบลิน 2 ตัวเฝ้าปุ่มสัญญาณเตือนภัยอยู่!",
+        choices: [
+          { label: "😴 เป่าผงนิทราพร้อมร่ายคาถาเก็บเสียงรอบห้อง", correct: true },
+          { label: "💥 ยิงคาถาระเบิดประตูให้พังคามือ", correct: false },
+          { label: "🏃 วิ่งชนทะลุยามเข้าไปดื้อๆ", correct: false },
+        ],
+        passText: "ยามหลับปุ๋ยทั้งคู่แบบเงียบกริบ ทางสะดวก!",
+        failText: "ยามสะดุ้งตื่นกดออดเตือนภัยดังลั่นโถง!",
+      },
+    ],
+  },
+  {
+    stageNum: 2,
+    title: "🔐 ด่านที่ 2/3: เจาะกลอนตู้นิรภัยมังกร (+โบนัสทอง 20%!)",
+    passBonusPct: 15,
+    failPenaltyPct: 10,
+    lootBonus: true,
+    scenarios: [
+      {
+        prompt: "ประตูตู้นิรภัยมังกรต้องปลดรหัสอักษรรูนและสัมผัสก็อบลินพร้อมกัน!",
+        choices: [
+          { label: "🔑 ใช้นิ้วก็อบลินจำลองทาบ + ร่าย Alohomora ขั้นสูง", correct: true },
+          { label: "💣 แปะระเบิดกัมปนาทหน้าประตูเซฟ", correct: false },
+          { label: "🔨 เอาอีเต้องัดบานประตูเหล็ก", correct: false },
+        ],
+        passText: "กลอนนิรภัยคลายล็อกเปิดกว้าง! เจอหีบทองคำโบนัสซ่อนอยู่ด้านใน (+20% ทอง)!",
+        failText: "ปลดกลอนพลาดจนประกายไฟแลบ เสียเวลาเก็บหีบโบนัสไป!",
+      },
+      {
+        prompt: "สมบัติในห้องติดคำสาปเจมินิโอ้ ถ้าแตะผิดชิ้นมันจะแตกลูกหลานร้อนจัดท่วมห้อง!",
+        choices: [
+          { label: "🧤 ใช้ถุงมือหนังมังกรคีบเฉพาะถุงทองหลักอย่างใจเย็น", correct: true },
+          { label: "🤲 กอบทองด้วยมือเปล่าให้เร็วที่สุด", correct: false },
+          { label: "🔥 พ่นไฟเผาคำสาปทิ้งให้หมด", correct: false },
+        ],
+        passText: "กวาดทองหลักและหีบลับออกมาได้โดยไม่กระตุ้นคำสาป (+20% ทอง)!",
+        failText: "ทองแตกลูกหลานร้อนจี๋กลิ้งเสียงดังสนั่นห้องนิรภัย!",
+      },
+      {
+        prompt: "พื้นห้องนิรภัยเริ่มสั่น กลไกกับดักกำลังจะปิดประตูหินขังแก๊งไว้ข้างใน!",
+        choices: [
+          { label: "🪄 เสกหินถ่วงกลไกพื้นแล้วค้ำประตูด้วยคาถาตรึง", correct: true },
+          { label: "💃 วิ่งหลบแผ่นกับดักมั่วๆ ไปเรื่อยๆ", correct: false },
+          { label: "🏃 ปล่อยประตูปิดแล้วค่อยหาทางออกทีหลัง", correct: false },
+        ],
+        passText: "หยุดกลไกทันเวลาพอดี แถมหยิบหีบทองคำติดมือมาได้เพิ่ม (+20% ทอง)!",
+        failText: "เกือบโดนประตูหนีบ ต้องทิ้งถุงทองบางส่วนเพื่อมุดออกมา!",
+      },
+    ],
+  },
+  {
+    stageNum: 3,
+    title: "🐉 ด่านที่ 3/3: หนีมังกรขาวแหกหลังคาธนาคาร!",
+    passBonusPct: 15,
+    failPenaltyPct: 10,
+    lootBonus: false,
+    scenarios: [
+      {
+        prompt: "มังกรขาวเฝ้าตู้นิรภัยตื่นแล้วกำลังอ้าปากพ่นไฟใส่ทั้งแก๊ง! ทำไงดี?!",
+        choices: [
+          { label: "🔔 เขย่ากระดิ่งเหล็กคลังให้มังกรถอยแล้วกระโดดขึ้นขี่หลัง!", correct: true },
+          { label: "🔦 ส่องไฟฉายเข้าตามังกรให้แสบตา", correct: false },
+          { label: "🗣️ ตะโกนด่าให้มันกลับไปนอน", correct: false },
+        ],
+        passText: "มังกรยอมถอยและให้ทั้งแก๊งปีนขึ้นหลังได้สำเร็จ!",
+        failText: "มังกรโกรธพ่นไฟเฉียดหัวจนทั้งแก๊งวิ่งกระเจิง!",
+      },
+      {
+        prompt: "โซ่ตรวนเหล็กที่ขาหลังมังกรยังล่ามกับเสาหิน ทำให้บินหนีขึ้นฟ้าไม่ได้!",
+        choices: [
+          { label: "⚡ ร่ายคาถาตัดโซ่ (Diffindo) พร้อมกันแล้วปล่อยมังกรทะยาน!", correct: true },
+          { label: "💪 ช่วยกันดึงโซ่เหล็กหนาด้วยมือเปล่า", correct: false },
+          { label: "🧊 เสกน้ำแข็งแช่ปีกมังกรไว้ก่อน", correct: false },
+        ],
+        passText: "โซ่ขาดสะบั้น! มังกรขาวกระพือปีกพุ่งทะยานขึ้นเพดานโถง!",
+        failText: "เสียเวลาปลดโซ่นานเกินไปจนมือปราบมารวิ่งกรูเข้ามาใกล้!",
+      },
+      {
+        prompt: "มือปราบมารตั้งแถวปิดประตูหน้าธนาคารกริงกอตส์ไว้หมดแล้ว!",
+        choices: [
+          { label: "🐉 บังคับมังกรพุ่งทะลุหลังคากระจกโถงใหญ่หนีขึ้นฟ้า!", correct: true },
+          { label: "🚪 เดินออกประตูหน้าทำเนียนเป็นลูกค้าปกติ", correct: false },
+          { label: "🕳️ มุดซ่อนในถังขยะข้างเคาน์เตอร์", correct: false },
+        ],
+        passText: "มังกรขาวพังหลังคากระจกบินหนีขึ้นท้องฟ้าไปอย่างสุดเท่!",
+        failText: "โดนมือปราบมารดักล้อมหน้าประตูจนเกือบหนีไม่พ้น!",
+      },
+    ],
+  },
+];
+
+function clearGangTimers(lobby) {
+  if (lobby.timeout) {
+    clearTimeout(lobby.timeout);
+    lobby.timeout = null;
+  }
+  if (lobby.stageTimeout) {
+    clearTimeout(lobby.stageTimeout);
+    lobby.stageTimeout = null;
+  }
+}
+
+function getGangCurrentChancePct(lobby) {
+  const base = Math.round(
+    (DRAGON_HEIST.chanceBySize[Math.max(2, lobby.members.length)] || 0.35) * 100
+  );
+  return Math.max(15, Math.min(95, base + (lobby.bonusPct || 0)));
+}
+
+function buildGangStagePayload(lobby) {
+  const stageDef = GANG_HEIST_STAGES[lobby.stageIndex];
+  const actor = lobby.turnOrder[lobby.stageIndex % lobby.turnOrder.length];
+  const curChance = getGangCurrentChancePct(lobby);
+  const logBlock =
+    lobby.stageLogs.length > 0
+      ? `📋 **ความคืบหน้าที่ผ่านมา:**\n${lobby.stageLogs.join("\n")}\n\n`
+      : "";
+  const lootNote = lobby.lootBonus ? " • 💰 **โบนัสทอง +20%!**" : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🐉 ปฏิบัติการปล้นนิรภัยมังกร — ${stageDef.title}`)
+    .setDescription(
+      `${logBlock}` +
+        `🎯 **โอกาสสำเร็จตอนนี้:** **${curChance}%**${lootNote}\n` +
+        `👉 **คิวรับหน้าที่ด่านนี้:** <@${actor.id}> *(มีเวลาเลือก **15 วินาที** — ไม่กดสุ่มเลือกให้!)*\n\n` +
+        `⚡ **สถานการณ์:** ${lobby.currentScenario.prompt}`
+    )
+    .setColor(0xe67e22)
+    .setFooter({
+      text: `ด่าน ${stageDef.stageNum}/3 • ผ่าน +${stageDef.passBonusPct}% / พลาด -${stageDef.failPenaltyPct}%`,
+    });
+
+  const rows = lobby.currentChoices.map((ch, idx) =>
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`heist:gang:act:${lobby.id}:${lobby.stageIndex}:${idx}`)
+        .setLabel(ch.label)
+        .setStyle(ButtonStyle.Primary)
+    )
+  );
+
+  return {
+    content: `👉 ด่านที่ ${stageDef.stageNum}/3 — ตาของ <@${actor.id}> เลือกแผนด่วนใน 15 วิ!`,
+    embeds: [embed],
+    components: rows,
+  };
+}
+
+function prepareGangStage(lobby, stageIndex) {
+  const stageDef = GANG_HEIST_STAGES[stageIndex];
+  const scenario = stageDef.scenarios[randInt(0, stageDef.scenarios.length - 1)];
+  const shuffled = scenario.choices
+    .map((c) => ({ ...c }))
+    .sort(() => Math.random() - 0.5);
+  lobby.stageIndex = stageIndex;
+  lobby.currentScenario = scenario;
+  lobby.currentChoices = shuffled;
+}
+
+function scheduleGangStageTimeout(lobby) {
+  if (lobby.stageTimeout) clearTimeout(lobby.stageTimeout);
+  const expectedStage = lobby.stageIndex;
+  lobby.stageTimeout = setTimeout(async () => {
+    const live = gangLobbies.get(lobby.id);
+    if (!live || live.status !== "playing" || live.stageIndex !== expectedStage) {
+      return;
+    }
+    const autoIdx = randInt(0, live.currentChoices.length - 1);
+    await resolveGangStagePick(live, autoIdx, null, true);
+  }, GANG_STAGE_TIMEOUT_MS);
+  lobby.stageTimeout.unref?.();
+}
+
+async function finishGangHeist(lobby, interaction = null) {
+  clearGangTimers(lobby);
+  gangLobbies.delete(lobby.id);
+  lobby.status = "finished";
+
+  const crimeStats = loadCrimeStats();
+  const now = Date.now();
+  const memberIds = lobby.members.map((m) => m.id);
+  const targetPct = getGangCurrentChancePct(lobby);
+  const gangRollPct = randInt(1, 100);
+  const success = gangRollPct <= targetPct;
+  const lootMult = lobby.lootBonus ? 1.2 : 1.0;
+
+  for (const uid of memberIds) {
+    const u = getCrimeUser(crimeStats, uid);
+    u.lastHeist = now;
+    u.heistsTotal += 1;
+  }
+
+  const stageSummary = lobby.stageLogs.join("\n");
+
+  if (success) {
+    const eco = loadEconomy();
+    const lootLines = [];
+    for (const uid of memberIds) {
+      const baseLoot = randInt(
+        DRAGON_HEIST.minLootPerPerson,
+        DRAGON_HEIST.maxLootPerPerson
+      );
+      const loot = Math.round(baseLoot * lootMult);
+      const uEco = getEconomyUser(eco, uid);
+      uEco.galleons += loot;
+      const uCrime = getCrimeUser(crimeStats, uid);
+      uCrime.heistsWon += 1;
+      uCrime.totalStolen += loot;
+      lootLines.push(
+        `• <@${uid}> รับส่วนแบ่ง **+${fmt(loot)} G** *(รวม ${fmt(uEco.galleons)} G)*`
+      );
+    }
+    saveEconomy(eco);
+    saveCrimeStats(crimeStats);
+
+    const payload = {
+      content: "",
+      embeds: [
+        new EmbedBuilder()
+          .setTitle("🐉💰 ปล้นห้องนิรภัยมังกรสำเร็จระดับตำนาน!!")
+          .setDescription(
+            `📋 **สรุปปฏิบัติการ 3 ด่าน:**\n${stageSummary}\n\n` +
+              `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*${lobby.lootBonus ? " • 💰 **โบนัสทองด่าน 2 (+20%)!**" : ""}\n` +
+              `แก๊ง ${memberIds.length} คนขี่มังกรขาวแหกหลังคาธนาคารกริงกอตส์หนีออกมาได้พร้อมทองเต็มกระเป๋า!!\n\n` +
+              `${lootLines.join("\n")}\n\n` +
+              "⏱️ *คูลดาวน์ปล้นธนาคาร: **10 นาที***"
+          )
+          .setColor(0x2ecc71),
+      ],
+      components: [],
+    };
+    if (interaction && !interaction.replied && !interaction.deferred) {
+      await interaction.update(payload).catch(async () => {
+        await lobby.message?.edit(payload).catch(() => {});
+      });
+    } else {
+      await lobby.message?.edit(payload).catch(() => {});
+    }
+  } else {
+    saveCrimeStats(crimeStats);
+    const eco = loadEconomy();
+    const fineLines = [];
+    for (const uid of memberIds) {
+      const uEco = getEconomyUser(eco, uid);
+      const removed = Math.min(uEco.galleons, DRAGON_HEIST.finePerPerson);
+      uEco.galleons -= removed;
+      fineLines.push(
+        `• <@${uid}> โดนปรับ **-${fmt(removed)} G** *(คงเหลือ ${fmt(uEco.galleons)} G)*`
+      );
+    }
+    saveEconomy(eco);
+
+    const payload = {
+      content: "",
+      embeds: [
+        new EmbedBuilder()
+          .setTitle("🐉⛓️ ปล้นนิรภัยมังกรล้มเหลว! โดนรวบเข้าอัซคาบันยกแก๊ง!!")
+          .setDescription(
+            `📋 **สรุปปฏิบัติการ 3 ด่าน:**\n${stageSummary}\n\n` +
+              `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ไม่ผ่าน!)*\n` +
+              `มังกรพ่นไฟดักทางหนีจนมือปราบมารบุกจับได้ครบทั้ง ${memberIds.length} คน!\n\n` +
+              `${fineLines.join("\n")}\n\n` +
+              `⛓️ **ทุกคนถูกส่งเข้าคุกอัซคาบัน ${formatMinutesLabel(DRAGON_HEIST.jailMinutes)}** *(ค่าประกันตัวคนละ **${fmt(DRAGON_HEIST.bailCost)} G**)*`
+          )
+          .setColor(0xe74c3c),
+      ],
+      components: [],
+    };
+    // ตอบ interaction ก่อนทันที (กันหมดเวลา 3 วิของ Discord) แล้วค่อยส่งหมายจับเข้าห้องคุก
+    if (interaction && !interaction.replied && !interaction.deferred) {
+      await interaction.update(payload).catch(async () => {
+        await lobby.message?.edit(payload).catch(() => {});
+      });
+    } else {
+      await lobby.message?.edit(payload).catch(() => {});
+    }
+
+    await sendGroupToJail(lobby.client, memberIds, {
+      minutes: DRAGON_HEIST.jailMinutes,
+      bailCost: DRAGON_HEIST.bailCost,
+      reason: DRAGON_HEIST.reason,
+    });
+  }
+
+  if (onHeistPublicEvent) onHeistPublicEvent(lobby.channelId);
+}
+
+async function resolveGangStagePick(lobby, choiceIdx, interaction = null, timedOut = false) {
+  if (lobby.stageTimeout) {
+    clearTimeout(lobby.stageTimeout);
+    lobby.stageTimeout = null;
+  }
+  const stageDef = GANG_HEIST_STAGES[lobby.stageIndex];
+  const actor = lobby.turnOrder[lobby.stageIndex % lobby.turnOrder.length];
+  const picked = lobby.currentChoices[choiceIdx] || lobby.currentChoices[0];
+  const timeoutTag = timedOut ? " *(หมดเวลา 15 วิ สุ่มเลือกให้)*" : "";
+
+  if (picked.correct) {
+    lobby.bonusPct = (lobby.bonusPct || 0) + stageDef.passBonusPct;
+    if (stageDef.lootBonus) lobby.lootBonus = true;
+    lobby.stageLogs.push(
+      `✅ **ด่าน ${stageDef.stageNum}** (<@${actor.id}>${timeoutTag}): ${lobby.currentScenario.passText} *(+${stageDef.passBonusPct}%${stageDef.lootBonus ? ", ทอง +20%" : ""})*`
+    );
+  } else {
+    lobby.bonusPct = (lobby.bonusPct || 0) - stageDef.failPenaltyPct;
+    lobby.stageLogs.push(
+      `❌ **ด่าน ${stageDef.stageNum}** (<@${actor.id}>${timeoutTag}): ${lobby.currentScenario.failText} *(-${stageDef.failPenaltyPct}%)*`
+    );
+  }
+
+  if (lobby.stageIndex + 1 >= GANG_HEIST_STAGES.length) {
+    await finishGangHeist(lobby, interaction);
+    return;
+  }
+
+  prepareGangStage(lobby, lobby.stageIndex + 1);
+  const nextPayload = buildGangStagePayload(lobby);
+  if (interaction && !interaction.replied && !interaction.deferred) {
+    await interaction.update(nextPayload).catch(async () => {
+      await lobby.message?.edit(nextPayload).catch(() => {});
+    });
+  } else {
+    await lobby.message?.edit(nextPayload).catch(() => {});
+  }
+  scheduleGangStageTimeout(lobby);
+}
 
 // ===== แผงหลักห้อง #ปล้น =====
 function buildHeistPanelPayload() {
@@ -153,7 +512,7 @@ function buildHeistPanelPayload() {
       "อยากรวยทางลัดก็เลือกแผนปล้นด้านล่างได้เลย! *(แต่ถ้าพลาดโดนมือปราบมารรวบส่งเข้า **⛓️ คุกอัซคาบัน** ทันที!)*\n\n" +
         "• 🔦 **ตู้นิรภัยชั้นตื้น (เดี่ยว)** — โอกาส **65%** • ได้ `300–600 G` *(พลาดปรับ `200 G` + คุก `1 ชม.`)*\n" +
         "• 💣 **เจาะเซฟก็อบลิน (เดี่ยว)** — โอกาส **45%** • ได้ `800–1,500 G` *(พลาดปรับ `400 G` + คุก `1 ชม. 30 นาที`)*\n" +
-        "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน)** — โอกาส **45–65%** • รับคนละ `1,200–2,500 G` *(พลาดปรับ `500 G` + คุกยกแก๊ง `2 ชม.`!)*\n" +
+        "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน • มินิเกม 3 ด่าน!)** — สลับคิวกันทำภารกิจ 3 ด่าน ลุ้นโอกาสสำเร็จสูงสุด **80–95%** • รับคนละ `1,200–2,500 G` *(+โบนัสทอง 20%! / พลาดปรับ `500 G` + คุกยกแก๊ง `2 ชม.`)*\n" +
         `• 🥷 **ล้วงกระเป๋าเพื่อน** — โอกาส **50%** • ฉก \`10–20%\` สูงสุด \`600 G\` *(พลาดจ่ายเหยื่อ \`250 G\` + คุก \`1 ชม.\`)*\n\n` +
         "⏱️ *คูลดาวน์ปล้นธนาคาร **10 นาที** • คูลดาวน์ล้วงกระเป๋าเพื่อน **15 นาที** (มีโล่กันโดนปล้นซ้ำ 30 นาที)*"
     )
@@ -224,8 +583,9 @@ function buildGangLobbyPayload(lobby) {
   const embed = new EmbedBuilder()
     .setTitle(`🐉 รวมพลแก๊งปล้นห้องนิรภัยมังกร (${count}/${GANG_MAX_MEMBERS} คน)`)
     .setDescription(
-      `💰 **เป้าหมาย:** กวาดทองคนละ **${fmt(DRAGON_HEIST.minLootPerPerson)}–${fmt(DRAGON_HEIST.maxLootPerPerson)} G**\n` +
-        `🎯 **โอกาสสำเร็จตอนนี้:** **${count >= 2 ? `${chancePct}%` : "รอสมาชิกอย่างน้อย 2 คน"}** *(2 คน = 45% • 3 คน = 55% • 4 คน = 65%)*\n` +
+      `💰 **เป้าหมาย:** กวาดทองคนละ **${fmt(DRAGON_HEIST.minLootPerPerson)}–${fmt(DRAGON_HEIST.maxLootPerPerson)} G** *(+โบนัสทอง **20%** ถ้าผ่านด่าน 2!)*\n` +
+        `🎮 **มินิเกมแก๊ง 3 ด่าน:** สลับคิวรับหน้าที่ทีละคน (ด่านละ 15 วิ) — ผ่านแต่ละด่าน **+15%** / พลาด **-10%**\n` +
+        `🎯 **โอกาสเริ่มต้นตอนนี้:** **${count >= 2 ? `${chancePct}%` : "รอสมาชิกอย่างน้อย 2 คน"}** *(ผ่านครบ 3 ด่านพุ่งเป็น **${Math.min(95, chancePct + 45)}%**!)*\n` +
         `⛓️ **ถ้าพลาด:** เสียค่าปรับคนละ **${fmt(DRAGON_HEIST.finePerPerson)} G** + เข้าคุกอัซคาบันยกแก๊ง **${formatMinutesLabel(DRAGON_HEIST.jailMinutes)}**!\n\n` +
         `🎭 **สมาชิกในแก๊ง:**\n${memberLines.join("\n")}\n\n` +
         "⏱️ *Lobby หมดอายุใน 2 นาที*"
@@ -648,10 +1008,12 @@ async function handleHeistInteraction(interaction) {
       const lobby = {
         id: lobbyId,
         hostId: userId,
+        status: "lobby",
         members: [{ id: userId, name: displayName }],
         channelId: interaction.channelId,
         message: null,
         timeout: null,
+        stageTimeout: null,
       };
 
       await interaction.reply({
@@ -666,7 +1028,7 @@ async function handleHeistInteraction(interaction) {
 
       lobby.timeout = setTimeout(async () => {
         const live = gangLobbies.get(lobbyId);
-        if (!live) return;
+        if (!live || live.status !== "lobby") return;
         gangLobbies.delete(lobbyId);
         await sent
           .edit({
@@ -695,6 +1057,16 @@ async function handleHeistInteraction(interaction) {
         flags: MessageFlags.Ephemeral,
       });
       return true;
+    }
+
+    if (sub === "join" || sub === "leave" || sub === "cancel") {
+      if (lobby.status !== "lobby") {
+        await interaction.reply({
+          content: "🐉 ปฏิบัติการปล้นเริ่มไปแล้วเพื่อน เปลี่ยนคนเข้า/ออกไม่ได้แล้ว!",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
     }
 
     if (sub === "join") {
@@ -791,7 +1163,36 @@ async function handleHeistInteraction(interaction) {
       return true;
     }
 
+    if (sub === "act") {
+      const stageIdx = parseInt(parts[4], 10);
+      const choiceIdx = parseInt(parts[5], 10);
+      if (lobby.status !== "playing" || lobby.stageIndex !== stageIdx) {
+        await interaction.reply({
+          content: "⌛ ด่านนี้ผ่านไปแล้วหรือปฏิบัติการจบลงแล้วเพื่อน",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      const actor = lobby.turnOrder[lobby.stageIndex % lobby.turnOrder.length];
+      if (!actor || actor.id !== userId) {
+        await interaction.reply({
+          content: `⏳ ด่านนี้เป็นหน้าที่ของ <@${actor?.id}> นะเพื่อน รอลุ้นเพื่อนตัดสินใจก่อน!`,
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      await resolveGangStagePick(lobby, choiceIdx, interaction, false);
+      return true;
+    }
+
     if (sub === "start") {
+      if (lobby.status === "playing") {
+        await interaction.reply({
+          content: "🐉 ปฏิบัติการปล้นเริ่มไปแล้วเพื่อน!",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
       if (lobby.hostId !== userId) {
         await interaction.reply({
           content: "❌ ให้หัวหน้าแก๊งเป็นคนกด **🚀 ลุยปล้นเลย!** นะเพื่อน",
@@ -830,7 +1231,7 @@ async function handleHeistInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
         if (lobby.members.length === 0) {
-          clearTimeout(lobby.timeout);
+          clearGangTimers(lobby);
           gangLobbies.delete(lobbyId);
           await lobby.message?.edit({ components: [] }).catch(() => {});
           if (onHeistPublicEvent) onHeistPublicEvent(lobby.channelId);
@@ -840,95 +1241,18 @@ async function handleHeistInteraction(interaction) {
         return true;
       }
 
-      // ปิด Lobby ทันที (กันกดซ้ำ)
-      clearTimeout(lobby.timeout);
-      gangLobbies.delete(lobbyId);
+      // เริ่มมินิเกม 3 ด่าน! (สลับลำดับสมาชิกในแก๊งมารับหน้าที่ด่านละ 1 คน)
+      clearGangTimers(lobby);
+      lobby.status = "playing";
+      lobby.client = interaction.client;
+      lobby.turnOrder = [...lobby.members].sort(() => Math.random() - 0.5);
+      lobby.bonusPct = 0;
+      lobby.lootBonus = false;
+      lobby.stageLogs = [];
+      prepareGangStage(lobby, 0);
 
-      const memberIds = lobby.members.map((m) => m.id);
-      const chance = DRAGON_HEIST.chanceBySize[memberIds.length] || 0.45;
-      const targetPct = Math.round(chance * 100);
-      const gangRollPct = randInt(1, 100);
-      const success = gangRollPct <= targetPct;
-
-      for (const uid of memberIds) {
-        const u = getCrimeUser(crimeStats, uid);
-        u.lastHeist = now;
-        u.heistsTotal += 1;
-      }
-
-      if (success) {
-        const eco = loadEconomy();
-        const lootLines = [];
-        for (const uid of memberIds) {
-          const loot = randInt(
-            DRAGON_HEIST.minLootPerPerson,
-            DRAGON_HEIST.maxLootPerPerson
-          );
-          const uEco = getEconomyUser(eco, uid);
-          uEco.galleons += loot;
-          const uCrime = getCrimeUser(crimeStats, uid);
-          uCrime.heistsWon += 1;
-          uCrime.totalStolen += loot;
-          lootLines.push(
-            `• <@${uid}> รับส่วนแบ่ง **+${fmt(loot)} G** *(รวม ${fmt(uEco.galleons)} G)*`
-          );
-        }
-        saveEconomy(eco);
-        saveCrimeStats(crimeStats);
-
-        await interaction.update({
-          content: "",
-          embeds: [
-            new EmbedBuilder()
-              .setTitle("🐉💰 ปล้นห้องนิรภัยมังกรสำเร็จระดับตำนาน!!")
-              .setDescription(
-                `🎲 **ผลสุ่มแก๊ง:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*\n` +
-                  `แก๊ง ${memberIds.length} คนขี่มังกรขาวแหกหลังคาธนาคารกริงกอตส์หนีออกมาได้พร้อมทองเต็มกระเป๋า!!\n\n` +
-                  `${lootLines.join("\n")}\n\n` +
-                  "⏱️ *คูลดาวน์ปล้นธนาคาร: **10 นาที***"
-              )
-              .setColor(0x2ecc71),
-          ],
-          components: [],
-        });
-      } else {
-        saveCrimeStats(crimeStats);
-        const eco = loadEconomy();
-        const fineLines = [];
-        for (const uid of memberIds) {
-          const uEco = getEconomyUser(eco, uid);
-          const removed = Math.min(uEco.galleons, DRAGON_HEIST.finePerPerson);
-          uEco.galleons -= removed;
-          fineLines.push(
-            `• <@${uid}> โดนปรับ **-${fmt(removed)} G** *(คงเหลือ ${fmt(uEco.galleons)} G)*`
-          );
-        }
-        saveEconomy(eco);
-
-        await sendGroupToJail(interaction.client, memberIds, {
-          minutes: DRAGON_HEIST.jailMinutes,
-          bailCost: DRAGON_HEIST.bailCost,
-          reason: DRAGON_HEIST.reason,
-        });
-
-        await interaction.update({
-          content: "",
-          embeds: [
-            new EmbedBuilder()
-              .setTitle("🐉⛓️ ปล้นนิรภัยมังกรล้มเหลว! โดนรวบเข้าอัซคาบันยกแก๊ง!!")
-              .setDescription(
-                `🎲 **ผลสุ่มแก๊ง:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ไม่ผ่าน!)*\n` +
-                  `มังกรพ่นไฟดักทางหนีจนมือปราบมารบุกจับได้ครบทั้ง ${memberIds.length} คน!\n\n` +
-                  `${fineLines.join("\n")}\n\n` +
-                  `⛓️ **ทุกคนถูกส่งเข้าคุกอัซคาบัน ${formatMinutesLabel(DRAGON_HEIST.jailMinutes)}** *(ค่าประกันตัวคนละ **${fmt(DRAGON_HEIST.bailCost)} G**)*`
-              )
-              .setColor(0xe74c3c),
-          ],
-          components: [],
-        });
-      }
-
-      if (onHeistPublicEvent) onHeistPublicEvent(lobby.channelId);
+      await interaction.update(buildGangStagePayload(lobby));
+      scheduleGangStageTimeout(lobby);
       return true;
     }
   }
@@ -938,9 +1262,10 @@ async function handleHeistInteraction(interaction) {
 
 async function cleanupHeistOnShutdown() {
   for (const lobby of gangLobbies.values()) {
-    clearTimeout(lobby.timeout);
+    clearGangTimers(lobby);
     await lobby.message
       ?.edit({
+        content: "",
         embeds: [
           new EmbedBuilder()
             .setTitle("🔄 ปิดโต๊ะรวมพลแก๊งปล้นชั่วคราว")
