@@ -96,6 +96,9 @@ const LOOT_POOLS = {
     "anti_heal_vial",
     "gold_pouch_l",
     "armor_dragon",
+    "ring_ravenclaw",
+    "neck_time",
+    "brace_dragon",
     "wand_thunder",
     "wand_bloodmoon",
     "egg_unicorn",
@@ -117,18 +120,11 @@ const LOOT_POOLS = {
   ],
 };
 
-// ===== ของ Exclusive เฉพาะกล่องพ่อมดชั้นสูง (30,000 G — ระดับกลาง!) =====
-const WIZARD_EXCLUSIVE_POOLS = {
-  epic: [
-    "ring_ravenclaw", // 💍 +25 Max MP
-    "neck_time", // 📿 +30 Max MP + ฟื้น +6 MP/ตา
-    "brace_dragon", // 🪬 +25 Max MP + ตีแรง +12%
-  ],
-};
+// ===== ของ Exclusive เฉพาะกล่องพ่อมดชั้นสูง (30,000 G) =====
+const WIZARD_EXCLUSIVE_POOLS = {};
 
-// ===== ของ Exclusive เฉพาะหีบต้องห้าม SSR (100,000 G — เครื่องประดับ +MP & ไม้ตีแรงโคตร!) =====
+// ===== ของ Exclusive เฉพาะหีบต้องห้าม SSR (100,000 G — เครื่องประดับ SSR/Mythic & ไม้ตีแรงโคตร!) =====
 const SSR_EXCLUSIVE_POOLS = {
-  epic: ["ring_ravenclaw", "neck_time", "brace_dragon"],
   ssr: [
     "ring_armor_pierce",
     "neck_anti_heal",
@@ -177,7 +173,7 @@ const GACHA_BOXES = {
       { rarity: "ssr", weight: 1.8 },
       { rarity: "mythic", weight: 0.2 },
     ],
-    desc: "งบประหยัด • ลุ้นบัฟฟาร์มไว เกราะเริ่มต้น & สัตว์หายาก!",
+    desc: "งบประหยัด • ลุ้นบัฟฟาร์มไว + 💎 อัญมณีตีบวก 100% + 💍📿🪬 เครื่องประดับ +MP (Epic) & สัตว์หายาก!",
   },
   wizard_box: {
     key: "wizard_box",
@@ -314,7 +310,7 @@ function buildGachaMenuView(userId, notice = "") {
         `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ${GACHA_BOXES.wizard_box.desc}\n` +
         `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
         `✨ **ของรางวัลลิมิเต็ดที่มีเอฟเฟกต์จริงทุกชิ้น:**\n` +
-        `• 💍📿🪬 **9 เครื่องประดับถาวร (เฉพาะหีบแสน!):** เพิ่ม \`+Max MP\`, ฟื้น MP, เจาะเกราะ 100%, ตัดดูดเลือด -85%, ตีแรง +40%!\n` +
+        `• 💍📿🪬 **9 เครื่องประดับถาวร (+Max MP!):** ระดับ Epic ออกได้ทั้ง 3 กล่อง • ระดับ SSR/Mythic เฉพาะหีบแสน!\n` +
         `• 🪄 **8 ไม้กายสิทธิ์ลิมิเต็ด** *(ท็อปสุด ☠️ ไม้เอลเดอร์แห่งยมทูต +42 ดาเมจ +35% เจาะเกราะ + ดูดเลือด!)*\n` +
         `• 🛡️ **6 ชุดเกราะเวทมนตร์** *(+15 ถึง +80 Max HP • +Max MP • ลดดาเมจ -15%!)*\n` +
         `• 💎 **อัญมณีตีบวกติด 100% (ออกได้ทั้ง 3 กล่อง!)** • 🗡️ **รูนเจาะเกราะ** • 🩸 **ขวดตัดดูดเลือด** • 💥 **น้ำยาตีแรง +45%!**\n` +
@@ -373,22 +369,20 @@ function buildGachaRatesView() {
   const ssrOnlyAll = [
     ...SSR_EXCLUSIVE_POOLS.mythic,
     ...SSR_EXCLUSIVE_POOLS.ssr,
-    ...SSR_EXCLUSIVE_POOLS.epic,
   ];
 
   const embed = new EmbedBuilder()
     .setTitle("📜 อัตราการออก & รายชื่อไอเทมกล่องสุ่มเวทมนตร์")
     .setDescription(
       `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n` +
-        `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5% *(+💎 เฉพาะกล่องกลาง!)*\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +12 ของเฉพาะหีบแสน!)*`
+        `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n` +
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +9 ของเทพเฉพาะหีบแสน!)*`
     )
     .addFields(
-      { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList([...SSR_EXCLUSIVE_POOLS.mythic, ...SSR_EXCLUSIVE_POOLS.ssr]) },
-      { name: "🔮 เครื่องประดับ +MP Epic (กล่องพ่อมด 30k & หีบ SSR 100k)", value: fmtList(WIZARD_EXCLUSIVE_POOLS.epic) },
-      { name: "👑 MYTHIC (ตู้หลัก)", value: fmtList(LOOT_POOLS.mythic) },
-      { name: "🌟 SSR (ตู้หลัก)", value: fmtList(LOOT_POOLS.ssr) },
-      { name: "🟣 EPIC (ตู้หลัก)", value: fmtList(LOOT_POOLS.epic) },
+      { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList(ssrOnlyAll) },
+      { name: "👑 MYTHIC (ตู้หลักทั้ง 3 กล่อง)", value: fmtList(LOOT_POOLS.mythic) },
+      { name: "🌟 SSR (ตู้หลักทั้ง 3 กล่อง)", value: fmtList(LOOT_POOLS.ssr) },
+      { name: "🟣 EPIC (ตู้หลักทั้ง 3 กล่อง • มี +MP & ตีบวก 100%!)", value: fmtList(LOOT_POOLS.epic) },
       { name: "🔵 RARE & ⚪ COMMON", value: fmtList([...LOOT_POOLS.rare, ...LOOT_POOLS.common]) }
     )
     .setColor(0xf1c40f);

@@ -295,7 +295,7 @@ const SHOP_ITEMS = {
     bonusMp: 25,
     bonusDmg: 5,
     bonusCrit: 0.04,
-    desc: "แหวน (กล่องพ่อมด / หีบ SSR): Max MP +25 | ดาเมจ +5 | คริ +4%",
+    desc: "แหวน (ออกได้ทั้ง 3 กล่อง): Max MP +25 | ดาเมจ +5 | คริ +4%",
   },
   ring_armor_pierce: {
     name: "💍 แหวนเขี้ยวบาซิลิสก์เจาะเกราะ [SSR]",
@@ -330,7 +330,7 @@ const SHOP_ITEMS = {
     price: 8500,
     bonusMp: 30,
     mpRegen: 6,
-    desc: "สร้อย (กล่องพ่อมด / หีบ SSR): Max MP +30 | ฟื้น MP อัตโนมัติ +6/เทิร์น",
+    desc: "สร้อย (ออกได้ทั้ง 3 กล่อง): Max MP +30 | ฟื้น MP อัตโนมัติ +6/เทิร์น",
   },
   neck_anti_heal: {
     name: "📿 สร้อยคำสาปตัดโลหิต [SSR]",
@@ -366,7 +366,7 @@ const SHOP_ITEMS = {
     bonusMp: 25,
     bonusHp: 25,
     dmgMult: 0.12,
-    desc: "กำไล (กล่องพ่อมด / หีบ SSR): Max MP +25 | Max HP +25 | โจมตีแรงขึ้น +12%",
+    desc: "กำไล (ออกได้ทั้ง 3 กล่อง): Max MP +25 | Max HP +25 | โจมตีแรงขึ้น +12%",
   },
   brace_berserk: {
     name: "🪬 กำไลเพลิงโลกันตร์ [SSR]",
