@@ -281,6 +281,25 @@ const PET_SPECIES = {
     skillMult: 2.65,
     desc: "เก็บเกล็ดมังกร + ลุ้น 🔴 ทับทิม ทุก 4 ชม. • พ่นไฟมังกรถล่มบอสมหาศาล!",
   },
+  emperor_dragon: {
+    key: "emperor_dragon",
+    emoji: "🐉",
+    name: "มังกรจักรพรรดิ",
+    rarity: "legendary",
+    rarityLabel: "👑 จักรพรรดิ",
+    shopPrice: null,
+    bannerFile: "pet-emperor-dragon.png",
+    harvestMin: 240,
+    goldMin: 2800,
+    goldMax: 4200,
+    gemPool: ["ruby"],
+    gemChance: 0.75,
+    basePower: 145,
+    skillName: "เพลิงจักรพรรดิ & ปราการมังกรทอง",
+    skillType: "emperor_wrath_aegis",
+    skillMult: 4.5,
+    desc: "สัตว์สูงสุดเฉพาะหีบ SSR! เก็บสมบัติ + ลุ้น 🔴 ทับทิมสูง ทุก 4 ชม. • ตีบอสแรงมหาศาลทะลุเกราะ + กางเกราะป้องกันให้ทุกคน!",
+  },
 };
 
 const COMMON_PET_KEYS = ["owl", "toad", "cat", "pygmy"];
@@ -1026,6 +1045,23 @@ function triggerCompanionSkillInDungeon(userId, fighter, battle, allies = [fight
     battle.bossPoison = Math.max(battle.bossPoison || 0, 2);
     battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 2);
     return `🐾 **${petName}** ใช้ **${sp.skillName}**! กัดบอส **-${fmt(baseDmg)} HP** + พิษ & บอสเปราะ +20%!`;
+  }
+
+  if (sp.skillType === "emperor_wrath_aegis") {
+    const shattered = battle.bossShield > 0;
+    if (shattered) battle.bossShield = 0;
+    battle.bossHp = Math.max(0, battle.bossHp - baseDmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 3);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 2);
+    for (const a of allies.filter((x) => x.hp > 0)) {
+      a.shield = true;
+    }
+    const shieldLabel = allies.length > 1 ? "ทั้งปาร์ตี้" : fighter.name;
+    return (
+      `👑🐉 **${petName}** ปลดปล่อย **${sp.skillName}!!** ` +
+      `พ่นเพลิงถล่มบอส${shattered ? "ทำลายเกราะเวท " : ""} **-${fmt(baseDmg)} HP!!** ` +
+      `*(🔥 เผา 3 ตา • 💔 เปราะ +20%)* + **🛡️ กางเกราะมังกรป้องกันให้ ${shieldLabel} (-55% ดาเมจ)!!**`
+    );
   }
 
   if (sp.skillType === "dragon_breath") {

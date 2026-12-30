@@ -149,6 +149,7 @@ const SSR_EXCLUSIVE_POOLS = {
     "wand_merlin_bolt",
     "wand_ancient_dragon",
     "wand_death_elder",
+    "egg_emperor_dragon",
   ],
 };
 
@@ -215,7 +216,7 @@ const GACHA_BOXES = {
       { rarity: "ssr", weight: 14 },
       { rarity: "mythic", weight: 4 },
     ],
-    desc: "เฉพาะหีบแสน (Pity 30): 💍 แหวน / 📿 สร้อย / 🪬 กำไล (+Max MP & สกิลติดตัว!) + ☠️ ไม้เอลเดอร์ยมทูต + 🐉 มังกร!",
+    desc: "เฉพาะหีบแสน (Pity 30): 💍 แหวน / 📿 สร้อย / 🪬 กำไล (+Max MP!) + ☠️ ไม้เอลเดอร์ยมทูต + 👑 มังกรจักรพรรดิ!",
   },
 };
 
@@ -388,7 +389,7 @@ function buildGachaRatesView() {
     .setDescription(
       `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n` +
         `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +12 ของเทพเฉพาะหีบแสน!)*`
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +13 ของเทพเฉพาะหีบแสน!)*`
     )
     .addFields(
       { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList(ssrOnlyAll) },
