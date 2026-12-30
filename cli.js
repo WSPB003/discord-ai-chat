@@ -10,7 +10,10 @@ Usage (run inside the Railway Console / Shell where bot.js is running):
   node cli.js addbank <userId> <amount>          Add directly to Gringotts bank vault
   node cli.js remove <userId> <amount>           Remove wallet Galleons
   node cli.js set <userId> <amount>              Set exact wallet Galleons
-  node cli.js bal <userId>                       Check user's wallet, bank & debt
+  node cli.js bal <userId>                       Check user's wallet, bank, debt, level & floor
+  node cli.js setlv <userId> <level>             Set adventurer level (1-999)
+  node cli.js addlv <userId> <amount>            Add adventurer levels
+  node cli.js setfloor <userId> <1-30>           Unlock dungeon floor (1-30)
   node cli.js rollbackgacha [--dry-run] [rate]   Reclaim ALL Gacha items/eggs/rare pets & refund (default 2500 G/pull)
   node cli.js gachaclose                         Lock/close Mystery Box system
   node cli.js gachaopen                          Unlock/open Mystery Box system
@@ -32,6 +35,9 @@ const validActions = new Set([
   "remove",
   "set",
   "bal",
+  "setlv",
+  "addlv",
+  "setfloor",
   "rollbackgacha",
   "gachaclose",
   "gachaopen",
@@ -147,13 +153,24 @@ const req = http.request(
               `   - User ${row.userId}: เปิด ${row.pulls} ครั้ง | คืนรวม +${fmt(row.refund)} G (ยอดใหม่ ${fmt(row.newWallet)} G)${barnNote} | ของ: ${row.itemNames.join(", ") || "-"}${row.petsRemoved.length ? ` | สัตว์: ${row.petsRemoved.join(", ")}` : ""}`
             );
           }
+        } else if (data.action === "setlv" || data.action === "addlv") {
+          console.log(
+            `⭐ [${data.action.toUpperCase()}] User ${data.userId} สำเร็จ!\n` +
+              `   Adventurer Level: Lv.${data.prevLevel} → Lv.${data.level} (Max Floor: ${data.maxFloor})`
+          );
+        } else if (data.action === "setfloor") {
+          console.log(
+            `🏰 [SETFLOOR] User ${data.userId} สำเร็จ!\n` +
+              `   ปลดล็อกดันเจี้ยนถึงชั้น: ${data.maxFloor} (เคลียร์แล้วชั้น ${data.highestCleared} • Lv.${data.level})`
+          );
         } else if (data.action === "bal") {
           console.log(
             `💰 User ${data.userId}:\n` +
               `   Wallet: ${fmt(data.galleons)} G\n` +
               `   Bank:   ${fmt(data.bankBalance)} G\n` +
               `   Debt:   ${fmt(data.debt)} G\n` +
-              `   Total:  ${fmt(data.total)} G`
+              `   Total:  ${fmt(data.total)} G\n` +
+              `   RPG:    Lv.${data.level || 1} | Max Floor: ${data.maxFloor || 1}`
           );
         } else {
           console.log(

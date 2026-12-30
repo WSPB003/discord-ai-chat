@@ -10,6 +10,9 @@ const {
   loadPetStats,
   savePetStats,
   getPetUser,
+  loadRpgStats,
+  saveRpgStats,
+  getRpgUser,
   flushAllCaches,
 } = require("./storage");
 const { addMoney, removeMoney, setMoney } = require("./bank");
@@ -224,6 +227,7 @@ function handleAdminAction(payload) {
   if (action === "bal") {
     const eco = loadEconomy();
     const u = getEconomyUser(eco, userId);
+    const r = getRpgUser(loadRpgStats(), userId);
     return {
       status: 200,
       body: {
@@ -234,6 +238,81 @@ function handleAdminAction(payload) {
         bankBalance: u.bankBalance,
         debt: u.debt,
         total: u.galleons + u.bankBalance,
+        level: r.level,
+        maxFloor: r.maxFloor,
+      },
+    };
+  }
+
+  if (action === "setlv") {
+    if (!Number.isFinite(amount) || amount < 1 || amount > 999) {
+      return { status: 400, body: { ok: false, error: "level must be an integer between 1 and 999" } };
+    }
+    const rpg = loadRpgStats();
+    const r = getRpgUser(rpg, userId);
+    const prevLevel = r.level;
+    r.level = amount;
+    saveRpgStats(rpg);
+    flushAllCaches();
+    console.log(`[Admin CLI] setlv ${prevLevel} -> ${r.level} (${userId})`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "setlv",
+        userId,
+        prevLevel,
+        level: r.level,
+        maxFloor: r.maxFloor,
+      },
+    };
+  }
+
+  if (action === "addlv") {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { status: 400, body: { ok: false, error: "amount must be a positive integer" } };
+    }
+    const rpg = loadRpgStats();
+    const r = getRpgUser(rpg, userId);
+    const prevLevel = r.level;
+    r.level = Math.min(999, r.level + amount);
+    saveRpgStats(rpg);
+    flushAllCaches();
+    console.log(`[Admin CLI] addlv +${amount} (${prevLevel} -> ${r.level}) (${userId})`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "addlv",
+        userId,
+        prevLevel,
+        delta: amount,
+        level: r.level,
+        maxFloor: r.maxFloor,
+      },
+    };
+  }
+
+  if (action === "setfloor") {
+    if (!Number.isFinite(amount) || amount < 1 || amount > 30) {
+      return { status: 400, body: { ok: false, error: "floor must be an integer between 1 and 30" } };
+    }
+    const rpg = loadRpgStats();
+    const r = getRpgUser(rpg, userId);
+    r.maxFloor = amount;
+    r.highestCleared = Math.max(0, amount - 1);
+    saveRpgStats(rpg);
+    flushAllCaches();
+    console.log(`[Admin CLI] setfloor ${r.maxFloor} (cleared ${r.highestCleared}) (${userId})`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "setfloor",
+        userId,
+        maxFloor: r.maxFloor,
+        highestCleared: r.highestCleared,
+        level: r.level,
       },
     };
   }
