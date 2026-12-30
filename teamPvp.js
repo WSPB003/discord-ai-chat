@@ -414,7 +414,7 @@ function formatSharedTeamField(team, currentTurnId) {
     .join("\n");
 
   return (
-    `❤️ **${team.hp}**/${team.maxHp} ${makeBar(team.hp, team.maxHp, "🟩")}\n` +
+    `❤️ **${team.hp}**/${team.maxHp}\n` +
     `💧 **${team.stamina}**/${team.maxStamina} ${makeBar(team.stamina, team.maxStamina, "🟦")}\n` +
     roster
   );

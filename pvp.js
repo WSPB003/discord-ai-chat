@@ -550,14 +550,14 @@ function buildDuelEmbed(duel, lastLog = "เริ่มการประลอ
       {
         name: `${p1Turn}${p1.name}${formatStatuses(p1)}`,
         value:
-          `❤️ **${p1.hp}**/100 ${makeBar(p1.hp, 100, "🟩")}\n` +
+          `❤️ **${p1.hp}**/${p1.maxHp || 100}\n` +
           `💧 **${p1.stamina}**/${p1.maxStamina} ${makeBar(p1.stamina, p1.maxStamina, "🟦")}`,
         inline: true,
       },
       {
         name: `${p2Turn}${p2.name}${formatStatuses(p2)}`,
         value:
-          `❤️ **${p2.hp}**/100 ${makeBar(p2.hp, 100, "🟩")}\n` +
+          `❤️ **${p2.hp}**/${p2.maxHp || 100}\n` +
           `💧 **${p2.stamina}**/${p2.maxStamina} ${makeBar(p2.stamina, p2.maxStamina, "🟦")}`,
         inline: true,
       },
