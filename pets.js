@@ -1068,15 +1068,147 @@ function grantCompanionDungeonXp(userId, floor = 1) {
 }
 
 // ===== ⚔️ สนามชนสัตว์ 1v1 =====
-function getBestAlivePet(userId) {
+function getAlivePets(userId) {
   const pStats = loadPetStats();
   const pUser = getPetUser(pStats, userId);
   syncAllUserPets(pUser);
-  const alive = pUser.pets.filter((p) => !p.dead);
+  return {
+    pUser,
+    alive: pUser.pets.filter((p) => !p.dead),
+  };
+}
+
+function getBestAlivePet(userId, preferredPetId = null) {
+  const { pUser, alive } = getAlivePets(userId);
   if (alive.length === 0) return null;
+  if (preferredPetId) {
+    const exact = alive.find((p) => p.id === preferredPetId);
+    if (exact) return exact;
+  }
   const comp = alive.find((p) => p.id === pUser.activeCompanionId);
   if (comp) return comp;
   return [...alive].sort((a, b) => getPetPower(b) - getPetPower(a))[0];
+}
+
+function buildArenaMenuView(userId, selectedPetId = null) {
+  const { alive } = getAlivePets(userId);
+  const myPet = getBestAlivePet(userId, selectedPetId);
+  if (!myPet) return null;
+
+  const sp = PET_SPECIES[myPet.species];
+  const embed = new EmbedBuilder()
+    .setTitle("⚔️ สนามชนสัตว์วิเศษ 1v1 | Creature Arena")
+    .setDescription(
+      `🐾 **สัตว์ที่เลือกส่งลงสนาม:** **${getPetDisplayName(myPet)}** *(${sp?.rarityLabel || ""} • Lv.${myPet.level} • พลังรบ ${getPetPower(myPet)})*\n` +
+        `✨ **สกิล:** ${sp?.skillName || "-"}\n\n` +
+        (alive.length > 1
+          ? "👇 *เปลี่ยนตัวที่จะส่งออกไปสู้ได้จากเมนูด้านล่าง แล้วเลือกยอดเดิมพันเพื่อท้าเพื่อนได้เลย!*\n"
+          : "") +
+        "*(ผู้ชนะรับเงินเดิมพัน +60 EXP สัตว์ • ผู้แพ้ได้ +25 EXP สัตว์)*"
+    )
+    .setColor(0xe74c3c);
+
+  const components = [];
+  if (alive.length > 1) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId("pets:arena_my_pet")
+          .setPlaceholder("🐾 เลือกสัตว์ที่จะส่งออกไปสู้ในสนามชนสัตว์...")
+          .addOptions(
+            alive.slice(0, 25).map((p) => {
+              const pSp = PET_SPECIES[p.species];
+              return {
+                label: `${p.customName || pSp.name} (Lv.${p.level} • พลัง ${getPetPower(p)})`.slice(0, 100),
+                description: `${pSp.rarityLabel} • สกิล: ${pSp.skillName}`.slice(0, 100),
+                value: p.id,
+                emoji: pSp.emoji,
+                default: p.id === myPet.id,
+              };
+            })
+          )
+      )
+    );
+  }
+
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`pets:arena_bet:200:${myPet.id}`)
+        .setLabel("เดิมพัน 200 G")
+        .setEmoji("⚔️")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId(`pets:arena_bet:500:${myPet.id}`)
+        .setLabel("เดิมพัน 500 G")
+        .setEmoji("🔥")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId(`pets:arena_bet:1000:${myPet.id}`)
+        .setLabel("เดิมพัน 1,000 G")
+        .setEmoji("👑")
+        .setStyle(ButtonStyle.Danger)
+    )
+  );
+
+  return { embeds: [embed], components, files: [] };
+}
+
+function buildArenaChallengePayload(duel, myPet, theirPet, theirAlive = []) {
+  const components = [];
+  if (theirAlive.length > 1) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`pets:arena_target_pet:${duel.id}`)
+          .setPlaceholder("🔵 ผู้รับคำท้าเลือกสัตว์ที่จะส่งออกไปรับมือ...")
+          .addOptions(
+            theirAlive.slice(0, 25).map((p) => {
+              const pSp = PET_SPECIES[p.species];
+              return {
+                label: `${p.customName || pSp.name} (Lv.${p.level} • พลัง ${getPetPower(p)})`.slice(0, 100),
+                description: `${pSp.rarityLabel} • สกิล: ${pSp.skillName}`.slice(0, 100),
+                value: p.id,
+                emoji: pSp.emoji,
+                default: p.id === theirPet.id,
+              };
+            })
+          )
+      )
+    );
+  }
+
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`pets:arena_accept:${duel.id}`)
+        .setLabel(`รับคำท้า! (${fmt(duel.bet)} G)`)
+        .setEmoji("⚔️")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId(`pets:arena_decline:${duel.id}`)
+        .setLabel("ปฏิเสธ")
+        .setEmoji("❌")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return {
+    content: `<@${duel.targetId}> มีคนท้าชนสัตว์เลี้ยง!!`,
+    embeds: [
+      new EmbedBuilder()
+        .setTitle(`⚔️ ท้าประลองสนามชนสัตว์ 1v1! (เดิมพัน ${fmt(duel.bet)} G)`)
+        .setDescription(
+          `🔴 **ผู้ท้าชิง:** <@${duel.challengerId}> ส่ง **${getPetDisplayName(myPet)}** *(Lv.${myPet.level} • พลัง ${getPetPower(myPet)})*\n` +
+            `🔵 **ผู้รับคำท้า:** <@${duel.targetId}> ส่ง **${getPetDisplayName(theirPet)}** *(Lv.${theirPet.level} • พลัง ${getPetPower(theirPet)})*` +
+            (theirAlive.length > 1 ? " *(เปลี่ยนตัวได้จากเมนูด้านล่าง!)*" : "") +
+            `\n\n💰 ผู้ชนะรับ **+${fmt(duel.bet)} G** + **+60 EXP สัตว์** | ผู้แพ้เสีย **-${fmt(duel.bet)} G** + **+25 EXP สัตว์**\n` +
+            `⏱️ *กดรับคำท้าภายใน 60 วินาที*`
+        )
+        .setColor(0xe67e22),
+    ],
+    components,
+  };
 }
 
 function simulatePetArena(petA, ownerA, petB, ownerB) {
@@ -1237,7 +1369,9 @@ async function handlePetInteraction(interaction) {
 
   // ===== UserSelectMenu: เลือกคู่แข่งชนสัตว์ 1v1 =====
   if (interaction.isUserSelectMenu() && interaction.customId.startsWith("pets:arena_pick:")) {
-    const bet = parseInt(interaction.customId.split(":")[2], 10) || 200;
+    const pickParts = interaction.customId.split(":");
+    const bet = parseInt(pickParts[2], 10) || 200;
+    const chosenPetId = pickParts[3] || null;
     const targetUser = interaction.users.first();
     if (!targetUser || targetUser.bot || targetUser.id === userId) {
       await interaction.update({
@@ -1248,7 +1382,8 @@ async function handlePetInteraction(interaction) {
       return true;
     }
 
-    const myPet = getBestAlivePet(userId);
+    const myPet = getBestAlivePet(userId, chosenPetId);
+    const { alive: theirAlive } = getAlivePets(targetUser.id);
     const theirPet = getBestAlivePet(targetUser.id);
     if (!myPet) {
       await interaction.update({ content: "❌ คุณยังไม่มีสัตว์เลี้ยงที่ยังมีชีวิตอยู่เลย!", embeds: [], components: [] });
@@ -1271,39 +1406,27 @@ async function handlePetInteraction(interaction) {
 
     const duelId = `${Date.now()}_${arenaSeq++}`;
     await interaction.update({
-      content: `⚔️ ส่งคำท้าชนสัตว์เดิมพัน **${fmt(bet)} G** ไปหา <@${targetUser.id}> ในห้องแล้ว!`,
+      content: `⚔️ ส่ง **${getPetDisplayName(myPet)}** ท้าชนสัตว์เดิมพัน **${fmt(bet)} G** ไปหา <@${targetUser.id}> ในห้องแล้ว!`,
       embeds: [],
       components: [],
     });
 
-    const sent = await interaction.channel?.send({
-      content: `<@${targetUser.id}> มีคนท้าชนสัตว์เลี้ยง!!`,
-      embeds: [
-        new EmbedBuilder()
-          .setTitle(`⚔️ ท้าประลองสนามชนสัตว์ 1v1! (เดิมพัน ${fmt(bet)} G)`)
-          .setDescription(
-            `🔴 **ผู้ท้าชิง:** <@${userId}> ส่ง **${getPetDisplayName(myPet)}** *(Lv.${myPet.level} • พลัง ${getPetPower(myPet)})*\n` +
-              `🔵 **ผู้รับคำท้า:** <@${targetUser.id}> ส่ง **${getPetDisplayName(theirPet)}** *(Lv.${theirPet.level} • พลัง ${getPetPower(theirPet)})*\n\n` +
-              `💰 ผู้ชนะรับ **+${fmt(bet)} G** + **+60 EXP สัตว์** | ผู้แพ้เสีย **-${fmt(bet)} G** + **+25 EXP สัตว์**\n` +
-              `⏱️ *กดรับคำท้าภายใน 60 วินาที*`
-          )
-          .setColor(0xe67e22),
-      ],
-      components: [
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(`pets:arena_accept:${duelId}`)
-            .setLabel(`รับคำท้า! (${fmt(bet)} G)`)
-            .setEmoji("⚔️")
-            .setStyle(ButtonStyle.Danger),
-          new ButtonBuilder()
-            .setCustomId(`pets:arena_decline:${duelId}`)
-            .setLabel("ปฏิเสธ")
-            .setEmoji("❌")
-            .setStyle(ButtonStyle.Secondary)
-        ),
-      ],
-    });
+    const duelObj = {
+      id: duelId,
+      challengerId: userId,
+      challengerName: displayName,
+      challengerPetId: myPet.id,
+      targetId: targetUser.id,
+      targetPetId: theirPet.id,
+      bet,
+      message: null,
+      channelId: interaction.channelId,
+      timer: null,
+    };
+
+    const sent = await interaction.channel?.send(
+      buildArenaChallengePayload(duelObj, myPet, theirPet, theirAlive)
+    );
 
     if (sent) {
       const timer = setTimeout(() => {
@@ -1315,16 +1438,10 @@ async function handlePetInteraction(interaction) {
       }, ARENA_CHALLENGE_TTL_MS);
       timer.unref?.();
 
-      pendingArenaDuels.set(duelId, {
-        id: duelId,
-        challengerId: userId,
-        challengerName: displayName,
-        targetId: targetUser.id,
-        bet,
-        message: sent,
-        channelId: sent.channelId,
-        timer,
-      });
+      duelObj.message = sent;
+      duelObj.channelId = sent.channelId;
+      duelObj.timer = timer;
+      pendingArenaDuels.set(duelId, duelObj);
     }
     return true;
   }
@@ -1438,6 +1555,45 @@ async function handlePetInteraction(interaction) {
         attachments: [],
         ...buildMyBarnView(userId, displayName, petId),
       });
+      return true;
+    }
+
+    // 3) ผู้ท้าชิงเลือกสัตว์ที่จะส่งลงสนามชนสัตว์ 1v1
+    if (interaction.customId === "pets:arena_my_pet") {
+      const petId = interaction.values[0];
+      const view = buildArenaMenuView(userId, petId);
+      if (!view) {
+        await interaction.update({ content: "❌ ไม่พบสัตว์เลี้ยงที่พร้อมสู้แล้ว", embeds: [], components: [] });
+        return true;
+      }
+      await interaction.update(view);
+      return true;
+    }
+
+    // 4) ผู้รับคำท้าเลือกสัตว์ที่จะส่งออกไปรับมือในสนามชนสัตว์ 1v1
+    if (interaction.customId.startsWith("pets:arena_target_pet:")) {
+      const duelId = interaction.customId.split(":")[2];
+      const duel = pendingArenaDuels.get(duelId);
+      if (!duel) {
+        await interaction.reply({ content: "⌛ คำท้านี้หมดเวลาไปแล้วเพื่อน", flags: MessageFlags.Ephemeral });
+        return true;
+      }
+      if (userId !== duel.targetId) {
+        await interaction.reply({ content: "❌ เฉพาะผู้รับคำท้าเท่านั้นที่เลือกสัตว์ฝั่งตัวเองได้นะเพื่อน", flags: MessageFlags.Ephemeral });
+        return true;
+      }
+      const chosenId = interaction.values[0];
+      const { alive: theirAlive } = getAlivePets(duel.targetId);
+      const theirPet = theirAlive.find((p) => p.id === chosenId);
+      const myPet = getBestAlivePet(duel.challengerId, duel.challengerPetId);
+      if (!theirPet || !myPet) {
+        await interaction.reply({ content: "❌ สัตว์ตัวนี้ไม่พร้อมสู้แล้วเพื่อน", flags: MessageFlags.Ephemeral });
+        return true;
+      }
+      duel.targetPetId = theirPet.id;
+      await interaction.update(
+        buildArenaChallengePayload(duel, myPet, theirPet, theirAlive)
+      );
       return true;
     }
 
@@ -1729,10 +1885,10 @@ async function handlePetInteraction(interaction) {
     return true;
   }
 
-  // สนามชนสัตว์ 1v1: เลือกยอดเดิมพัน
+  // สนามชนสัตว์ 1v1: เลือกสัตว์ที่จะส่งสู้ + เลือกยอดเดิมพัน
   if (action === "arena_menu") {
-    const myPet = getBestAlivePet(userId);
-    if (!myPet) {
+    const view = buildArenaMenuView(userId);
+    if (!view) {
       await respond(
         buildMyBarnView(
           userId,
@@ -1743,49 +1899,32 @@ async function handlePetInteraction(interaction) {
       );
       return true;
     }
-
-    const embed = new EmbedBuilder()
-      .setTitle("⚔️ สนามชนสัตว์วิเศษ 1v1 | Creature Arena")
-      .setDescription(
-        `🐾 **สัตว์ของคุณที่จะลงสนาม:** **${getPetDisplayName(myPet)}** *(Lv.${myPet.level} • พลังรบ ${getPetPower(myPet)})*\n\n` +
-          "เลือกยอดเดิมพันด้านล่างเพื่อท้าเพื่อนประลองสัตว์เลี้ยง! *(ผู้ชนะรับเงินเดิมพัน +60 EXP สัตว์ • ผู้แพ้ได้ +25 EXP สัตว์)*"
-      )
-      .setColor(0xe74c3c);
-
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("pets:arena_bet:200")
-        .setLabel("เดิมพัน 200 G")
-        .setEmoji("⚔️")
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId("pets:arena_bet:500")
-        .setLabel("เดิมพัน 500 G")
-        .setEmoji("🔥")
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId("pets:arena_bet:1000")
-        .setLabel("เดิมพัน 1,000 G")
-        .setEmoji("👑")
-        .setStyle(ButtonStyle.Danger)
-    );
-    await respond({ embeds: [embed], components: [row], files: [] });
+    await respond(view);
     return true;
   }
 
   if (action === "arena_bet") {
     const bet = parseInt(parts[2], 10) || 200;
+    const chosenPetId = parts[3] || "";
+    const myPet = getBestAlivePet(userId, chosenPetId);
+    if (!myPet) {
+      await interaction.update({ content: "❌ ไม่พบสัตว์เลี้ยงที่พร้อมลงสนามแล้วเพื่อน!", embeds: [], components: [] });
+      return true;
+    }
     await interaction.update({
       embeds: [
         new EmbedBuilder()
           .setTitle(`⚔️ เลือกเพื่อนที่จะท้าชนสัตว์ (เดิมพัน ${fmt(bet)} G)`)
-          .setDescription("เลือกคู่แข่งจากรายชื่อด้านล่างได้เลย!")
+          .setDescription(
+            `🐾 **สัตว์ที่คุณส่งลงสนาม:** **${getPetDisplayName(myPet)}** *(Lv.${myPet.level} • พลัง ${getPetPower(myPet)})*\n` +
+              "เลือกคู่แข่งจากรายชื่อด้านล่างได้เลย!"
+          )
           .setColor(0xe67e22),
       ],
       components: [
         new ActionRowBuilder().addComponents(
           new UserSelectMenuBuilder()
-            .setCustomId(`pets:arena_pick:${bet}`)
+            .setCustomId(`pets:arena_pick:${bet}:${myPet.id}`)
             .setPlaceholder("เลือกเพื่อนที่จะท้าชนสัตว์...")
         ),
       ],
@@ -1853,12 +1992,16 @@ async function handlePetInteraction(interaction) {
     syncAllUserPets(uA);
     syncAllUserPets(uB);
 
-    const pickAlive = (u) => {
+    const pickAlive = (u, preferredId) => {
       const alive = u.pets.filter((p) => !p.dead);
+      if (preferredId) {
+        const exact = alive.find((p) => p.id === preferredId);
+        if (exact) return exact;
+      }
       return alive.find((p) => p.id === u.activeCompanionId) || alive.sort((a, b) => getPetPower(b) - getPetPower(a))[0];
     };
-    const petA = pickAlive(uA);
-    const petB = pickAlive(uB);
+    const petA = pickAlive(uA, duel.challengerPetId);
+    const petB = pickAlive(uB, duel.targetPetId);
     if (!petA || !petB) {
       await interaction.update({ content: "❌ สัตว์เลี้ยงของฝ่ายใดฝ่ายหนึ่งไม่พร้อมสู้แล้ว", embeds: [], components: [] });
       return true;
