@@ -15,7 +15,7 @@ const ASSETS_DIR = path.join(__dirname, "assets");
 const GACHA_BANNER_FILE = path.join(ASSETS_DIR, "gacha-banner.png");
 const GACHA_BANNER_NAME = "gacha-banner.png";
 
-const SSR_PITY_LIMIT = 10;
+const SSR_PITY_LIMIT = 30;
 const activeOpenLocks = new Set(); // userId -> prevent double-click while animating
 let onGachaPublicEvent = null;
 
@@ -126,7 +126,7 @@ const GACHA_BOXES = {
       { rarity: "ssr", weight: 27 },
       { rarity: "mythic", weight: 8 },
     ],
-    desc: "ระดับตำนาน! การันตี SSR/Mythic ครบ 10 ครั้ง • ลุ้น 💫 ไม้ดาราจักร • 👑 เกราะฮอกวอตส์ • 🐉 มังกร/ฟีนิกซ์!",
+    desc: "ระดับตำนาน! การันตี SSR/Mythic ครบ 30 ครั้ง • ลุ้น 💫 ไม้ดาราจักร • 👑 เกราะฮอกวอตส์ • 🐉 มังกร/ฟีนิกซ์!",
   },
 };
 
@@ -291,7 +291,7 @@ function buildGachaRatesView() {
     .setDescription(
       "• 📦 **กล่องนักเรียน (`250 G`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n" +
         "• 🔮 **กล่องพ่อมดชั้นสูง (`800 G`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n" +
-        "• 👑 **หีบต้องห้าม SSR (`5,000 G`):** 🔵 25% | 🟣 40% | 🌟 27% | 👑 8% *(การันตี 🌟/👑 ทุก 10 ครั้ง!)*"
+        "• 👑 **หีบต้องห้าม SSR (`5,000 G`):** 🔵 25% | 🟣 40% | 🌟 27% | 👑 8% *(การันตี 🌟/👑 ทุก 30 ครั้ง!)*"
     )
     .addFields(
       { name: "👑 MYTHIC", value: fmtPool("mythic") },
@@ -434,7 +434,9 @@ async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
         await sleep(850);
       }
 
-      const pityTag = res.wasPity ? "\n🎯 **การันตี Pity ครบ 10 ครั้งทำงาน!!**" : "";
+      const pityTag = res.wasPity
+        ? `\n🎯 **การันตี Pity ครบ ${SSR_PITY_LIMIT} ครั้งทำงาน!!**`
+        : "";
       const dupTag =
         res.hadBefore && (res.item.type === "wand" || res.item.type === "armor")
           ? "\n*(ได้ซ้ำ — เก็บไว้ส่งให้เพื่อนหรือขายคืน 50% ในคลังได้!)*"
