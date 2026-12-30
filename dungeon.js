@@ -2027,11 +2027,17 @@ function buildPartyBattlePayload(party, logText = "") {
 
   const memberLines = party.fighters.map((f, idx) => {
     const dead = f.hp <= 0;
-    const ptr = idx === party.turnIndex && !dead ? "▶ " : "";
+    const isTurn = idx === party.turnIndex && !dead;
     const statusTag = dead
       ? "💀 *(หมดสติ)*"
       : `${formatFighterBuffs(f)} ❤️ **${f.hp}/${f.maxHp}** | 💧 **${f.mp} MP**`;
-    return `${ptr}<@${f.id}> *(Lv.${f.level})* — ${statusTag}`;
+    if (isTurn) {
+      return `🔥 **▶ [ตาตอนนี้!]** <@${f.id}> *(Lv.${f.level})* — ${statusTag}`;
+    }
+    if (dead) {
+      return `💀 ~~<@${f.id}>~~ *(หมดสติ)*`;
+    }
+    return `▫️ <@${f.id}> *(Lv.${f.level})* — ${statusTag}`;
   });
 
   const bossTitleTag = spec.isAbyssBoss
@@ -2046,13 +2052,19 @@ function buildPartyBattlePayload(party, logText = "") {
       `${headerLog}` +
         `**${spec.enemyName}**${formatBossDebuffs(party)}\n` +
         `❤️ **${fmt(party.bossHp)}/${fmt(party.bossMaxHp)}** ${makeHpBar(party.bossHp, party.bossMaxHp, 8, "🟥")}\n\n` +
-        `👉 **คิวตอนนี้:** <@${cur.id}> *(มีเวลาเลือก **15 วิ** หมดเวลายิงคาถาให้อัตโนมัติ)*\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
+        `## 🎯 ตาของ: <@${cur.id}> ⏳ (15 วิ!)\n` +
+        `> **กดเลือกสกิล / ไอเทมที่ปุ่มด้านล่างเลย!**\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
         `${memberLines.join("\n")}`
     )
-    .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6);
+    .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6)
+    .setFooter({
+      text: `🎯 คิวตอนนี้: ${cur.name || "ผู้เล่น"} • เทิร์นที่ ${party.turn} • หมดเวลา 15 วิ ยิงคาถาให้อัตโนมัติ`,
+    });
 
   return {
-    content: `👉 ตาของ <@${cur.id}> เลือกท่าโจมตีด้านล่าง!`,
+    content: `# 🎯 ตาของ <@${cur.id}> !!\n⏳ *เลือกท่าโจมตีด้านล่างภายใน 15 วินาที*`,
     embeds: [embed],
     components: buildCombatButtons(cur, "dungeon:pact", party.id, party.fighters),
   };
