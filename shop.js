@@ -417,10 +417,9 @@ const SHOP_ITEMS = {
     name: "💎 อัญมณีตีบวกติด 100% [Epic]",
     type: "active",
     shopHidden: true,
-    wizardBoxOnly: true,
     rarity: "epic",
     price: 8000,
-    desc: "เฉพาะกล่องพ่อมด (30k): กดใช้บัฟ ตีบวกไม้ครั้งถัดไปติด 100% ไม่แตกแน่นอน!",
+    desc: "กดใช้บัฟ: ตีบวกไม้ครั้งถัดไปติด 100% ไม่แตกแน่นอน! (ออกได้ทั้ง 3 กล่อง)",
   },
   pierce_rune: {
     name: "🗡️ รูนเจาะเกราะสมบูรณ์ [Epic]",

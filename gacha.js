@@ -91,6 +91,7 @@ const LOOT_POOLS = {
   epic: [
     "coma_cure",
     "dragon_blood",
+    "upgrade_stone_100",
     "pierce_rune",
     "anti_heal_vial",
     "gold_pouch_l",
@@ -119,7 +120,6 @@ const LOOT_POOLS = {
 // ===== ของ Exclusive เฉพาะกล่องพ่อมดชั้นสูง (30,000 G — ระดับกลาง!) =====
 const WIZARD_EXCLUSIVE_POOLS = {
   epic: [
-    "upgrade_stone_100", // 💎 อัญมณีตีบวกติด 100% เฉพาะกล่องกลางเท่านั้น!
     "ring_ravenclaw", // 💍 +25 Max MP
     "neck_time", // 📿 +30 Max MP + ฟื้น +6 MP/ตา
     "brace_dragon", // 🪬 +25 Max MP + ตีแรง +12%
@@ -192,7 +192,7 @@ const GACHA_BOXES = {
       { rarity: "ssr", weight: 7.5 },
       { rarity: "mythic", weight: 1.5 },
     ],
-    desc: "เฉพาะกล่องกลาง: 💎 อัญมณีตีบวกติด 100% + 💍📿🪬 เครื่องประดับ +MP (Epic) + 🗡️ เจาะเกราะ / 🩸 ตัดดูดเลือด / 💥 ตีแรง!",
+    desc: "คุ้มสุด! ลุ้น 💍📿🪬 เครื่องประดับ +MP (Epic) + 💎 อัญมณีตีบวก 100% + 🗡️ เจาะเกราะ / 🩸 ตัดดูดเลือด + สัตว์หายาก!",
   },
   ssr_box: {
     key: "ssr_box",
@@ -317,7 +317,7 @@ function buildGachaMenuView(userId, notice = "") {
         `• 💍📿🪬 **9 เครื่องประดับถาวร (เฉพาะหีบแสน!):** เพิ่ม \`+Max MP\`, ฟื้น MP, เจาะเกราะ 100%, ตัดดูดเลือด -85%, ตีแรง +40%!\n` +
         `• 🪄 **8 ไม้กายสิทธิ์ลิมิเต็ด** *(ท็อปสุด ☠️ ไม้เอลเดอร์แห่งยมทูต +42 ดาเมจ +35% เจาะเกราะ + ดูดเลือด!)*\n` +
         `• 🛡️ **6 ชุดเกราะเวทมนตร์** *(+15 ถึง +80 Max HP • +Max MP • ลดดาเมจ -15%!)*\n` +
-        `• 💎 **อัญมณีตีบวกติด 100% (เฉพาะกล่องกลาง 30k!)** • 🗡️ **รูนเจาะเกราะ** • 🩸 **ขวดตัดดูดเลือด** • 💥 **น้ำยาตีแรง +45%!**\n` +
+        `• 💎 **อัญมณีตีบวกติด 100% (ออกได้ทั้ง 3 กล่อง!)** • 🗡️ **รูนเจาะเกราะ** • 🩸 **ขวดตัดดูดเลือด** • 💥 **น้ำยาตีแรง +45%!**\n` +
         `• 🥚 **ไข่สัตว์หายาก 4 ชนิด & ไข่สัตว์ในตำนาน 3 ชนิด** *(ฟีนิกซ์ / บาซิลิสก์ / มังกร!)*`
     )
     .setColor(0x9b59b6);
@@ -385,7 +385,7 @@ function buildGachaRatesView() {
     )
     .addFields(
       { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList([...SSR_EXCLUSIVE_POOLS.mythic, ...SSR_EXCLUSIVE_POOLS.ssr]) },
-      { name: "🔮 กล่องพ่อมด 30k (+💎เฉพาะกล่องกลาง & เครื่องประดับ +MP Epic)", value: fmtList(WIZARD_EXCLUSIVE_POOLS.epic) },
+      { name: "🔮 เครื่องประดับ +MP Epic (กล่องพ่อมด 30k & หีบ SSR 100k)", value: fmtList(WIZARD_EXCLUSIVE_POOLS.epic) },
       { name: "👑 MYTHIC (ตู้หลัก)", value: fmtList(LOOT_POOLS.mythic) },
       { name: "🌟 SSR (ตู้หลัก)", value: fmtList(LOOT_POOLS.ssr) },
       { name: "🟣 EPIC (ตู้หลัก)", value: fmtList(LOOT_POOLS.epic) },
