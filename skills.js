@@ -207,13 +207,14 @@ const SKILLS = {
     category: "ทำลายล้าง",
     tier: "master",
     prereq: "meteor_hex",
+    dungeonOnly: true,
     price: 6500,
     mpCost: 100,
     cooldown: 2,
     style: ButtonStyle.Danger,
-    desc: "มหาเวทสายฟ้า! ดาเมจ ×4.2 + เจาะเกราะบอส 100% + คริ +25%! (ใช้ 100 MP • CD 2)",
-    pvpCost: 65,
-    pvpDesc: "52–66 ดาเมจเจาะเกราะ 100% + คริ +25%!",
+    desc: "มหาเวทสายฟ้า! ดาเมจ ×4.2 + เจาะเกราะบอส 100% + คริ +25%! (100 MP • CD 2 • เฉพาะดันเจี้ยน)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น (ห้ามใช้ใน PvP)",
   },
 
   // ===== ❄️ สายคุมเกม / ดีบัฟ (6 ขั้น) =====
@@ -321,13 +322,14 @@ const SKILLS = {
     category: "คุมเกม",
     tier: "master",
     prereq: "time_freeze",
+    dungeonOnly: true,
     price: 6000,
     mpCost: 90,
     cooldown: 2,
     style: ButtonStyle.Primary,
-    desc: "ดาเมจ ×2.2 + ปิดผนึกสกิลบอส 100% ในตาบอส (ห้ามใช้สกิลใดๆ เลย + อ่อนแรง -30%! • CD 2)",
-    pvpCost: 55,
-    pvpDesc: "28–36 ดาเมจ + อ่อนแรง 2 เทิร์น + สูบแรงอีกฝ่าย -25!",
+    desc: "ดาเมจ ×2.2 + ปิดผนึกสกิลบอส 100% ในตาบอส (ห้ามใช้สกิลใดๆ เลย! • CD 2 • เฉพาะดันเจี้ยน)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น (ห้ามใช้ใน PvP)",
   },
   chrono_lock: {
     key: "chrono_lock",
@@ -337,13 +339,14 @@ const SKILLS = {
     category: "คุมเกม",
     tier: "master",
     prereq: "silencio_maxima",
+    dungeonOnly: true,
     price: 8000,
     mpCost: 110,
     cooldown: 3,
     style: ButtonStyle.Primary,
-    desc: "ดาเมจ ×2.6 + หยุดบอสสมบูรณ์ 100% ข้ามตาบอสทันที! (กันสแปมซ้ำ 1 เทิร์น • ใช้ 110 MP • CD 3)",
-    pvpCost: 65,
-    pvpDesc: "32–42 ดาเมจ + แช่แข็งอีกฝ่ายข้ามเทิร์น 100%!",
+    desc: "ดาเมจ ×2.6 + หยุดบอสสมบูรณ์ 100% ข้ามตาบอสทันที! (กันสแปมซ้ำ 1 ตา • 110 MP • เฉพาะดันเจี้ยน)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น (ห้ามใช้ใน PvP)",
   },
 
   // ===== 💚 สายซัพพอร์ต / ฮีล / บัฟ (6 ขั้น) =====
@@ -470,13 +473,14 @@ const SKILLS = {
     category: "ซัพพอร์ต",
     tier: "master",
     prereq: "phoenix_song",
+    dungeonOnly: true,
     price: 7000,
     mpCost: 95,
     cooldown: 2,
     style: ButtonStyle.Success,
-    desc: "ระเบิดเพลิง ×3.4 + เผา 3 ตา + ฮีลทั้งตี้ +30% HP + กางเกราะหมู่ -55%! (95 MP • CD 2)",
-    pvpCost: 60,
-    pvpDesc: "36–46 ดาเมจ + เผา 2 เทิร์น + ฮีล +30 HP + กางเกราะ!",
+    desc: "ระเบิดเพลิง ×3.4 + เผา 3 ตา + ฮีลทั้งตี้ +30% HP + กางเกราะหมู่! (95 MP • CD 2 • เฉพาะดันเจี้ยน)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น (ห้ามใช้ใน PvP)",
   },
 
   // ===== 💀 สายศาสตร์มืด (6 ขั้น) =====
@@ -587,14 +591,15 @@ const SKILLS = {
     category: "ศาสตร์มืด",
     tier: "master",
     prereq: "avada_mastery",
+    dungeonOnly: true,
     darkBacklash: true,
     price: 8500,
     mpCost: 120,
     cooldown: 2,
     style: ButtonStyle.Danger,
-    desc: "มหาคำสาปต้องห้าม! ดาเมจ ×4.8 เจาะเกราะ 100% + ตัดดูดเลือดบอส -80% (2 ตา) + ดูดเลือดคืน 35%! (120 MP • CD 2)",
-    pvpCost: 70,
-    pvpDesc: "56–70 ดาเมจเจาะเกราะ 100% + ดูดเลือดคืน 35%!",
+    desc: "มหาคำสาป! ดาเมจ ×4.8 เจาะเกราะ 100% + ตัดดูดเลือดบอส -80% + ดูดเลือด 35%! (120 MP • CD 2 • เฉพาะดันเจี้ยน)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น (ห้ามใช้ใน PvP)",
   },
 };
 
@@ -834,9 +839,11 @@ function getUserSkillSetup(userId) {
   const dungeonLoadout = u.dungeonLoadout
     .filter((k) => learned.includes(k))
     .slice(0, MAX_DUNGEON_SLOTS);
-  const pvpSignature = learned.includes(u.pvpSignature)
-    ? u.pvpSignature
-    : learned[0] || "slash";
+  const pvpAllowedLearned = learned.filter((k) => !SKILLS[k]?.dungeonOnly);
+  const pvpSignature =
+    learned.includes(u.pvpSignature) && !SKILLS[u.pvpSignature]?.dungeonOnly
+      ? u.pvpSignature
+      : pvpAllowedLearned[0] || "slash";
 
   return {
     level: u.level,
@@ -1327,7 +1334,9 @@ function buildEquipPvpView(userId, notice = "", page = 0) {
   const cur = SKILLS[setup.pvpSignature];
   const header = notice ? `${notice}\n\n` : "";
 
-  const sorted = sortSkillsHighFirst(setup.learned);
+  const sorted = sortSkillsHighFirst(
+    setup.learned.filter((k) => !SKILLS[k]?.dungeonOnly)
+  );
   const pageSize = 25;
   const maxPage = Math.max(0, Math.ceil(sorted.length / pageSize) - 1);
   const safePage = Math.max(0, Math.min(maxPage, page));
@@ -1473,6 +1482,15 @@ async function handleSkillInteraction(interaction) {
       if (!SKILLS[chosen] || !u.learnedSkills.includes(chosen)) {
         await interaction.update(
           buildEquipPvpView(userId, "❌ ยังไม่ได้เรียนสกิลนี้เพื่อน")
+        );
+        return true;
+      }
+      if (SKILLS[chosen].dungeonOnly) {
+        await interaction.update(
+          buildEquipPvpView(
+            userId,
+            `⛔ มหาคาถา **${SKILLS[chosen].name}** ใช้ได้เฉพาะลง **#ดันเจี้ยน** เท่านั้น (ห้ามใช้ใน PvP เพื่อความสมดุล!)`
+          )
         );
         return true;
       }

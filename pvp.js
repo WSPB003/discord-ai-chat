@@ -736,7 +736,7 @@ function buildDuelComponents(player, duelId) {
 // ===== เอฟเฟกต์สกิลประจำตัว PvP (ใช้ร่วมกันทั้ง 1v1 และแข่งทีม) =====
 function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
   const sig = SKILLS[skillKey];
-  if (!sig) return;
+  if (!sig || sig.dungeonOnly) return;
 
   const actorTag = getActorTag(attacker);
   const targetTag = getTargetTag(defender);
