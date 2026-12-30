@@ -42,7 +42,7 @@ const { getJailStatus } = require("./jail");
 const { getHospitalStatus, sendToHospital } = require("./hospital");
 
 const MAX_FLOOR = 30;
-const PARTY_MAX_PLAYERS = 4;
+const PARTY_MIN_PLAYERS = 2; // ลงตี้ได้ตั้งแต่ 2 คนขึ้นไป ไม่จำกัดจำนวนคน!
 const PARTY_LOBBY_TTL_MS = 2 * 60 * 1000;
 const PARTY_TURN_TIMEOUT_MS = 15 * 1000;
 const SOLO_TTL_MS = 10 * 60 * 1000;
@@ -509,7 +509,7 @@ function buildDungeonPanelPayload() {
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("dungeon:party:pick")
-      .setLabel("เปิดตี้ลงดัน (2–4 คน)")
+      .setLabel("เปิดตี้ลงดัน (ไม่จำกัดคน)")
       .setEmoji("👥")
       .setStyle(ButtonStyle.Success)
   );
@@ -668,7 +668,7 @@ function buildFloorPickerPayload(userId, mode, zoneIdx) {
         .setTitle(`${zone.emoji} ${zone.name} — เลือกชั้นที่จะลง`)
         .setDescription(
           mode === "party"
-            ? "เลือกชั้นเพื่อเปิด **Lobby ชวนเพื่อน 2–4 คน** ในห้อง `#ดันเจี้ยน`!"
+            ? "เลือกชั้นเพื่อเปิด **Lobby ชวนเพื่อน (2 คนขึ้นไป ไม่จำกัดจำนวน!)** ในห้อง `#ดันเจี้ยน`!"
             : "เลือกชั้นเพื่อ **ลุยเดี่ยว** ทันที!"
         )
         .setColor(0x9b59b6),
@@ -2008,8 +2008,13 @@ async function startSoloDungeon(interaction, floor, { isUpdate = false } = {}) {
 }
 
 // =========================================================
-// โหมด 2: เปิดตี้ปาร์ตี้ลงดันเจี้ยน (Co-op Lobby 2-4 คน ในห้อง #ดันเจี้ยน)
+// โหมด 2: เปิดตี้ปาร์ตี้ลงดันเจี้ยน (Co-op Lobby 2 คนขึ้นไป ไม่จำกัดคน ในห้อง #ดันเจี้ยน)
 // =========================================================
+function clampEmbedDesc(text, maxLen = 3950) {
+  if (!text || text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 30)}\n*...และสมาชิกคนอื่นๆ ในตี้*`;
+}
+
 function buildPartyLobbyPayload(party) {
   const spec = party.spec;
   const lines = party.members.map(
@@ -2022,13 +2027,15 @@ function buildPartyLobbyPayload(party) {
 
   const embed = new EmbedBuilder()
     .setTitle(
-      `👥 เปิดตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isAbyssBoss ? " [🌌 บอสอเวจี!!]" : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`} (${party.members.length}/${PARTY_MAX_PLAYERS} คน)`
+      `👥 เปิดตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isAbyssBoss ? " [🌌 บอสอเวจี!!]" : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`} (${party.members.length} คน • ไม่จำกัด)`
     )
     .setDescription(
-      `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isAbyssBoss ? "\n🌌 **บอสอเวจีชั้น 25+:** ดูดเลือด • เกราะเวท & เกราะสะท้อน 30% • สกิลตำนาน • 🧠 บังคับจิตใจตีกันเอง • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง (20% HP)!**" : spec.isNightmare ? "\n💀 **โหมดนรกชั้น 20+:** เลือด & ดาเมจ ×2 • สกิลตีหมู่ AoE 4 ท่า + คลั่ง • รางวัลเงิน ×2 / EXP ×1.8!" : ""}\n` +
-        `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**\n\n` +
-        `⚔️ **สมาชิกในตี้:**\n${lines.join("\n")}\n\n` +
-        "⏱️ *รอเพื่อนเข้าร่วมแล้วให้หัวตี้กด **🚀 บุกดันเจี้ยน!** (หมดอายุใน 2 นาที)*"
+      clampEmbedDesc(
+        `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isAbyssBoss ? "\n🌌 **บอสอเวจีชั้น 25+:** ดูดเลือด • เกราะเวท & เกราะสะท้อน 30% • สกิลตำนาน • 🧠 บังคับจิตใจตีกันเอง • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง (20% HP)!**" : spec.isNightmare ? "\n💀 **โหมดนรกชั้น 20+:** เลือด & ดาเมจ ×2 • สกิลตีหมู่ AoE 4 ท่า + คลั่ง • รางวัลเงิน ×2 / EXP ×1.8!" : ""}\n` +
+          `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**\n\n` +
+          `⚔️ **สมาชิกในตี้ (${party.members.length} คน):**\n${lines.join("\n")}\n\n` +
+          "⏱️ *รอเพื่อนเข้าร่วม (กี่คนก็ได้!) แล้วให้หัวตี้กด **🚀 บุกดันเจี้ยน!** (หมดอายุใน 2 นาที)*"
+      )
     )
     .setColor(0x2ecc71);
 
@@ -2037,14 +2044,13 @@ function buildPartyLobbyPayload(party) {
       .setCustomId(`dungeon:p:join:${party.id}`)
       .setLabel(`เข้าร่วมตี้ (⚡${spec.staminaCost})`)
       .setEmoji("⚔️")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(party.members.length >= PARTY_MAX_PLAYERS),
+      .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId(`dungeon:p:start:${party.id}`)
       .setLabel("บุกดันเจี้ยน!")
       .setEmoji("🚀")
       .setStyle(ButtonStyle.Danger)
-      .setDisabled(party.members.length < 2),
+      .setDisabled(party.members.length < PARTY_MIN_PLAYERS),
     new ButtonBuilder()
       .setCustomId(`dungeon:p:leave:${party.id}`)
       .setLabel("ออกจากตี้")
@@ -2087,20 +2093,22 @@ function buildPartyBattlePayload(party, logText = "") {
     : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`;
 
   const embed = new EmbedBuilder()
-    .setTitle(`👥 ตี้ลงดันเจี้ยน ชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${party.turn}`)
+    .setTitle(`👥 ตี้ลงดันเจี้ยน (${party.fighters.length} คน) ชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${party.turn}`)
     .setDescription(
-      `${headerLog}` +
-        `**${spec.enemyName}**${formatBossDebuffs(party)}\n` +
-        `❤️ **${fmt(party.bossHp)}/${fmt(party.bossMaxHp)}** ${makeHpBar(party.bossHp, party.bossMaxHp, 8, "🟥")}\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `## 🎯 ตาของ: <@${cur.id}> ⏳ (15 วิ!)\n` +
-        `> **กดเลือกสกิล / ไอเทมที่ปุ่มด้านล่างเลย!**\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `${memberLines.join("\n")}`
+      clampEmbedDesc(
+        `${headerLog}` +
+          `**${spec.enemyName}**${formatBossDebuffs(party)}\n` +
+          `❤️ **${fmt(party.bossHp)}/${fmt(party.bossMaxHp)}** ${makeHpBar(party.bossHp, party.bossMaxHp, 8, "🟥")}\n\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `## 🎯 ตาของ: <@${cur.id}> ⏳ (15 วิ!)\n` +
+          `> **กดเลือกสกิล / ไอเทมที่ปุ่มด้านล่างเลย!**\n` +
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `${memberLines.join("\n")}`
+      )
     )
     .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6)
     .setFooter({
-      text: `🎯 คิวตอนนี้: ${cur.name || "ผู้เล่น"} • เทิร์นที่ ${party.turn} • หมดเวลา 15 วิ ยิงคาถาให้อัตโนมัติ`,
+      text: `🎯 คิวตอนนี้: ${cur.name || "ผู้เล่น"} • ตี้ ${party.fighters.length} คน • เทิร์นที่ ${party.turn} • หมดเวลา 15 วิ ยิงคาถาให้อัตโนมัติ`,
     });
 
   return {
@@ -2147,8 +2155,10 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
           : `🏆 ตี้เคลียร์ดันเจี้ยนชั้น ${spec.floor} สำเร็จ!`
       )
       .setDescription(
-        `${logHeader}🎉 ทุกคนในตี้ได้รับรางวัลและปลดล็อกชั้นถัดไปเรียบร้อย!\n\n` +
-          `${rewardLines.join("\n")}`
+        clampEmbedDesc(
+          `${logHeader}🎉 ทุกคนในตี้ (${party.fighters.length} คน) ได้รับรางวัลและปลดล็อกชั้นถัดไปเรียบร้อย!\n\n` +
+            `${rewardLines.join("\n")}`
+        )
       )
       .setColor(0x2ecc71);
 
@@ -2183,8 +2193,10 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
     const embed = new EmbedBuilder()
       .setTitle(`💀 ตี้พ่ายแพ้ที่ดันเจี้ยนชั้น ${spec.floor}!`)
       .setDescription(
-        `${logHeader}${tierEmoji} ทุกคนในตี้ **${tierLabel}** ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${spec.hospitalMinutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(spec.hospitalCost)} G**)*\n\n` +
-          `${failLines.join("\n")}`
+        clampEmbedDesc(
+          `${logHeader}${tierEmoji} ทุกคนในตี้ (${party.fighters.length} คน) **${tierLabel}** ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${spec.hospitalMinutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(spec.hospitalCost)} G**)*\n\n` +
+            `${failLines.join("\n")}`
+        )
       )
       .setColor(0xe74c3c);
 
@@ -2818,13 +2830,6 @@ async function handleDungeonInteraction(interaction) {
       if (isUserInAnyDungeonParty(userId)) {
         await interaction.reply({
           content: "⚠️ มึงอยู่ในตี้อื่นอยู่แล้วเพื่อน",
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-      if (party.members.length >= PARTY_MAX_PLAYERS) {
-        await interaction.reply({
-          content: `❌ ตี้เต็มแล้ว (${PARTY_MAX_PLAYERS}/${PARTY_MAX_PLAYERS} คน)`,
           flags: MessageFlags.Ephemeral,
         });
         return true;
