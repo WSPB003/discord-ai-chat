@@ -43,6 +43,10 @@ function getUpgradeChannelId() {
   return process.env.UPGRADE_CHANNEL_ID?.trim() || "";
 }
 
+function getMineChannelId() {
+  return process.env.MINE_CHANNEL_ID?.trim() || "";
+}
+
 // ===== อัญมณี 5 ระดับ =====
 const GEMS = {
   quartz: {
@@ -473,7 +477,7 @@ function buildUpgradeShopPanelPayload() {
 }
 
 // ===== มุมมองร้านซื้อ/อัปเกรดที่ขุดแร่ =====
-function buildPickaxeShopView(userId, notice = "") {
+function buildPickaxeShopView(userId, notice = "", { inMineChannel = true } = {}) {
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
   const mStats = loadMiningStats();
@@ -520,25 +524,41 @@ function buildPickaxeShopView(userId, notice = "") {
     })
   );
 
-  const actionRow = new ActionRowBuilder().addComponents(
+  const actionButtons = [];
+  if (inMineChannel) {
+    actionButtons.push(
+      new ButtonBuilder()
+        .setCustomId("mine:dig")
+        .setLabel("ไปขุดแร่เลย!")
+        .setEmoji("⛏️")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(!currentPick)
+    );
+  }
+  actionButtons.push(
     new ButtonBuilder()
-      .setCustomId("mine:dig")
-      .setLabel("ไปขุดแร่เลย!")
-      .setEmoji("⛏️")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(!currentPick),
+      .setCustomId("mine:upgrade_menu")
+      .setLabel("ตีบวกไม้กายสิทธิ์")
+      .setEmoji("✨")
+      .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId("mine:bag")
       .setLabel("กระเป๋าอัญมณี")
       .setEmoji("💎")
       .setStyle(ButtonStyle.Secondary)
   );
+  const actionRow = new ActionRowBuilder().addComponents(actionButtons);
 
   return { embeds: [embed], components: [buyRow, actionRow] };
 }
 
 // ===== มุมมองกระเป๋าอัญมณี & สถิติขุดแร่ =====
-function buildGemBagView(userId, displayName, notice = "") {
+function buildGemBagView(
+  userId,
+  displayName,
+  notice = "",
+  { inMineChannel = true } = {}
+) {
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
   const mStats = loadMiningStats();
@@ -574,13 +594,18 @@ function buildGemBagView(userId, displayName, notice = "") {
     )
     .setColor(0x1abc9c);
 
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("mine:dig")
-      .setLabel("ขุดแร่")
-      .setEmoji("⛏️")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(!currentPick || cdLeft > 0),
+  const rowButtons = [];
+  if (inMineChannel) {
+    rowButtons.push(
+      new ButtonBuilder()
+        .setCustomId("mine:dig")
+        .setLabel("ขุดแร่")
+        .setEmoji("⛏️")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(!currentPick || cdLeft > 0)
+    );
+  }
+  rowButtons.push(
     new ButtonBuilder()
       .setCustomId("mine:sell_menu")
       .setLabel("ขายอัญมณี")
@@ -598,6 +623,7 @@ function buildGemBagView(userId, displayName, notice = "") {
       .setEmoji("🛠️")
       .setStyle(ButtonStyle.Secondary)
   );
+  const row = new ActionRowBuilder().addComponents(rowButtons);
 
   return { embeds: [embed], components: [row] };
 }
@@ -848,6 +874,8 @@ async function handleMineInteraction(interaction) {
 
   const parts = interaction.customId.split(":");
   const action = parts[1];
+  const mineChId = getMineChannelId();
+  const inMineChannel = !mineChId || interaction.channelId === mineChId;
 
   // ===== เปิดหน้าต่างจากแผงหลัก หรือสลับหน้าใน Ephemeral =====
   const respondEphemeralOrUpdate = async (payload) => {
@@ -862,12 +890,16 @@ async function handleMineInteraction(interaction) {
   };
 
   if (action === "pickaxe_menu") {
-    await respondEphemeralOrUpdate(buildPickaxeShopView(userId));
+    await respondEphemeralOrUpdate(
+      buildPickaxeShopView(userId, "", { inMineChannel })
+    );
     return true;
   }
 
   if (action === "bag") {
-    await respondEphemeralOrUpdate(buildGemBagView(userId, displayName));
+    await respondEphemeralOrUpdate(
+      buildGemBagView(userId, displayName, "", { inMineChannel })
+    );
     return true;
   }
 
@@ -897,7 +929,8 @@ async function handleMineInteraction(interaction) {
       await interaction.update(
         buildPickaxeShopView(
           userId,
-          `⚠️ มึงมีที่ขุดระดับนี้หรือสูงกว่าอยู่แล้วเพื่อน`
+          `⚠️ มึงมีที่ขุดระดับนี้หรือสูงกว่าอยู่แล้วเพื่อน`,
+          { inMineChannel }
         )
       );
       return true;
@@ -906,7 +939,8 @@ async function handleMineInteraction(interaction) {
       await interaction.update(
         buildPickaxeShopView(
           userId,
-          `❌ เงินไม่พอซื้อ ${pick.emoji} **${pick.name}** *(ต้องการ ${fmt(pick.price)} G มี ${fmt(ecoUser.galleons)} G)*`
+          `❌ เงินไม่พอซื้อ ${pick.emoji} **${pick.name}** *(ต้องการ ${fmt(pick.price)} G มี ${fmt(ecoUser.galleons)} G)*`,
+          { inMineChannel }
         )
       );
       return true;
@@ -917,17 +951,28 @@ async function handleMineInteraction(interaction) {
     saveEconomy(eco);
     saveMiningStats(mStats);
 
+    const nextHint = inMineChannel
+      ? "กดปุ่ม **⛏️ ไปขุดแร่เลย!** ด้านล่างได้ทันที"
+      : `ไปลงเหมืองขุดแร่ได้ที่ห้อง <#${mineChId}> เลย!`;
     await interaction.update(
       buildPickaxeShopView(
         userId,
-        `✅ ซื้อ ${pick.emoji} **${pick.name}** สำเร็จ! *(หัก ${fmt(pick.price)} G • กดปุ่ม **⛏️ ไปขุดแร่เลย!** ด้านล่างได้ทันที)*`
+        `✅ ซื้อ ${pick.emoji} **${pick.name}** สำเร็จ! *(หัก ${fmt(pick.price)} G • ${nextHint})*`,
+        { inMineChannel }
       )
     );
     return true;
   }
 
-  // ===== ขุดแร่ (บังคับต้องซื้อที่ขุดก่อน!) =====
+  // ===== ขุดแร่ (ล็อกให้ขุดได้เฉพาะห้อง #เหมืองแร่ และบังคับต้องซื้อที่ขุดก่อน!) =====
   if (action === "dig") {
+    if (!inMineChannel) {
+      await interaction.reply({
+        content: `⛏️ จะขุดแร่ต้องไปกดที่ห้อง <#${mineChId}> นู่นเพื่อน! *(ห้องนี้สำหรับตีบวกและอัปเกรดอุปกรณ์)*`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
     const mStats = loadMiningStats();
     const mUser = getMiningUser(mStats, userId);
     const currentPick = mUser.pickaxe ? PICKAXES[mUser.pickaxe] : null;
