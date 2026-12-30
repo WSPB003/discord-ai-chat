@@ -499,10 +499,10 @@ function buildVaultView(userId, displayName, notice = "") {
     .setDescription(
       `${header}` +
         `🪄 **ไม้:** ${equippedLine}\n` +
-        `🛡️ **เกราะ (${eqSum.armors.length}/${EQUIP_SLOT_CONFIG.armor.max}):** ${armorLine}\n` +
-        `💍 **แหวน (${eqSum.rings.length}/${EQUIP_SLOT_CONFIG.ring.max}):** ${ringLine}\n` +
-        `📿 **สร้อย (${eqSum.necklaces.length}/${EQUIP_SLOT_CONFIG.necklace.max}):** ${neckLine}\n` +
-        `🪬 **กำไล (${eqSum.bracelets.length}/${EQUIP_SLOT_CONFIG.bracelet.max}):** ${braceLine}${totalGearLine}\n\n` +
+        `🛡️ **เกราะ:** ${armorLine}\n` +
+        `💍 **แหวน:** ${ringLine}\n` +
+        `📿 **สร้อย:** ${neckLine}\n` +
+        `🪬 **กำไล:** ${braceLine}${totalGearLine}\n\n` +
         `💰 เงินสด: **${user.galleons.toLocaleString()} G** • 🔐 ธนาคาร: **${(user.bankBalance || 0).toLocaleString()} G**\n` +
         `💧 แรงเริ่ม: **${maxSt}/100** • 📊 คลัง: **${usedSlots}/${MAX_VAULT_SLOTS} ช่อง**` +
         `${formatActiveBuffsLine(user.buffs)}`
@@ -545,28 +545,37 @@ function buildVaultView(userId, displayName, notice = "") {
     );
   }
 
-  // แถว 2: เมนูสวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล (ใส่ได้ช่องละ 2 ชิ้น! กดซ้ำเพื่อถอด)
+  // แถว 2: เมนูสวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล (ช่องละ 1 ชิ้น • กดซ้ำเพื่อถอด)
+  const hasAnyEquippedGear =
+    eqSum.armors.length > 0 ||
+    eqSum.rings.length > 0 ||
+    eqSum.necklaces.length > 0 ||
+    eqSum.bracelets.length > 0;
   if (gearEntries.length > 0) {
-    const gearOptions = gearEntries.slice(0, 21).map(([key]) => {
+    const gearOptions = [];
+    if (hasAnyEquippedGear) {
+      gearOptions.push({
+        label: "🗑️ ถอดอุปกรณ์ทั้งหมด (เกราะ/แหวน/สร้อย/กำไล)",
+        description: "ถอดชุดเกราะและเครื่องประดับที่สวมอยู่ทั้งหมดออกในครั้งเดียว",
+        value: "none:all",
+      });
+    }
+    for (const [key] of gearEntries.slice(0, hasAnyEquippedGear ? 24 : 25)) {
       const item = SHOP_ITEMS[key];
       const equippedNow = isGearEquipped(key, item);
       const tag = equippedNow ? " [สวม • กดถอด]" : "";
-      return {
+      gearOptions.push({
         label: `${item.name}${tag}`.slice(0, 100),
         description: item.desc.slice(0, 100),
         value: key,
-      };
-    });
-    if (eqSum.armors.length > 0) gearOptions.push({ label: "ถอดทั้งหมด: 🛡️ ชุดเกราะ", description: "ถอดชุดเกราะออกทั้งหมด", value: "none:armor" });
-    if (eqSum.rings.length > 0) gearOptions.push({ label: "ถอดทั้งหมด: 💍 แหวน", description: "ถอดแหวนออกทั้งหมด", value: "none:ring" });
-    if (eqSum.necklaces.length > 0) gearOptions.push({ label: "ถอดทั้งหมด: 📿 สร้อย", description: "ถอดสร้อยออกทั้งหมด", value: "none:necklace" });
-    if (eqSum.bracelets.length > 0) gearOptions.push({ label: "ถอดทั้งหมด: 🪬 กำไล", description: "ถอดกำไลออกทั้งหมด", value: "none:bracelet" });
+      });
+    }
 
     components.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("vault:equip_armor")
-          .setPlaceholder("🛡️ สวม/ถอด เกราะ & ประดับ (ช่องละ 2)")
+          .setPlaceholder("🛡️ สวม/ถอด เกราะ • แหวน • สร้อย • กำไล")
           .addOptions(gearOptions.slice(0, 25))
       )
     );
@@ -618,7 +627,8 @@ function buildVaultView(userId, displayName, notice = "") {
     );
   }
 
-  // แถวสุดท้าย: ปุ่มส่งของให้เพื่อน + รีเฟรช
+  // แถวสุดท้าย: ปุ่มส่งของให้เพื่อน + ถอดทั้งหมด + รีเฟรช
+  const hasAnyEquipped = Boolean(user.equippedWand) || hasAnyEquippedGear;
   const actionRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("vault:gift_start")
@@ -626,6 +636,12 @@ function buildVaultView(userId, displayName, notice = "") {
       .setEmoji("🎁")
       .setStyle(ButtonStyle.Success)
       .setDisabled(usedSlots === 0 && gemItems.length === 0),
+    new ButtonBuilder()
+      .setCustomId("vault:unequip_all")
+      .setLabel("ถอดทั้งหมด")
+      .setEmoji("🗑️")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(!hasAnyEquipped),
     new ButtonBuilder()
       .setCustomId("vault:refresh")
       .setLabel("รีเฟรชคลัง")
@@ -921,6 +937,26 @@ async function handleVaultInteraction(interaction) {
       return true;
     }
 
+    if (id === "vault:unequip_all") {
+      const data = loadEconomy();
+      const user = getEconomyUser(data, interaction.user.id);
+      user.equippedWand = null;
+      for (const slotType of Object.keys(EQUIP_SLOT_CONFIG)) {
+        syncEquippedSlot(user, slotType, []);
+      }
+      saveEconomy(data);
+      flushAllCaches();
+      await interaction.update({
+        content: "",
+        ...buildVaultView(
+          interaction.user.id,
+          displayName,
+          "🗑️ ถอดไม้กายสิทธิ์ เกราะ แหวน สร้อย และกำไลออกทั้งหมดเรียบร้อยแล้ว!"
+        ),
+      });
+      return true;
+    }
+
     if (id === "vault:gift_start") {
       const row = new ActionRowBuilder().addComponents(
         new UserSelectMenuBuilder()
@@ -1053,18 +1089,23 @@ async function handleVaultInteraction(interaction) {
       return true;
     }
 
-    // สวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล (ใส่ได้ช่องละ 2 ชิ้น! กดซ้ำเพื่อถอด)
+    // สวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล (ช่องละ 1 ชิ้น • กดซ้ำเพื่อถอด • เลือกชิ้นใหม่จะสลับแทนของเดิม)
     if (interaction.customId === "vault:equip_armor") {
       const gearKey = interaction.values[0];
       const data = loadEconomy();
       const user = getEconomyUser(data, interaction.user.id);
       let notice = "";
 
-      if (gearKey === "none" || gearKey.startsWith("none:")) {
+      if (gearKey === "none:all") {
+        for (const slotType of Object.keys(EQUIP_SLOT_CONFIG)) {
+          syncEquippedSlot(user, slotType, []);
+        }
+        notice = "🗑️ ถอดเกราะ แหวน สร้อย และกำไลออกทั้งหมดเรียบร้อยแล้ว!";
+      } else if (gearKey === "none" || gearKey.startsWith("none:")) {
         const slotType = gearKey.includes(":") ? gearKey.split(":")[1] : "armor";
         const cfg = EQUIP_SLOT_CONFIG[slotType] || EQUIP_SLOT_CONFIG.armor;
         syncEquippedSlot(user, slotType in EQUIP_SLOT_CONFIG ? slotType : "armor", []);
-        notice = `${cfg.label} ถอดออกทั้งหมดเรียบร้อยแล้ว (0/${cfg.max} ช่อง)`;
+        notice = `🗑️ ถอด${cfg.label}ออกเรียบร้อยแล้ว`;
       } else {
         const item = SHOP_ITEMS[gearKey];
         const cfg = item ? EQUIP_SLOT_CONFIG[item.type] : null;
@@ -1073,27 +1114,22 @@ async function handleVaultInteraction(interaction) {
         } else {
           const current = getEquippedSlotKeys(user, item.type);
           if (current.includes(gearKey)) {
-            const next = syncEquippedSlot(
-              user,
-              item.type,
-              current.filter((k) => k !== gearKey)
-            );
-            notice = `🗑️ ถอด **${item.name}** ออกเรียบร้อย! *(สวมอยู่ ${next.length}/${cfg.max} ช่อง)*`;
-          } else if (current.length < cfg.max) {
-            const next = syncEquippedSlot(user, item.type, [...current, gearKey]);
-            notice = `✅ สวมใส่ **${item.name}** เพิ่มเรียบร้อย! *(สวมอยู่ ${next.length}/${cfg.max} ช่อง • ${item.desc})*`;
+            syncEquippedSlot(user, item.type, []);
+            notice = `🗑️ ถอด **${item.name}** ออกเรียบร้อย!`;
           } else {
             const replacedKey = current[0];
-            const replacedName = SHOP_ITEMS[replacedKey]?.name || replacedKey;
-            const next = syncEquippedSlot(user, item.type, [
-              ...current.slice(1),
-              gearKey,
-            ]);
-            notice = `🔄 ช่อง${cfg.label}เต็ม (${next.length}/${cfg.max}) — สลับถอด **${replacedName}** และสวมใส่ **${item.name}** แทนแล้ว!`;
+            syncEquippedSlot(user, item.type, [gearKey]);
+            if (replacedKey) {
+              const replacedName = SHOP_ITEMS[replacedKey]?.name || replacedKey;
+              notice = `🔄 สลับถอด **${replacedName}** และสวมใส่ **${item.name}** แทนแล้ว!`;
+            } else {
+              notice = `✅ สวมใส่ **${item.name}** เรียบร้อย! *(${item.desc})*`;
+            }
           }
         }
       }
       saveEconomy(data);
+      flushAllCaches();
       await interaction.update({
         content: "",
         ...buildVaultView(interaction.user.id, displayName, notice),

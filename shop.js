@@ -848,25 +848,25 @@ const EQUIP_SLOT_CONFIG = {
   armor: {
     arrayField: "equippedArmors",
     legacyField: "equippedArmor",
-    max: 2,
+    max: 1,
     label: "🛡️ เกราะ/เสื้อคลุม",
   },
   ring: {
     arrayField: "equippedRings",
     legacyField: "equippedRing",
-    max: 2,
+    max: 1,
     label: "💍 แหวน",
   },
   necklace: {
     arrayField: "equippedNecklaces",
     legacyField: "equippedNecklace",
-    max: 2,
+    max: 1,
     label: "📿 สร้อย",
   },
   bracelet: {
     arrayField: "equippedBracelets",
     legacyField: "equippedBracelet",
-    max: 2,
+    max: 1,
     label: "🪬 กำไล",
   },
 };
