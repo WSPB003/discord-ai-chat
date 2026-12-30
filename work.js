@@ -1109,10 +1109,19 @@ async function handleWorkInteraction(interaction) {
       if (job.tipChance && Math.random() < job.tipChance) {
         tip = randInt(job.tipMin, job.tipMax);
       }
-      const totalEarned = basePay + rankBonus + tip;
+      const ecoBuff = loadEconomy();
+      const euBuff = getEconomyUser(ecoBuff, userId);
+      const usedWorkDouble = Boolean(euBuff.buffs?.workDouble);
+      if (usedWorkDouble) {
+        delete euBuff.buffs.workDouble;
+        saveEconomy(ecoBuff);
+      }
+
+      const totalEarned = (basePay + rankBonus + tip) * (usedWorkDouble ? 2 : 1);
       const newBalance = addMoney(userId, totalEarned);
 
       const bonusParts = [];
+      if (usedWorkDouble) bonusParts.push("💰 เหรียญเลเปรอคอน ×2!");
       if (rankBonus > 0) bonusParts.push(`โบนัสยศ +${rankBonus}`);
       if (tip > 0) bonusParts.push(`ทิป +${tip}`);
       const extraNote =

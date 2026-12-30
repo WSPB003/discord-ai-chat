@@ -17,8 +17,12 @@ const {
   saveRpgStats,
   getRpgUser,
 } = require("./storage");
-const { SHOP_ITEMS } = require("./shop");
+const { SHOP_ITEMS, getArmorEffectiveInfo } = require("./shop");
 const { GEMS, getWandEffectiveInfo } = require("./mining");
+const {
+  triggerCompanionSkillInDungeon,
+  grantCompanionDungeonXp,
+} = require("./pets");
 const {
   SKILLS,
   getSkillMiscastChance,
@@ -261,7 +265,7 @@ function xpForNextLevel(level) {
   return 80 + (level - 1) * 45;
 }
 
-// คำนวณสเตตัสนักผจญภัย (ใช้ไม้กายสิทธิ์ + ตีบวก + เลเวล + ยาบำรุงห้องพยาบาล!)
+// คำนวณสเตตัสนักผจญภัย (ใช้ไม้กายสิทธิ์ + ตีบวก + เกราะเวทมนตร์ + เลเวล + ยาบำรุง + บัฟเลือดมังกร!)
 function createDungeonFighter(userId, displayName, { consumeBuff = false } = {}) {
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
@@ -269,6 +273,7 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
   const rUser = getRpgUser(rpgStats, userId);
 
   const wandInfo = getWandEffectiveInfo(ecoUser, ecoUser.equippedWand);
+  const armorInfo = getArmorEffectiveInfo(ecoUser);
   const skillSetup = getUserSkillSetup(userId);
   const hpBuff = rUser.hpBuff || 0;
   if (consumeBuff && hpBuff > 0) {
@@ -276,7 +281,19 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     saveRpgStats(rpgStats);
   }
 
-  const maxHp = 100 + (rUser.level - 1) * 10 + hpBuff;
+  let dragonBloodUsed = false;
+  if (consumeBuff && ecoUser.buffs?.dragonBlood) {
+    delete ecoUser.buffs.dragonBlood;
+    dragonBloodUsed = true;
+    saveEconomy(eco);
+  }
+
+  const maxHp =
+    100 +
+    (rUser.level - 1) * 10 +
+    hpBuff +
+    armorInfo.bonusHp +
+    (dragonBloodUsed ? 50 : 0);
   const bonusDmg = (rUser.level - 1) * 2 + wandInfo.totalDmg;
 
   return {
@@ -284,6 +301,9 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     name: displayName,
     level: rUser.level,
     wandName: wandInfo.displayName,
+    armorName: armorInfo.name,
+    armorReduce: armorInfo.dmgReduce,
+    dragonBloodMult: dragonBloodUsed ? 1.2 : 1.0,
     bonusDmg,
     bonusCrit: 0.1 + wandInfo.bonusCrit,
     hp: maxHp,
@@ -295,7 +315,7 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     empowered: false, // บัฟเสริมพลังโจมตีรอบหน้า +35% จากคาถาผู้พิทักษ์
     loadout: skillSetup.dungeonLoadout,
     skillCds: {}, // skillKey -> remaining turns
-    buffUsed: hpBuff > 0,
+    buffUsed: hpBuff > 0 || dragonBloodUsed,
   };
 }
 
@@ -353,10 +373,29 @@ function grantDungeonVictoryRewards(userId, spec) {
     drops.push(`🏆 **${trophy}** ×1`);
   }
 
+  // 4) 🌟 ไข่สัตว์ในตำนานดรอป % น้อยจากบอสดันเจี้ยนชั้น 15–30! (1.5% / 2.5% / 3.5% / 5%)
+  if (spec.isBoss && spec.floor >= 15) {
+    const legEggChance =
+      spec.floor >= 30 ? 0.05 : spec.floor >= 25 ? 0.035 : spec.floor >= 20 ? 0.025 : 0.015;
+    if (Math.random() < legEggChance) {
+      const legEggs = ["egg_phoenix", "egg_basilisk", "egg_dragon"];
+      const pickedEgg = legEggs[randInt(0, legEggs.length - 1)];
+      ecoUser.inventory[pickedEgg] = (ecoUser.inventory[pickedEgg] || 0) + 1;
+      drops.push(`🌟 **${SHOP_ITEMS[pickedEgg].name}** ×1!!`);
+    }
+  }
+
+  // เช็กบัฟเทียนแห่งปัญญา (EXP×2)
+  const usedExpCandle = Boolean(ecoUser.buffs?.expDouble);
+  if (usedExpCandle) {
+    delete ecoUser.buffs.expDouble;
+  }
+
   saveEconomy(eco);
 
   // EXP + เลเวลอัป + ปลดล็อกชั้นถัดไป
-  rUser.xp += spec.xpReward;
+  const finalXp = spec.xpReward * (usedExpCandle ? 2 : 1);
+  rUser.xp += finalXp;
   rUser.clearedRuns += 1;
   if (spec.isBoss) rUser.bossesKilled += 1;
   if (spec.floor > rUser.highestCleared) rUser.highestCleared = spec.floor;
@@ -380,10 +419,18 @@ function grantDungeonVictoryRewards(userId, spec) {
     restoreEnergy(userId, MAX_ENERGY);
   }
 
+  // แจก EXP ให้สัตว์เลี้ยงคู่หูที่พามาด้วย!
+  const petXpRes = grantCompanionDungeonXp(userId, spec.floor);
+  if (petXpRes) {
+    drops.push(
+      `🐾 ${petXpRes.petName} +${petXpRes.xpGain} EXP${petXpRes.leveledUp ? ` 🎉Lv.${petXpRes.newLevel}!` : ""}`
+    );
+  }
+
   return {
     gold,
     newBalance: ecoUser.galleons,
-    xp: spec.xpReward,
+    xp: finalXp,
     drops,
     leveledUp,
     newLevel: rUser.level,
@@ -703,6 +750,15 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
   }
 
   checkBossTrueFormRevive(battle, res.logs);
+
+  // 🐾 สัตว์เลี้ยงคู่หู (โหมดพาไปด้วย) ออกสกิลช่วยสู้ทุกเทิร์น!
+  if (battle.bossHp > 0 && fighter.hp > 0) {
+    const petLog = triggerCompanionSkillInDungeon(fighter.id, fighter, battle, allies);
+    if (petLog) {
+      res.logs.push(petLog);
+      checkBossTrueFormRevive(battle, res.logs);
+    }
+  }
   return res;
 }
 
@@ -739,6 +795,25 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     return { ok: true, freeAction: true, logs };
   }
 
+  if (moveType === "revive_ally") {
+    const fallen = allies.find((a) => a.hp <= 0);
+    if (!fallen) {
+      return { ok: false, error: "✅ ไม่มีเพื่อนในตี้ที่หมดสติอยู่เลยเพื่อน!" };
+    }
+    if ((ecoUser.inventory?.phoenix_feather || 0) <= 0) {
+      return { ok: false, error: "❌ ไม่มี **🪶 ขนนกฟีนิกซ์ชุบชีวิต** ในคลังเลยเพื่อน!" };
+    }
+    ecoUser.inventory.phoenix_feather -= 1;
+    if (ecoUser.inventory.phoenix_feather <= 0) delete ecoUser.inventory.phoenix_feather;
+    saveEconomy(eco);
+    fallen.hp = Math.max(1, Math.round(fallen.maxHp * 0.6));
+    fallen.mp = Math.min(fallen.maxMp, fallen.mp + 40);
+    logs.push(
+      `🪶✨ **${fighter.name}** โบก **ขนนกฟีนิกซ์ชุบชีวิต!!** ชุบชีวิต **${fallen.name}** กลับมาสู้ต่อด้วยเลือด **${fallen.hp}/${fallen.maxHp} HP** *(ไม่เสียเทิร์น!)*`
+    );
+    return { ok: true, freeAction: true, logs };
+  }
+
   const tickSkillCds = () => {
     for (const k of Object.keys(fighter.skillCds || {})) {
       if (fighter.skillCds[k] > 0) fighter.skillCds[k] -= 1;
@@ -746,8 +821,11 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   };
 
   const calcFinalDmg = (rawDmg, extraCrit = 0) => {
-    let dmg = rawDmg;
+    let dmg = Math.round(rawDmg * (fighter.dragonBloodMult || 1.0));
     const notes = [];
+    if (fighter.dragonBloodMult > 1) {
+      notes.push("🩸 เลือดมังกร +20%");
+    }
     if (battle.bossVulnerable > 0) {
       dmg = Math.round(dmg * 1.2);
       notes.push("💔 เปราะ +20%");
@@ -1241,6 +1319,10 @@ function applyBossTurn(battle, targets) {
       }
       target.shield = false;
     }
+    if (target.armorReduce > 0) {
+      dmg = Math.max(1, Math.round(dmg * (1 - target.armorReduce)));
+      notes.push(`ชุดเกราะ -${Math.round(target.armorReduce * 100)}%`);
+    }
     target.hp = Math.max(0, target.hp - dmg);
     return {
       dmg,
@@ -1697,11 +1779,13 @@ function applyBossTurn(battle, targets) {
   return logs;
 }
 
-function buildCombatButtons(fighter, prefix, suffix = "") {
+function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
   const eco = loadEconomy();
   const u = getEconomyUser(eco, fighter.id);
   const healPotQty = u.inventory?.episkey_kit || 0;
   const luckyPotQty = u.inventory?.felix_felicis || 0;
+  const featherQty = u.inventory?.phoenix_feather || 0;
+  const hasFallenAlly = Array.isArray(allies) && allies.some((a) => a.hp <= 0);
   const bestScroll = getBestScrollInInventory(fighter.id);
   const tail = suffix ? `:${suffix}` : "";
 
@@ -1758,7 +1842,19 @@ function buildCombatButtons(fighter, prefix, suffix = "") {
       )
       .setEmoji("💀")
       .setStyle(ButtonStyle.Danger)
-      .setDisabled(!bestScroll),
+      .setDisabled(!bestScroll)
+  );
+  if (hasFallenAlly) {
+    row2.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${prefix}:revive_ally${tail}`)
+        .setLabel(`ชุบเพื่อน [${featherQty}]`)
+        .setEmoji("🪶")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(featherQty <= 0)
+    );
+  }
+  row2.addComponents(
     new ButtonBuilder()
       .setCustomId(`${prefix}:flee${tail}`)
       .setLabel("ถอยหนี")
@@ -1958,7 +2054,7 @@ function buildPartyBattlePayload(party, logText = "") {
   return {
     content: `👉 ตาของ <@${cur.id}> เลือกท่าโจมตีด้านล่าง!`,
     embeds: [embed],
-    components: buildCombatButtons(cur, "dungeon:pact", party.id),
+    components: buildCombatButtons(cur, "dungeon:pact", party.id, party.fighters),
   };
 }
 
@@ -2050,13 +2146,29 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
       await party.message?.edit(payload).catch(() => {});
     }
 
-    await sendToHospital(party.client, memberIds, {
-      severity: spec.hospitalSeverity,
-      minutes: spec.hospitalMinutes,
-      healCost: spec.hospitalCost,
-      reason: `แพ้ ${spec.enemyName} ที่ดันเจี้ยนชั้น ${spec.floor}`,
-      guildId: party.guildId || party.message?.guildId || null,
-    });
+    const sendIds = [];
+    const savedByCharm = [];
+    const eco = loadEconomy();
+    for (const uid of memberIds) {
+      const eu = getEconomyUser(eco, uid);
+      if (eu.buffs?.merlinCharm) {
+        delete eu.buffs.merlinCharm;
+        savedByCharm.push(uid);
+      } else {
+        sendIds.push(uid);
+      }
+    }
+    if (savedByCharm.length > 0) saveEconomy(eco);
+
+    if (sendIds.length > 0) {
+      await sendToHospital(party.client, sendIds, {
+        severity: spec.hospitalSeverity,
+        minutes: spec.hospitalMinutes,
+        healCost: spec.hospitalCost,
+        reason: `แพ้ ${spec.enemyName} ที่ดันเจี้ยนชั้น ${spec.floor}`,
+        guildId: party.guildId || party.message?.guildId || null,
+      });
+    }
   }
 
   if (onDungeonPublicEvent) onDungeonPublicEvent(party.channelId);
@@ -2531,10 +2643,49 @@ async function handleDungeonInteraction(interaction) {
       return true;
     }
 
+    // 🪶 ชุบชีวิตอัตโนมัติใน Solo ด้วย ขนนกฟีนิกซ์ชุบชีวิต!
+    if (run.fighter.hp <= 0) {
+      const ecoRev = loadEconomy();
+      const euRev = getEconomyUser(ecoRev, userId);
+      if ((euRev.inventory?.phoenix_feather || 0) > 0) {
+        euRev.inventory.phoenix_feather -= 1;
+        if (euRev.inventory.phoenix_feather <= 0) delete euRev.inventory.phoenix_feather;
+        saveEconomy(ecoRev);
+        run.fighter.hp = Math.max(1, Math.round(run.fighter.maxHp * 0.5));
+        run.fighter.mp = Math.min(run.fighter.maxMp, run.fighter.mp + 50);
+        logs.push(
+          `🪶✨ **ขนนกฟีนิกซ์ชุบชีวิตทำงานอัตโนมัติ!!** เปลวเพลิงสีทองคืนชีพให้ **${run.fighter.name}** กลับมาสู้ต่อด้วย **${run.fighter.hp}/${run.fighter.maxHp} HP**!`
+        );
+      }
+    }
+
     // แพ้! -> ตอบกลับ interaction ทันที (กันหมดเวลา 3 วิของ Discord) แล้วค่อยส่งเข้าห้องพยาบาล
     if (run.fighter.hp <= 0) {
       activeSoloRuns.delete(userId);
       const c = grantConsolationXp(userId, run.spec);
+
+      const ecoCharm = loadEconomy();
+      const euCharm = getEconomyUser(ecoCharm, userId);
+      const savedByMerlin = Boolean(euCharm.buffs?.merlinCharm);
+      if (savedByMerlin) {
+        delete euCharm.buffs.merlinCharm;
+        saveEconomy(ecoCharm);
+        await interaction.update({
+          content: "",
+          embeds: [
+            new EmbedBuilder()
+              .setTitle(`🛡️ รอดพ้นห้องพยาบาล! (ยันต์คุ้มครองเมอร์ลินทำงาน!)`)
+              .setDescription(
+                `${logs.join("\n")}\n\n` +
+                  `🛡️ **ยันต์คุ้มครองเมอร์ลิน** แตกสลายเพื่อพาคุณวาร์ปหนีออกจากดันเจี้ยนชั้น ${run.spec.floor} อย่างปลอดภัย! *(ไม่บาดเจ็บและไม่ต้องจ่ายค่ารักษา **${fmt(run.spec.hospitalCost)} G**!)*\n` +
+                  `⭐ ได้ EXP ปลอบใจ: **+${c.consolationXp} XP**`
+              )
+              .setColor(0x3498db),
+          ],
+          components: [],
+        });
+        return true;
+      }
       const tierEmoji =
         run.spec.hospitalSeverity === "heavy"
           ? "🚑"

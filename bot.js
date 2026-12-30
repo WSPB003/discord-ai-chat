@@ -141,6 +141,20 @@ const {
   cleanupLeaderboardOnShutdown,
 } = require("./leaderboard");
 const {
+  isGachaCommand,
+  handleGachaCommand,
+  handleGachaInteraction,
+  setOnGachaPublicEvent,
+} = require("./gacha");
+const {
+  isPetCommand,
+  buildPetsPanelPayload,
+  handlePetCommand,
+  handlePetInteraction,
+  setOnPetPublicEvent,
+  cleanupPetsOnShutdown,
+} = require("./pets");
+const {
   DATA_DIR,
   START_GALLEONS,
   loadPanels,
@@ -232,6 +246,14 @@ function getLeaderboardChannelId() {
   return (
     process.env.LEADERBOARD_CHANNEL_ID?.trim() ||
     "1587787271934050464"
+  );
+}
+
+function getPetChannelId() {
+  return (
+    process.env.PET_CHANNEL_ID?.trim() ||
+    process.env.PETS_CHANNEL_ID?.trim() ||
+    "1587858042656006285"
   );
 }
 
@@ -687,6 +709,7 @@ function getAllChannelRaws() {
     skill: process.env.SKILL_CHANNEL_ID?.trim() || "",
     random: getRandomChannelId() || "",
     leaderboard: getLeaderboardChannelId() || "",
+    pet: getPetChannelId() || "",
     target: process.env.TARGET_CHANNEL_ID?.trim() || "",
   };
 }
@@ -878,6 +901,19 @@ setOnRandomPublicEvent((channelId) => {
   if (!channelId || !hasChannelId(getAllChannelRaws().random, channelId)) return;
   scheduleStickyPanel("random", channelId, () => buildRandomPanelPayload(), 1800);
 });
+setOnGachaPublicEvent((channelId) => {
+  if (!channelId || !hasChannelId(getAllChannelRaws().shop, channelId)) return;
+  scheduleStickyPanel(
+    "shop",
+    channelId,
+    () => buildShopPayloadForChannel(client, channelId),
+    1800
+  );
+});
+setOnPetPublicEvent((channelId) => {
+  if (!channelId || !hasChannelId(getAllChannelRaws().pet, channelId)) return;
+  scheduleStickyPanel("pet", channelId, () => buildPetsPanelPayload(), 1800);
+});
 
 async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
   const raw = getAllChannelRaws();
@@ -896,6 +932,7 @@ async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
     { key: "dungeon", ch: raw.dungeon, payload: () => buildDungeonPanelPayload() },
     { key: "skill", ch: raw.skill, payload: () => buildSkillPanelPayload() },
     { key: "random", ch: raw.random, payload: () => buildRandomPanelPayload() },
+    { key: "pet", ch: raw.pet, payload: () => buildPetsPanelPayload() },
     {
       key: "leaderboard",
       ch: raw.leaderboard,
@@ -991,6 +1028,7 @@ client.on(Events.MessageCreate, async (message) => {
   const skillChannelId = resolveGuildCh(rawCh.skill);
   const randomChannelId = resolveGuildCh(rawCh.random);
   const leaderboardChannelId = resolveGuildCh(rawCh.leaderboard);
+  const petChannelId = resolveGuildCh(rawCh.pet);
 
   // ===== คำสั่งแอดมินรีเฟรชบอททั้งระบบจากแชทไหนก็ได้ (!refreshbot / !rebot / !รีบอท / !refresh all / !restartbot) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1290,6 +1328,16 @@ client.on(Events.MessageCreate, async (message) => {
       );
       return;
     }
+    if (petChannelId && message.channelId === petChannelId) {
+      await syncPanelMessage(
+        client,
+        petChannelId,
+        "pet",
+        buildPetsPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
     if (leaderboardChannelId && message.channelId === leaderboardChannelId) {
       const payload = await buildLeaderboardPanelPayloadResolved({
         guild: message.guild,
@@ -1500,6 +1548,13 @@ client.on(Events.MessageCreate, async (message) => {
         () => buildRandomPanelPayload(),
         1800
       );
+    } else if (petChannelId && message.channelId === petChannelId) {
+      scheduleStickyPanel(
+        "pet",
+        petChannelId,
+        () => buildPetsPanelPayload(),
+        1800
+      );
     } else if (leaderboardChannelId && message.channelId === leaderboardChannelId) {
       scheduleStickyPanel(
         "leaderboard",
@@ -1513,6 +1568,23 @@ client.on(Events.MessageCreate, async (message) => {
       );
     }
   };
+
+  // จัดการระบบกล่องสุ่มเวทมนตร์ (!gacha / !กล่องสุ่ม) และสัตว์เลี้ยง (!pet / !สัตว์เลี้ยง)
+  if (isGachaCommand(message.content)) {
+    await handleGachaCommand(message).catch((err) => {
+      console.error("[Gacha Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
+
+  if (isPetCommand(message.content)) {
+    await handlePetCommand(message).catch((err) => {
+      console.error("[Pet Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการระบบหอเกียรติยศ / กระดานจัดอันดับ (!top / !rank / !leaderboard / !อันดับ ใช้ได้ทุกห้อง)
   if (isLeaderboardCommand(message.content)) {
@@ -1899,6 +1971,7 @@ client.on(Events.MessageCreate, async (message) => {
     (dungeonChannelId && message.channelId === dungeonChannelId) ||
     (skillChannelId && message.channelId === skillChannelId) ||
     (randomChannelId && message.channelId === randomChannelId) ||
+    (petChannelId && message.channelId === petChannelId) ||
     (leaderboardChannelId && message.channelId === leaderboardChannelId)
   ) {
     maybeStickyShopOrBank();
@@ -2136,6 +2209,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (handledCasino) return;
     const handledMine = await handleMineInteraction(interaction);
     if (handledMine) return;
+    const handledGacha = await handleGachaInteraction(interaction);
+    if (handledGacha) return;
+    const handledPet = await handlePetInteraction(interaction);
+    if (handledPet) return;
     const handledVault = await handleVaultInteraction(interaction);
     if (handledVault) return;
     const handledBank = await handleBankInteraction(interaction);
@@ -2188,6 +2265,7 @@ async function shutdown(signal) {
       cleanupDungeonOnShutdown(),
       cleanupRandomizerOnShutdown(),
       cleanupLeaderboardOnShutdown(),
+      cleanupPetsOnShutdown(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);

@@ -981,11 +981,14 @@ function buildEnrollConfirmView(userId, skillKey) {
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
   const missText = formatMiscastPct(getSkillMiscastChance(skillKey, setup.level));
-  const refundOnFail = Math.floor(skill.price * 0.5);
+  const hasCoupon = Boolean(ecoUser.buffs?.skillCoupon50);
+  const effectivePrice = hasCoupon ? Math.floor(skill.price * 0.5) : skill.price;
+  const refundOnFail = Math.floor(effectivePrice * 0.5);
 
   const backlashLine = skill.darkBacklash
     ? "\n⚠️ **คำเตือนศาสตร์มืด:** หากสอบตก คาถาจะสะท้อนใส่ตัวจนติด **🩹 บาดเจ็บเบา** เข้าห้องพยาบาล!"
     : "";
+  const couponLine = hasCoupon ? " *(🎟️ ใช้คูปองลด 50% จาก " + fmt(skill.price) + " G!)*" : "";
 
   const embed = new EmbedBuilder()
     .setTitle(`🎓 ใบลงทะเบียนเข้าเรียน — ${skill.emoji} ${skill.name}`)
@@ -994,20 +997,20 @@ function buildEnrollConfirmView(userId, skillKey) {
         `• ✨ **ผลคาถาในดันเจี้ยน:** ${skill.desc}\n` +
         `• ⚡ **ผลคาถาใน PvP:** ${skill.pvpDesc}\n` +
         `• 🎯 **โอกาสร่ายพลาดหลังเรียนผ่าน:** **${missText}** *(ที่ Lv.${setup.level} — ยิ่งเลเวลนักผจญภัยเยอะยิ่งแม่น!)*\n\n` +
-        `💰 **ค่าเล่าเรียน:** **${fmt(skill.price)} G** *(มี ${fmt(ecoUser.galleons)} G)*\n` +
+        `💰 **ค่าเล่าเรียน:** **${fmt(effectivePrice)} G**${couponLine} *(มี ${fmt(ecoUser.galleons)} G)*\n` +
         `⚡ **ใช้สเตมิน่าเข้าเรียน:** **${tier.staminaCost} ⚡**\n` +
         `📝 **รูปแบบการสอบ:** มินิเกมภาคปฏิบัติ **${tier.stages} ด่าน** *(ต้องตอบถูกครบทุกด่านถึงจะผ่าน!)*\n` +
-        `💸 **หากสอบตก:** คืนค่าเล่าเรียนให้ 50% (**+${fmt(refundOnFail)} G** — เสียค่าสอบซ่อม ${fmt(skill.price - refundOnFail)} G)${backlashLine}`
+        `💸 **หากสอบตก:** คืนค่าเล่าเรียนให้ 50% (**+${fmt(refundOnFail)} G** — เสียค่าสอบซ่อม ${fmt(effectivePrice - refundOnFail)} G)${backlashLine}`
     )
     .setColor(0x8e44ad);
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`skill:exam_start:${skillKey}`)
-      .setLabel(`จ่าย ${fmt(skill.price)} G & เข้าห้องสอบ!`)
+      .setLabel(`จ่าย ${fmt(effectivePrice)} G & เข้าห้องสอบ!`)
       .setEmoji("🎓")
       .setStyle(ButtonStyle.Success)
-      .setDisabled(ecoUser.galleons < skill.price),
+      .setDisabled(ecoUser.galleons < effectivePrice),
     new ButtonBuilder()
       .setCustomId("skill:shop")
       .setLabel("กลับไปเลือกวิชาอื่น")
@@ -1409,11 +1412,13 @@ async function handleSkillInteraction(interaction) {
 
     const eco = loadEconomy();
     const ecoUser = getEconomyUser(eco, userId);
-    if (ecoUser.galleons < skill.price) {
+    const hasCoupon = Boolean(ecoUser.buffs?.skillCoupon50);
+    const paidTuition = hasCoupon ? Math.floor(skill.price * 0.5) : skill.price;
+    if (ecoUser.galleons < paidTuition) {
       await interaction.update(
         buildSkillShopView(
           userId,
-          `❌ เงินไม่พอจ่ายค่าเล่าเรียน **${skill.name}** *(ต้องการ **${fmt(skill.price)} G** มี **${fmt(ecoUser.galleons)} G**)*`
+          `❌ เงินไม่พอจ่ายค่าเล่าเรียน **${skill.name}** *(ต้องการ **${fmt(paidTuition)} G** มี **${fmt(ecoUser.galleons)} G**)*`
         )
       );
       return true;
@@ -1434,7 +1439,10 @@ async function handleSkillInteraction(interaction) {
     // หักค่าเล่าเรียน (โหลด eco ใหม่หลัง consumeEnergy เพื่อให้ cache sync)
     const eco2 = loadEconomy();
     const ecoUser2 = getEconomyUser(eco2, userId);
-    ecoUser2.galleons -= skill.price;
+    ecoUser2.galleons -= paidTuition;
+    if (hasCoupon && ecoUser2.buffs?.skillCoupon50) {
+      delete ecoUser2.buffs.skillCoupon50;
+    }
     saveEconomy(eco2);
 
     const bank = EXAM_BANKS[skill.category] || EXAM_BANKS["ทำลายล้าง"];
@@ -1444,6 +1452,7 @@ async function handleSkillInteraction(interaction) {
 
     const session = {
       skillKey,
+      paidTuition,
       stageIdx: 0,
       totalStages: pickedQs.length,
       questions: pickedQs,
@@ -1484,8 +1493,9 @@ async function handleSkillInteraction(interaction) {
     // 💥 ตอบผิด = สอบตก! (คืนค่าเล่าเรียน 50% + สายศาสตร์มืดระดับสูงติดบาดเจ็บเบา!)
     if (!picked.correct) {
       activeExamSessions.delete(userId);
-      const refund = Math.floor(skill.price * 0.5);
-      const lost = skill.price - refund;
+      const basePaid = typeof session.paidTuition === "number" ? session.paidTuition : skill.price;
+      const refund = Math.floor(basePaid * 0.5);
+      const lost = basePaid - refund;
       const eco = loadEconomy();
       const ecoUser = getEconomyUser(eco, userId);
       ecoUser.galleons += refund;

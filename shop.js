@@ -108,7 +108,405 @@ const SHOP_ITEMS = {
     price: 1000,
     desc: "ใช้ 1 ครั้ง ปิดฉาก (⚠️ พลาด 22% — ไม่มีขายในร้าน)",
   },
+
+  // ===== 🪄 5 ไม้กายสิทธิ์ลิมิเต็ดจากกล่องสุ่ม (ไม่มีขายในร้าน • ตีบวก +1..+10 ต่อได้!) =====
+  wand_frost: {
+    name: "❄️ ไม้ผลึกเหมันต์ [Rare]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "rare",
+    price: 1400,
+    bonusDmg: 7,
+    bonusCrit: 0.05,
+    desc: "ลิมิเต็ดกล่องสุ่ม: ดาเมจ +7 | คริ +5% (ตีบวก +10 ได้)",
+  },
+  wand_thunder: {
+    name: "⚡ ไม้แกนพายุสายฟ้า [Epic]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "epic",
+    price: 2600,
+    bonusDmg: 10,
+    bonusCrit: 0.08,
+    desc: "ลิมิเต็ดกล่องสุ่ม: ดาเมจ +10 | คริ +8% (ตีบวก +10 ได้)",
+  },
+  wand_bloodmoon: {
+    name: "🩸 ไม้จันทราสีเลือด [Epic]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "epic",
+    price: 3600,
+    bonusDmg: 12,
+    bonusCrit: 0.1,
+    desc: "ลิมิเต็ดกล่องสุ่ม: ดาเมจ +12 | คริ +10% (ตีบวก +10 ได้)",
+  },
+  wand_phoenix_gold: {
+    name: "🐦 ไม้ทองคำฟีนิกซ์ [SSR]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 6000,
+    bonusDmg: 15,
+    bonusCrit: 0.12,
+    desc: "ลิมิเต็ดกล่องสุ่ม SSR: ดาเมจ +15 | คริ +12% (ตีบวก +10 ได้)",
+  },
+  wand_galaxy: {
+    name: "💫 ไม้ดาราจักรนิรันดร์ [Mythic]",
+    type: "wand",
+    shopHidden: true,
+    rarity: "mythic",
+    price: 10000,
+    bonusDmg: 20,
+    bonusCrit: 0.15,
+    desc: "สุดยอดไม้ Mythic: ดาเมจ +20 | คริ +15% (ตีบวก +10 ได้)",
+  },
+
+  // ===== 🛡️ 6 ชุดเกราะเวทมนตร์จากกล่องสุ่ม (ช่องสวมใส่ใหม่ถาวร +Max HP & ลดดาเมจ!) =====
+  armor_robe: {
+    name: "🧥 เสื้อคลุมนักเรียนเสริมเวท [Common]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "common",
+    price: 500,
+    bonusHp: 15,
+    dmgReduce: 0,
+    desc: "เกราะถาวร: Max HP +15 ในดันเจี้ยน & PvP",
+  },
+  armor_shadow: {
+    name: "🦇 ผ้าคลุมเงารัตติกาล [Rare]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "rare",
+    price: 1200,
+    bonusHp: 20,
+    dmgReduce: 0.03,
+    desc: "เกราะถาวร: Max HP +20 | ลดดาเมจที่โดน -3%",
+  },
+  armor_auror: {
+    name: "🛡️ เกราะมือปราบมาร [Rare]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "rare",
+    price: 2000,
+    bonusHp: 30,
+    dmgReduce: 0.05,
+    desc: "เกราะถาวร: Max HP +30 | ลดดาเมจที่โดน -5%",
+  },
+  armor_dragon: {
+    name: "🐉 เกราะเกล็ดมังกร [Epic]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "epic",
+    price: 3600,
+    bonusHp: 45,
+    dmgReduce: 0.08,
+    desc: "เกราะถาวร: Max HP +45 | ลดดาเมจที่โดน -8%",
+  },
+  armor_phoenix: {
+    name: "🔥 เสื้อคลุมขนฟีนิกซ์ [SSR]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 6500,
+    bonusHp: 60,
+    dmgReduce: 0.11,
+    desc: "เกราะ SSR ถาวร: Max HP +60 | ลดดาเมจที่โดน -11%",
+  },
+  armor_hogwarts: {
+    name: "👑 ผ้าคลุมผู้พิทักษ์ฮอกวอตส์ [Mythic]",
+    type: "armor",
+    shopHidden: true,
+    rarity: "mythic",
+    price: 12000,
+    bonusHp: 80,
+    dmgReduce: 0.15,
+    desc: "เกราะ Mythic ถาวร: Max HP +80 | ลดดาเมจที่โดน -15%",
+  },
+
+  // ===== ✨ 21 ไอเทมกดใช้จริง / บัฟ / ชุบชีวิต (ไม่มีขายในร้าน — หาจากกล่องสุ่ม & ผลผลิตสัตว์!) =====
+  phoenix_feather: {
+    name: "🪶 ขนนกฟีนิกซ์ชุบชีวิต [SSR]",
+    type: "active",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 2400,
+    desc: "ชุบชีวิตอัตโนมัติในดันเจี้ยนเดี่ยว / ชุบเพื่อนในตี้ / ใช้ชุบชีวิตสัตว์เลี้ยง!",
+  },
+  phoenix_tear: {
+    name: "💧 น้ำตาฟีนิกซ์ [SSR]",
+    type: "active",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 2200,
+    desc: "ใช้ชุบชีวิตสัตว์เลี้ยง หรือกดใช้รักษาห้องพยาบาลทุกระดับ + ฟื้น ⚡100%!",
+  },
+  upgrade_stone_100: {
+    name: "🔮 หินตีบวกติด 100% [SSR]",
+    type: "active",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 3000,
+    desc: "กดใช้บัฟ: ตีบวกไม้ครั้งถัดไปติด 100% ไม่แตกแน่นอน!",
+  },
+  choc_frog: {
+    name: "🍫 ช็อกโกแลตกบวิเศษ",
+    type: "active",
+    shopHidden: true,
+    rarity: "common",
+    price: 120,
+    desc: "กดใช้: ฟื้นสเตมิน่าทันที +30 ⚡",
+  },
+  butterbeer_gold: {
+    name: "🍺 บัตเตอร์เบียร์ทองคำ",
+    type: "active",
+    shopHidden: true,
+    rarity: "common",
+    price: 240,
+    desc: "กดใช้: ฟื้นสเตมิน่าทันที +60 ⚡",
+  },
+  elixir_stamina: {
+    name: "⚡ น้ำอมฤตพลังไร้ขีด",
+    type: "active",
+    shopHidden: true,
+    rarity: "rare",
+    price: 420,
+    desc: "กดใช้: ฟื้นสเตมิน่าเต็ม 100/100 ⚡ ทันที!",
+  },
+  mine_magnet: {
+    name: "🧲 แม่เหล็กดูดอัญมณี",
+    type: "active",
+    shopHidden: true,
+    rarity: "common",
+    price: 220,
+    desc: "กดใช้บัฟ: ขุดเหมืองรอบหน้าได้แร่เพิ่ม +2 ชิ้น + โอกาสแร่หายากพุ่ง!",
+  },
+  exp_candle: {
+    name: "🕯️ เทียนแห่งปัญญา (EXP×2)",
+    type: "active",
+    shopHidden: true,
+    rarity: "common",
+    price: 280,
+    desc: "กดใช้บัฟ: เคลียร์ดันเจี้ยนรอบหน้าได้ EXP ×2!",
+  },
+  leprechaun_coin: {
+    name: "💰 เหรียญเลเปรอคอน (งาน×2)",
+    type: "active",
+    shopHidden: true,
+    rarity: "rare",
+    price: 360,
+    desc: "กดใช้บัฟ: ทำงานรอบหน้าได้เงินรางวัล ×2!",
+  },
+  merlin_charm: {
+    name: "🛡️ ยันต์คุ้มครองเมอร์ลิน",
+    type: "active",
+    shopHidden: true,
+    rarity: "rare",
+    price: 900,
+    desc: "กดใช้บัฟ: กันเข้าห้องพยาบาล 1 ครั้งเมื่อแพ้ดันเจี้ยน (ประหยัดค่ารักษา!)",
+  },
+  casino_fate_coin: {
+    name: "🎲 เหรียญชะตาคาสิโน",
+    type: "active",
+    shopHidden: true,
+    rarity: "rare",
+    price: 600,
+    desc: "กดใช้บัฟ: ป้องกันคำสาปหมดตัวในคาสิโนได้ 1 ครั้ง!",
+  },
+  skill_coupon_50: {
+    name: "🎟️ คูปองลดค่าเรียนคาถา 50%",
+    type: "active",
+    shopHidden: true,
+    rarity: "rare",
+    price: 800,
+    desc: "กดใช้บัฟ: ลดค่าเล่าเรียนคาถาครั้งถัดไป 50%!",
+  },
+  jail_key: {
+    name: "🗝️ กุญแจแหกคุกอัซคาบัน",
+    type: "active",
+    shopHidden: true,
+    rarity: "rare",
+    price: 550,
+    desc: "กดใช้: หลุดออกจากคุกอัซคาบันทันทีฟรี!",
+  },
+  coma_cure: {
+    name: "💉 เซรุ่มฟื้นฟูโคม่า",
+    type: "active",
+    shopHidden: true,
+    rarity: "epic",
+    price: 1500,
+    desc: "กดใช้: หายป่วยออกจากห้องพยาบาลทันที (รวมบาดเจ็บหนัก 25,000 G!)",
+  },
+  rob_cloak: {
+    name: "🧥 ผ้าคลุมกันล้วงกระเป๋า (2 ชม.)",
+    type: "active",
+    shopHidden: true,
+    rarity: "common",
+    price: 250,
+    desc: "กดใช้: เปิดโล่กันเพื่อนล้วงกระเป๋าเพิ่มทันที 2 ชั่วโมง!",
+  },
+  dragon_blood: {
+    name: "🩸 เลือดมังกรเสริมพลัง",
+    type: "active",
+    shopHidden: true,
+    rarity: "epic",
+    price: 1100,
+    desc: "กดใช้บัฟ: ลงดันเจี้ยนรอบหน้าได้ Max HP +50 & โจมตีแรงขึ้น +20%!",
+  },
+  time_hourglass: {
+    name: "⏳ นาฬิกาทรายล้างคูลดาวน์",
+    type: "active",
+    shopHidden: true,
+    rarity: "rare",
+    price: 450,
+    desc: "กดใช้: ล้างคูลดาวน์ทำงาน + ขุดเหมือง + ปล้นธนาคารทั้งหมดทันที!",
+  },
+  gold_pouch_s: {
+    name: "👝 ถุงเกลเลียนลับ",
+    type: "active",
+    shopHidden: true,
+    rarity: "common",
+    price: 300,
+    desc: "กดเปิดรับเงินทันที 200–450 G!",
+  },
+  gold_pouch_l: {
+    name: "💰 หีบเกลเลียนกริงกอตส์",
+    type: "active",
+    shopHidden: true,
+    rarity: "epic",
+    price: 1600,
+    desc: "กดเปิดรับเงินทันที 1,200–2,500 G!",
+  },
+  gem_bundle: {
+    name: "💎 ห่ออัญมณีรวมมิตร",
+    type: "active",
+    shopHidden: true,
+    rarity: "rare",
+    price: 600,
+    desc: "กดเปิดรับอัญมณีสุ่ม 4–6 เม็ดเข้ากระเป๋า (มีลุ้นทับทิม/อเมทิสต์!)",
+  },
+  philosopher_shard: {
+    name: "🌟 เศษศิลาอาถรรพ์ [Mythic]",
+    type: "active",
+    shopHidden: true,
+    rarity: "mythic",
+    price: 6500,
+    desc: "กดเปิดรับ +5,000 G + ทับทิม×2 + อเมทิสต์×2 + ฟื้นสเตมิน่า 100%!",
+  },
+
+  // ===== 🥚 7 ไข่สัตว์หายาก & ไข่สัตว์ในตำนาน (ฟักใน #สัตว์เลี้ยง หรือกดฟักจากคลัง!) =====
+  egg_niffler: {
+    name: "🥚 ไข่สัตว์หายาก: นิฟเฟลอร์ [Rare]",
+    type: "egg",
+    petSpecies: "niffler",
+    shopHidden: true,
+    rarity: "rare",
+    price: 1200,
+    desc: "กดฟักเป็น 🦦 นิฟเฟลอร์นักล่าทอง (หาได้จากกล่องสุ่มเท่านั้น!)",
+  },
+  egg_hippogriff: {
+    name: "🥚 ไข่สัตว์หายาก: ฮิปโปกริฟฟ์ [Rare]",
+    type: "egg",
+    petSpecies: "hippogriff",
+    shopHidden: true,
+    rarity: "rare",
+    price: 1500,
+    desc: "กดฟักเป็น 🦅 ฮิปโปกริฟฟ์บัคบีค (หาได้จากกล่องสุ่มเท่านั้น!)",
+  },
+  egg_wolf: {
+    name: "🥚 ไข่สัตว์หายาก: หมาป่าจันทรา [Rare]",
+    type: "egg",
+    petSpecies: "wolf",
+    shopHidden: true,
+    rarity: "rare",
+    price: 1600,
+    desc: "กดฟักเป็น 🐺 หมาป่าจันทรา (หาได้จากกล่องสุ่มเท่านั้น!)",
+  },
+  egg_unicorn: {
+    name: "🥚 ไข่สัตว์หายาก: ยูนิคอร์น [Epic]",
+    type: "egg",
+    petSpecies: "unicorn",
+    shopHidden: true,
+    rarity: "epic",
+    price: 2200,
+    desc: "กดฟักเป็น 🦄 ยูนิคอร์นป่าต้องห้าม (หาได้จากกล่องสุ่มเท่านั้น!)",
+  },
+  egg_phoenix: {
+    name: "🌟 ไข่ในตำนาน: นกฟีนิกซ์ฟอกส์ [SSR]",
+    type: "egg",
+    petSpecies: "phoenix",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 5500,
+    desc: "กดฟักเป็น 🐦 นกฟีนิกซ์ฟอกส์ (ผลิตน้ำตาฟีนิกซ์ชุบชีวิตได้!)",
+  },
+  egg_basilisk: {
+    name: "🌟 ไข่ในตำนาน: บาซิลิสก์จิ๋ว [SSR]",
+    type: "egg",
+    petSpecies: "basilisk",
+    shopHidden: true,
+    rarity: "ssr",
+    price: 6000,
+    desc: "กดฟักเป็น 🐍 บาซิลิสก์จิ๋ว (ช่วยกัดพิษทำบอสเปราะ + ลุ้นทับทิม!)",
+  },
+  egg_dragon: {
+    name: "🌟 ไข่ในตำนาน: มังกรหางหนาม [Mythic]",
+    type: "egg",
+    petSpecies: "dragon",
+    shopHidden: true,
+    rarity: "mythic",
+    price: 8500,
+    desc: "กดฟักเป็น 🐉 มังกรหางหนามฮังการี (สุดยอดสัตว์ตำนานพ่นไฟถล่มบอส!)",
+  },
+
+  // ===== 🍖 อาหารสัตว์เลี้ยง 3 เกรด (ซื้อได้ที่เมนูสัตว์ใน #ตรอกไดแอกอน เท่านั้น!) =====
+  food_basic: {
+    name: "🌾 ขนมสัตว์วิเศษ",
+    type: "pet_food",
+    shopHidden: true,
+    price: 30,
+    hungerRestore: 35,
+    xpGain: 15,
+    harvestReduceMin: 0,
+    desc: "อาหารสัตว์: เพิ่มอิ่ม +35% • +15 EXP สัตว์",
+  },
+  food_premium: {
+    name: "🥩 เนื้อเวทมนตร์พรีเมียม",
+    type: "pet_food",
+    shopHidden: true,
+    price: 90,
+    hungerRestore: 70,
+    xpGain: 40,
+    harvestReduceMin: 0,
+    desc: "อาหารสัตว์เกรดดี: เพิ่มอิ่ม +70% • +40 EXP สัตว์",
+  },
+  food_nectar: {
+    name: "✨ น้ำหวานฟีนิกซ์",
+    type: "pet_food",
+    shopHidden: true,
+    price: 200,
+    hungerRestore: 100,
+    xpGain: 80,
+    harvestReduceMin: 30,
+    desc: "อาหารสัตว์สุดหรู: อิ่ม 100% • +80 EXP • เร่งเวลาผลผลิต -30 นาที!",
+  },
 };
+
+function getArmorEffectiveInfo(economyUser) {
+  const key = economyUser?.equippedArmor || null;
+  if (!key || !(economyUser?.inventory?.[key] > 0)) {
+    return { key: null, name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, dmgReduce: 0 };
+  }
+  const item = SHOP_ITEMS[key];
+  if (!item || item.type !== "armor") {
+    return { key: null, name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, dmgReduce: 0 };
+  }
+  return {
+    key,
+    name: item.name,
+    bonusHp: item.bonusHp || 0,
+    dmgReduce: item.dmgReduce || 0,
+  };
+}
 
 function isShopCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
@@ -127,6 +525,8 @@ function buildShopPanelPayload({ includeBankButtons = true } = {}) {
       "กดปุ่มด้านล่างได้เลย ไม่ต้องจำคำสั่ง!\n" +
         `• ทุกคนเริ่มต้นมีเงิน **${START_GALLEONS} G** และกดรับเงินรายวันได้ **+${DAILY_REWARD} G** ทุก 24 ชม.\n` +
         "• ซื้อไม้กายสิทธิ์ (ใส่ถาวร), น้ำยา, และ **ม้วนคาถาใช้ครั้งเดียว** *(ขายเฉพาะ 📙 ระดับกลาง & 📕 ระดับสูง)*\n" +
+        "• 🎁 **กล่องสุ่มเวทมนตร์:** เปิดลุ้น **🛡️ 6 ชุดเกราะเวทมนตร์ • 🪄 5 ไม้ลิมิเต็ด • 🪶 ขนนกฟีนิกซ์ชุบชีวิต • 🥚 ไข่สัตว์หายาก/ตำนาน!**\n" +
+        "• 🦉 **ร้านสัตว์วิเศษ:** ซื้อสัตว์ธรรมดา 4 ชนิด, อาหารสัตว์ 3 เกรด และขยายคอก *(ซื้อได้ที่นี่เท่านั้น!)*\n" +
         "• ⚠️ **คำเตือนม้วนคาถา:** ซื้อม้วนใช้ได้ครั้งเดียวและ **มีโอกาสร่ายพลาดสูง 22%** *(ลดลงตามเลเวลนักผจญภัย เหลือต่ำสุด 10% • อยากใช้ถาวร + แม่นกว่า หรืออยากได้คาถา 👑 ระดับต้องห้าม ให้ไปเข้าเรียนสอบที่ `#ศูนย์เรียนคาถา`!)*\n" +
         (includeBankButtons
           ? `• ร้อนเงินกู้กริงกอตส์ได้สูงสุด **${MAX_LOAN} G** *(ยิ่งกู้เยอะ แรงเริ่มประลองยิ่งลด เต็ม 1,000 G เหลือ 50%)*\n\n`
@@ -142,6 +542,16 @@ function buildShopPanelPayload({ includeBankButtons = true } = {}) {
       .setEmoji("🛒")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
+      .setCustomId("gacha:menu")
+      .setLabel("กล่องสุ่มเวทมนตร์")
+      .setEmoji("🎁")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("pets:shop")
+      .setLabel("ซื้อสัตว์ & อาหาร")
+      .setEmoji("🦉")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
       .setCustomId("vault:menu:open")
       .setLabel("คลังเก็บของ")
       .setEmoji("📦")
@@ -152,15 +562,12 @@ function buildShopPanelPayload({ includeBankButtons = true } = {}) {
     return { embeds: [embed], components: [row1] };
   }
 
-  row1.addComponents(
+  const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("bank:menu:daily")
       .setLabel(`รับเงินรายวัน (+${DAILY_REWARD} G)`)
       .setEmoji("🎁")
-      .setStyle(ButtonStyle.Success)
-  );
-
-  const row2 = new ActionRowBuilder().addComponents(
+      .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId("bank:menu:bal")
       .setLabel("เช็กเงิน & หนี้")
@@ -579,6 +986,7 @@ async function handleShopInteraction(interaction) {
 
 module.exports = {
   SHOP_ITEMS,
+  getArmorEffectiveInfo,
   isShopCommand,
   buildShopPanelPayload,
   handleShopCommand,

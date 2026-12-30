@@ -6,7 +6,7 @@ const {
   MessageFlags,
   UserSelectMenuBuilder,
 } = require("discord.js");
-const { SHOP_ITEMS } = require("./shop");
+const { SHOP_ITEMS, getArmorEffectiveInfo } = require("./shop");
 const { getWandEffectiveInfo } = require("./mining");
 const {
   SKILLS,
@@ -424,8 +424,10 @@ function createPlayer(id, name) {
   saveEconomy(economy);
 
   const wandInfo = getWandEffectiveInfo(user, user.equippedWand);
+  const armorInfo = getArmorEffectiveInfo(user);
   const skillSetup = getUserSkillSetup(id);
-  const maxSt = getMaxStamina(user.debt) + wandInfo.bonusStamina; // 50 - 105 ตามหนี้กริงกอตส์ + โบนัสไม้ +5
+  const maxSt = getMaxStamina(user.debt) + wandInfo.bonusStamina; // 50 - 115 ตามหนี้กริงกอตส์ + โบนัสไม้
+  const startHp = 100 + armorInfo.bonusHp;
 
   return {
     id,
@@ -433,11 +435,14 @@ function createPlayer(id, name) {
     wandName: wandInfo.displayName,
     wandDmg: wandInfo.totalDmg,
     wandCrit: wandInfo.bonusCrit,
+    armorName: armorInfo.name,
+    armorReduce: armorInfo.dmgReduce,
     advLevel: skillSetup.level,
     sigSkill: skillSetup.pvpSignature,
     sigUsed: false,
     luckyCrit: false,
-    hp: 100,
+    hp: startHp,
+    maxHp: startHp,
     stamina: maxSt,
     maxStamina: maxSt,
     shield: false,
@@ -980,6 +985,10 @@ function applyDamage(
       dmg = Math.round(dmg * 0.5);
       shieldNote = " *(ติดเกราะ ลดดาเมจ 50%)*";
     }
+  }
+
+  if (target.armorReduce > 0) {
+    dmg = Math.max(1, Math.round(dmg * (1 - target.armorReduce)));
   }
 
   target.hp = Math.max(0, target.hp - dmg);

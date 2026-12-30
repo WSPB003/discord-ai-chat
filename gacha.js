@@ -1,0 +1,523 @@
+const fs = require("fs");
+const path = require("path");
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  MessageFlags,
+} = require("discord.js");
+const { loadEconomy, saveEconomy, getEconomyUser } = require("./storage");
+const { SHOP_ITEMS } = require("./shop");
+
+const ASSETS_DIR = path.join(__dirname, "assets");
+const GACHA_BANNER_FILE = path.join(ASSETS_DIR, "gacha-banner.png");
+const GACHA_BANNER_NAME = "gacha-banner.png";
+
+const SSR_PITY_LIMIT = 10;
+const activeOpenLocks = new Set(); // userId -> prevent double-click while animating
+let onGachaPublicEvent = null;
+
+function setOnGachaPublicEvent(cb) {
+  onGachaPublicEvent = typeof cb === "function" ? cb : null;
+}
+
+const RARITIES = {
+  common: { key: "common", label: "Common", emoji: "⚪", color: 0x95a5a6, beam: "⬜ แสงสีเงินอ่อน..." },
+  rare: { key: "rare", label: "Rare", emoji: "🔵", color: 0x3498db, beam: "🔵 ลำแสงสีฟ้าเวทมนตร์พุ่งขึ้น!" },
+  epic: { key: "epic", label: "Epic", emoji: "🟣", color: 0x9b59b6, beam: "🟣 ลำแสงสีม่วงเข้มสั่นสะเทือน!!" },
+  ssr: { key: "ssr", label: "SSR", emoji: "🌟", color: 0xf1c40f, beam: "🌟✨ ลำแสงสีทองเจิดจรัสพุ่งทะลุเพดาน!!" },
+  mythic: { key: "mythic", label: "MYTHIC", emoji: "👑", color: 0xff3b7f, beam: "👑🌈 แสงรุ้งจักรวาลระเบิดทั่วตรอกไดแอกอน!!!" },
+};
+
+const LOOT_POOLS = {
+  common: [
+    "choc_frog",
+    "butterbeer_gold",
+    "mine_magnet",
+    "exp_candle",
+    "rob_cloak",
+    "gold_pouch_s",
+    "armor_robe",
+  ],
+  rare: [
+    "elixir_stamina",
+    "leprechaun_coin",
+    "merlin_charm",
+    "casino_fate_coin",
+    "skill_coupon_50",
+    "jail_key",
+    "time_hourglass",
+    "gem_bundle",
+    "armor_shadow",
+    "armor_auror",
+    "wand_frost",
+    "egg_niffler",
+    "egg_hippogriff",
+    "egg_wolf",
+  ],
+  epic: [
+    "coma_cure",
+    "dragon_blood",
+    "gold_pouch_l",
+    "armor_dragon",
+    "wand_thunder",
+    "wand_bloodmoon",
+    "egg_unicorn",
+  ],
+  ssr: [
+    "phoenix_feather",
+    "phoenix_tear",
+    "upgrade_stone_100",
+    "armor_phoenix",
+    "wand_phoenix_gold",
+    "egg_phoenix",
+    "egg_basilisk",
+  ],
+  mythic: [
+    "wand_galaxy",
+    "armor_hogwarts",
+    "philosopher_shard",
+    "egg_dragon",
+  ],
+};
+
+const GACHA_BOXES = {
+  student_box: {
+    key: "student_box",
+    emoji: "📦",
+    name: "กล่องนักเรียนฮอกวอตส์",
+    price: 250,
+    usesPity: false,
+    rates: [
+      { rarity: "common", weight: 64 },
+      { rarity: "rare", weight: 26 },
+      { rarity: "epic", weight: 8 },
+      { rarity: "ssr", weight: 1.8 },
+      { rarity: "mythic", weight: 0.2 },
+    ],
+    desc: "งบประหยัด • ลุ้นบัฟฟาร์มไว เกราะเริ่มต้น & สัตว์หายาก!",
+  },
+  wizard_box: {
+    key: "wizard_box",
+    emoji: "🔮",
+    name: "กล่องพ่อมดชั้นสูง",
+    price: 800,
+    usesPity: false,
+    rates: [
+      { rarity: "common", weight: 24 },
+      { rarity: "rare", weight: 46 },
+      { rarity: "epic", weight: 21 },
+      { rarity: "ssr", weight: 7.5 },
+      { rarity: "mythic", weight: 1.5 },
+    ],
+    desc: "คุ้มสุด! ลุ้น 🥚 สัตว์หายาก 4 ชนิด • 🛡️ เกราะ • 🪄 ไม้ลิมิเต็ด • 🪶 ขนนกชุบชีวิต!",
+  },
+  ssr_box: {
+    key: "ssr_box",
+    emoji: "👑",
+    name: "หีบต้องห้าม SSR",
+    price: 2500,
+    usesPity: true,
+    rates: [
+      { rarity: "rare", weight: 25 },
+      { rarity: "epic", weight: 40 },
+      { rarity: "ssr", weight: 27 },
+      { rarity: "mythic", weight: 8 },
+    ],
+    desc: "ระดับตำนาน! การันตี SSR/Mythic ครบ 10 ครั้ง • ลุ้น 💫 ไม้ดาราจักร • 👑 เกราะฮอกวอตส์ • 🐉 มังกร/ฟีนิกซ์!",
+  },
+};
+
+function fmt(n) {
+  return Math.floor(Number(n) || 0).toLocaleString();
+}
+
+function randInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pickRarityForBox(box, currentPity) {
+  if (box.usesPity && currentPity + 1 >= SSR_PITY_LIMIT) {
+    return {
+      rarity: Math.random() < 0.25 ? "mythic" : "ssr",
+      wasPity: true,
+    };
+  }
+  const total = box.rates.reduce((sum, r) => sum + r.weight, 0);
+  let roll = Math.random() * total;
+  for (const entry of box.rates) {
+    roll -= entry.weight;
+    if (roll <= 0) return { rarity: entry.rarity, wasPity: false };
+  }
+  return { rarity: box.rates[0].rarity, wasPity: false };
+}
+
+function rollBoxItem(boxKey, userId) {
+  const box = GACHA_BOXES[boxKey];
+  if (!box) return { ok: false, error: "❌ ไม่พบกล่องสุ่มนี้" };
+
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+
+  if (user.galleons < box.price) {
+    return {
+      ok: false,
+      error: `❌ เงินไม่พอเปิด ${box.emoji} **${box.name}** *(ต้องใช้ **${fmt(box.price)} G** • มี **${fmt(user.galleons)} G**)*`,
+    };
+  }
+
+  user.galleons -= box.price;
+  user.gachaPulls = (user.gachaPulls || 0) + 1;
+
+  const { rarity, wasPity } = pickRarityForBox(box, user.gachaPity || 0);
+  if (box.usesPity) {
+    if (rarity === "ssr" || rarity === "mythic") {
+      user.gachaPity = 0;
+    } else {
+      user.gachaPity = (user.gachaPity || 0) + 1;
+    }
+  }
+
+  const pool = LOOT_POOLS[rarity] || LOOT_POOLS.common;
+  const itemKey = pool[randInt(0, pool.length - 1)];
+  const item = SHOP_ITEMS[itemKey];
+  const hadBefore = (user.inventory[itemKey] || 0) > 0;
+
+  user.inventory[itemKey] = (user.inventory[itemKey] || 0) + 1;
+  saveEconomy(eco);
+
+  return {
+    ok: true,
+    box,
+    rarity,
+    wasPity,
+    itemKey,
+    item,
+    hadBefore,
+    galleonsLeft: user.galleons,
+    pityNow: user.gachaPity,
+    totalPulls: user.gachaPulls,
+  };
+}
+
+function buildGachaBannerAttachment() {
+  if (!fs.existsSync(GACHA_BANNER_FILE)) return null;
+  return {
+    attachment: new AttachmentBuilder(GACHA_BANNER_FILE, {
+      name: GACHA_BANNER_NAME,
+    }),
+    url: `attachment://${GACHA_BANNER_NAME}`,
+  };
+}
+
+function buildGachaMenuView(userId, notice = "") {
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+  const banner = buildGachaBannerAttachment();
+  const header = notice ? `${notice}\n\n` : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle("🎁 คลังกล่องสุ่มเวทมนตร์ตรอกไดแอกอน | Hogwarts Mystery Vault")
+    .setDescription(
+      `${header}💰 เงินสดของคุณ: **${fmt(user.galleons)} G** | 🎯 Pity หีบต้องห้าม: **${user.gachaPity}/${SSR_PITY_LIMIT}** *(เปิดไปแล้ว ${fmt(user.gachaPulls)} ครั้ง)*\n\n` +
+        `• 📦 **กล่องนักเรียน (\`250 G\`):** ${GACHA_BOXES.student_box.desc}\n` +
+        `• 🔮 **กล่องพ่อมดชั้นสูง (\`800 G\`):** ${GACHA_BOXES.wizard_box.desc}\n` +
+        `• 👑 **หีบต้องห้าม SSR (\`2,500 G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
+        `✨ **ของรางวัลลิมิเต็ดที่มีเอฟเฟกต์จริงทุกชิ้น:**\n` +
+        `• 🛡️ **6 ชุดเกราะเวทมนตร์** *(+15 ถึง +80 Max HP & ลดดาเมจสูงสุด -15%!)*\n` +
+        `• 🪄 **5 ไม้กายสิทธิ์ลิมิเต็ด** *(สูงสุด 💫 ไม้ดาราจักร ดาเมจ +20 คริ +15% • ตีบวก +10 ได้!)*\n` +
+        `• 🪶 **ขนนกฟีนิกซ์ชุบชีวิต** • 🔮 **หินตีบวกติด 100%** • 💉 **เซรุ่มโคม่า** • +18 ไอเทมบัฟ!\n` +
+        `• 🥚 **ไข่สัตว์หายาก 4 ชนิด & ไข่สัตว์ในตำนาน 3 ชนิด** *(ฟีนิกซ์ / บาซิลิสก์ / มังกร!)*`
+    )
+    .setColor(0x9b59b6);
+
+  if (banner) {
+    embed.setImage(banner.url);
+  }
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("gacha:open:student_box")
+      .setLabel("กล่องนักเรียน (250 G)")
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.galleons < GACHA_BOXES.student_box.price),
+    new ButtonBuilder()
+      .setCustomId("gacha:open:wizard_box")
+      .setLabel("กล่องพ่อมด (800 G)")
+      .setEmoji("🔮")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(user.galleons < GACHA_BOXES.wizard_box.price),
+    new ButtonBuilder()
+      .setCustomId("gacha:open:ssr_box")
+      .setLabel("หีบต้องห้าม SSR (2,500 G)")
+      .setEmoji("👑")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(user.galleons < GACHA_BOXES.ssr_box.price)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("gacha:rates")
+      .setLabel("ดูอัตราออก & รายชื่อของ")
+      .setEmoji("📜")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("vault:menu:open")
+      .setLabel("เปิดคลังเก็บของ")
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return {
+    embeds: [embed],
+    components: [row1, row2],
+    files: banner ? [banner.attachment] : [],
+  };
+}
+
+function buildGachaRatesView() {
+  const fmtPool = (r) =>
+    LOOT_POOLS[r].map((k) => SHOP_ITEMS[k]?.name || k).join(" • ");
+
+  const embed = new EmbedBuilder()
+    .setTitle("📜 อัตราการออก & รายชื่อไอเทมกล่องสุ่มเวทมนตร์")
+    .setDescription(
+      "• 📦 **กล่องนักเรียน (`250 G`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n" +
+        "• 🔮 **กล่องพ่อมดชั้นสูง (`800 G`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n" +
+        "• 👑 **หีบต้องห้าม SSR (`2,500 G`):** 🔵 25% | 🟣 40% | 🌟 27% | 👑 8% *(การันตี 🌟/👑 ทุก 10 ครั้ง!)*"
+    )
+    .addFields(
+      { name: "👑 MYTHIC", value: fmtPool("mythic") },
+      { name: "🌟 SSR", value: fmtPool("ssr") },
+      { name: "🟣 EPIC", value: fmtPool("epic") },
+      { name: "🔵 RARE", value: fmtPool("rare").slice(0, 1020) },
+      { name: "⚪ COMMON", value: fmtPool("common") }
+    )
+    .setColor(0xf1c40f);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("gacha:menu")
+      .setLabel("กลับหน้าเปิดกล่องสุ่ม")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  return { embeds: [embed], components: [row], files: [] };
+}
+
+function makeRouletteStrip(highlightEmoji) {
+  const icons = ["⚪", "🔵", "🟣", "🌟", "👑", "🛡️", "🪄", "🥚", "🪶", "🔮"];
+  const pick = () => icons[randInt(0, icons.length - 1)];
+  return `\`[ ${pick()} | ${pick()} | ▶ ${highlightEmoji} ◀ | ${pick()} | ${pick()} ]\``;
+}
+
+function isGachaCommand(content = "") {
+  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
+  return cmd === "!gacha" || cmd === "!กล่องสุ่ม" || cmd === "!สุ่มกล่อง" || cmd === "!box";
+}
+
+async function handleGachaCommand(message) {
+  await message.reply(buildGachaMenuView(message.author.id));
+}
+
+async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
+  if (!interaction.isButton()) return false;
+  if (!interaction.customId.startsWith("gacha:")) return false;
+
+  const userId = interaction.user.id;
+  const parts = interaction.customId.split(":");
+  const action = parts[1];
+  const isFromEphemeral = interaction.message?.flags?.has(
+    MessageFlags.Ephemeral
+  );
+
+  if (action === "menu") {
+    const payload = buildGachaMenuView(userId);
+    if (isFromEphemeral) {
+      await interaction.update({ ...payload, attachments: [] });
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
+  if (action === "rates") {
+    const payload = buildGachaRatesView();
+    if (isFromEphemeral) {
+      await interaction.update({ ...payload, attachments: [] });
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
+  if (action === "open") {
+    const boxKey = parts[2];
+    if (activeOpenLocks.has(userId)) {
+      await interaction.reply({
+        content: "⏳ รอกล่องเดิมเปิดเสร็จก่อนนะเพื่อน (อีก 1 วินาที)!",
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    const res = rollBoxItem(boxKey, userId);
+    if (!res.ok) {
+      const errView = buildGachaMenuView(userId, res.error);
+      if (isFromEphemeral) {
+        await interaction.update({ ...errView, attachments: [] });
+      } else {
+        await interaction.reply({ ...errView, flags: MessageFlags.Ephemeral });
+      }
+      return true;
+    }
+
+    activeOpenLocks.add(userId);
+    try {
+      const rInfo = RARITIES[res.rarity];
+      const doFakeout =
+        res.rarity === "mythic" ||
+        res.rarity === "ssr" ||
+        (res.rarity === "epic" && Math.random() < 0.4);
+
+      const frame1 = {
+        embeds: [
+          new EmbedBuilder()
+            .setTitle(`${res.box.emoji} กำลังเปิด ${res.box.name}...`)
+            .setDescription(
+              `🎰 **รูเล็ตเวทมนตร์กำลังหมุน!**\n` +
+                `${makeRouletteStrip("❓")}\n\n` +
+                `${doFakeout ? RARITIES.rare.beam : rInfo.beam}`
+            )
+            .setColor(doFakeout ? RARITIES.rare.color : rInfo.color),
+        ],
+        components: [],
+        attachments: [],
+        files: [],
+      };
+
+      if (isFromEphemeral) {
+        await interaction.update(frame1);
+      } else {
+        await interaction.reply({ ...frame1, flags: MessageFlags.Ephemeral });
+      }
+
+      if (!fastMode) {
+        await sleep(850);
+
+        const frame2Desc = doFakeout
+          ? `🎰 **รูเล็ตชะลอความเร็ว... ทันใดนั้น!!**\n` +
+            `${makeRouletteStrip(rInfo.emoji)}\n\n` +
+            `⚡💥 **ลำแสงแตกพลิกล็อก!!** ${rInfo.beam}`
+          : `🎰 **รูเล็ตกำลังจะหยุดลงแล้ว...**\n` +
+            `${makeRouletteStrip(rInfo.emoji)}\n\n` +
+            `${rInfo.beam}`;
+
+        await interaction.editReply({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle(`${res.box.emoji} ${doFakeout ? "⚡ พลิกล็อก!!" : "กำลังเผยรางวัล..."}`)
+              .setDescription(frame2Desc)
+              .setColor(rInfo.color),
+          ],
+          components: [],
+        });
+
+        await sleep(850);
+      }
+
+      const pityTag = res.wasPity ? "\n🎯 **การันตี Pity ครบ 10 ครั้งทำงาน!!**" : "";
+      const dupTag =
+        res.hadBefore && (res.item.type === "wand" || res.item.type === "armor")
+          ? "\n*(ได้ซ้ำ — เก็บไว้ส่งให้เพื่อนหรือขายคืน 50% ในคลังได้!)*"
+          : "";
+      const nextHint =
+        res.item.type === "egg"
+          ? "\n🥚 *ไปฟักไข่ได้ที่ห้อง **#สัตว์เลี้ยง** เลย!*"
+          : res.item.type === "armor" || res.item.type === "wand"
+            ? "\n🛡️ *กดปุ่ม **📦 เปิดคลังเก็บของ** เพื่อสวมใส่ได้ทันที!*"
+            : "\n✨ *กดปุ่ม **📦 เปิดคลังเก็บของ** เพื่อกดใช้งานได้เลย!*";
+
+      const revealEmbed = new EmbedBuilder()
+        .setTitle(`${rInfo.emoji} [${rInfo.label}] เปิดได้: ${res.item.name}!!`)
+        .setDescription(
+          `${makeRouletteStrip(rInfo.emoji)}\n\n` +
+            `🎁 **รางวัล:** **${res.item.name}**\n` +
+            `✨ **ความสามารถ:** ${res.item.desc}${pityTag}${dupTag}${nextHint}\n\n` +
+            `💰 เงินคงเหลือ: **${fmt(res.galleonsLeft)} G**` +
+            (res.box.usesPity ? ` • 🎯 Pity หีบต้องห้าม: **${res.pityNow}/${SSR_PITY_LIMIT}**` : "")
+        )
+        .setColor(rInfo.color);
+
+      const actionRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`gacha:open:${res.box.key}`)
+          .setLabel(`เปิดอีกครั้ง (${fmt(res.box.price)} G)`)
+          .setEmoji(res.box.emoji)
+          .setStyle(ButtonStyle.Danger)
+          .setDisabled(res.galleonsLeft < res.box.price),
+        new ButtonBuilder()
+          .setCustomId("gacha:menu")
+          .setLabel("เลือกกล่องอื่น")
+          .setEmoji("🎁")
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId("vault:menu:open")
+          .setLabel("เปิดคลังเก็บของ")
+          .setEmoji("📦")
+          .setStyle(ButtonStyle.Secondary)
+      );
+
+      await interaction.editReply({
+        embeds: [revealEmbed],
+        components: [actionRow],
+      });
+
+      // ประกาศอวดหน้าห้องเมื่อเปิดได้ Epic / SSR / Mythic!
+      if (
+        res.rarity === "epic" ||
+        res.rarity === "ssr" ||
+        res.rarity === "mythic"
+      ) {
+        const crown =
+          res.rarity === "mythic"
+            ? "👑🌈 **MYTHIC แตก!! ทั้งตรอกไดแอกอนสั่นสะเทือน!!**"
+            : res.rarity === "ssr"
+              ? "🌟🔥 **SSR แตก!! ดวงโคตรเทพ!!**"
+              : "🟣✨ **เปิดได้ของระดับ Epic!**";
+        await interaction.channel
+          ?.send(
+            `${crown} <@${userId}> เปิด ${res.box.emoji} **${res.box.name}** ได้รับ **${res.item.name}**!!`
+          )
+          .catch(() => {});
+        if (onGachaPublicEvent) onGachaPublicEvent(interaction.channelId);
+      }
+    } finally {
+      activeOpenLocks.delete(userId);
+    }
+    return true;
+  }
+
+  return false;
+}
+
+module.exports = {
+  GACHA_BOXES,
+  RARITIES,
+  LOOT_POOLS,
+  SSR_PITY_LIMIT,
+  rollBoxItem,
+  isGachaCommand,
+  buildGachaMenuView,
+  handleGachaCommand,
+  handleGachaInteraction,
+  setOnGachaPublicEvent,
+};

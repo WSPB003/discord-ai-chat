@@ -130,6 +130,11 @@ function maybeTriggerBankruptCurse(userId) {
   if (Math.random() >= BANKRUPT_CURSE_CHANCE) {
     return { triggered: false, wiped: 0, balance: user.galleons };
   }
+  if (user.buffs?.casinoFate) {
+    delete user.buffs.casinoFate;
+    saveEconomy(eco);
+    return { triggered: false, savedByFateCoin: true, wiped: 0, balance: user.galleons };
+  }
   const wiped = user.galleons;
   user.galleons = 0;
   saveEconomy(eco);

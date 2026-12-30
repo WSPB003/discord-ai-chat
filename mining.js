@@ -819,13 +819,16 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
     const stNote =
       nextCfg.bonusStamina > 0 ? ` + **แรงเริ่ม +${nextCfg.bonusStamina}**` : "";
 
+    const hasStone100 = Boolean(ecoUser.buffs?.upgradeStone100);
     const fw = nextCfg.failWeights;
     const riskNote =
-      nextCfg.chance >= 1
-        ? "การันตีติด 100%!"
-        : `⚠️ ถ้าพลาดสุ่ม: 🛡️ คงเดิม **${fw.stay}%** • 📉 ลด -1 **${fw.drop}%** • 💥 แตกกลับ \`+0\` **${fw.reset}%** *(ไม้ไม่หาย!)*`;
+      hasStone100
+        ? "🔮 **บัฟหินตีบวกติด 100% พร้อมทำงาน! การันตีติดแน่นอนไม่แตก!**"
+        : nextCfg.chance >= 1
+          ? "การันตีติด 100%!"
+          : `⚠️ ถ้าพลาดสุ่ม: 🛡️ คงเดิม **${fw.stay}%** • 📉 ลด -1 **${fw.drop}%** • 💥 แตกกลับ \`+0\` **${fw.reset}%** *(ไม้ไม่หาย!)*`;
     upgradeDetails =
-      `🔮 **ตีบวกขึ้นระดับ \`+${nextLvl}\`** *(โอกาสสำเร็จ **${Math.round(nextCfg.chance * 100)}%**)*\n` +
+      `🔮 **ตีบวกขึ้นระดับ \`+${nextLvl}\`** *(โอกาสสำเร็จ **${hasStone100 ? 100 : Math.round(nextCfg.chance * 100)}%**)*\n` +
       `${riskNote}\n` +
       `📈 พลังที่จะได้: ดาเมจ **+${info.totalDmg} ➜ +${nextTotalDmg}**${stNote}\n\n` +
       `📦 **วัตถุดิบที่ต้องใช้:**\n` +
@@ -1097,15 +1100,23 @@ async function handleMineInteraction(interaction) {
       return true;
     }
 
-    const dropCount = randInt(currentPick.minDrops, currentPick.maxDrops);
-    const foundMap = {};
-    const foundRare = [];
-
     const eco = loadEconomy();
     const ecoUser = getEconomyUser(eco, userId);
 
+    const usedMagnet = Boolean(ecoUser.buffs?.mineMagnet);
+    if (usedMagnet) {
+      delete ecoUser.buffs.mineMagnet;
+    }
+    const effectivePick = usedMagnet
+      ? { ...currentPick, rareBoost: (currentPick.rareBoost || 1) + 0.6 }
+      : currentPick;
+    const dropCount =
+      randInt(currentPick.minDrops, currentPick.maxDrops) + (usedMagnet ? 2 : 0);
+    const foundMap = {};
+    const foundRare = [];
+
     for (let i = 0; i < dropCount; i++) {
-      const gem = rollOneGem(currentPick);
+      const gem = rollOneGem(effectivePick);
       foundMap[gem.key] = (foundMap[gem.key] || 0) + 1;
       ecoUser.gems[gem.key] = (ecoUser.gems[gem.key] || 0) + 1;
       if (gem.rare) foundRare.push(gem);
@@ -1262,7 +1273,12 @@ async function handleMineInteraction(interaction) {
     const mUser = getMiningUser(mStats, userId);
     mUser.upgradesAttempted += 1;
 
-    const succeeded = Math.random() <= cfg.chance;
+    const usedStone100 = Boolean(ecoUser.buffs?.upgradeStone100);
+    if (usedStone100) {
+      delete ecoUser.buffs.upgradeStone100;
+    }
+
+    const succeeded = usedStone100 || Math.random() <= cfg.chance;
     let failOutcome = null; // "stay" | "drop" | "reset"
     if (succeeded) {
       ecoUser.wandUpgrades[targetKey] = nextLvl;

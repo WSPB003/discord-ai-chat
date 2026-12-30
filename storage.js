@@ -13,6 +13,7 @@ const CASINO_STATS_FILE = path.join(DATA_DIR, "casino-stats.json");
 const MINING_STATS_FILE = path.join(DATA_DIR, "mining-stats.json");
 const CRIME_STATS_FILE = path.join(DATA_DIR, "crime-stats.json");
 const RPG_STATS_FILE = path.join(DATA_DIR, "rpg-stats.json");
+const PETS_FILE = path.join(DATA_DIR, "pets-stats.json");
 const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
 const FLUSH_DEBOUNCE_MS = 1200; // รวมรอบเขียนไฟล์ภายใน 1.2 วิ ลด Disk I/O บน Railway
@@ -255,6 +256,10 @@ function getEconomyUser(economy, userId) {
       debt: 0,
       lastDaily: 0,
       equippedWand: null,
+      equippedArmor: null,
+      gachaPity: 0,
+      gachaPulls: 0,
+      buffs: {},
       inventory: {},
       customItems: {},
       gems: {},
@@ -270,6 +275,10 @@ function getEconomyUser(economy, userId) {
   if (typeof u.debt !== "number") u.debt = 0;
   if (typeof u.lastDaily !== "number") u.lastDaily = 0;
   if (u.equippedWand === undefined) u.equippedWand = null;
+  if (u.equippedArmor === undefined) u.equippedArmor = null;
+  if (typeof u.gachaPity !== "number" || u.gachaPity < 0) u.gachaPity = 0;
+  if (typeof u.gachaPulls !== "number" || u.gachaPulls < 0) u.gachaPulls = 0;
+  if (!u.buffs || typeof u.buffs !== "object") u.buffs = {};
   if (!u.inventory || typeof u.inventory !== "object") u.inventory = {};
   if (!u.customItems || typeof u.customItems !== "object") u.customItems = {};
   if (!u.gems || typeof u.gems !== "object") u.gems = {};
@@ -477,6 +486,40 @@ function getRpgUser(stats, userId) {
   return u;
 }
 
+// ===== Magical Creatures / Pets Stats (data/pets-stats.json) =====
+function loadPetStats() {
+  return readJsonSafe(PETS_FILE);
+}
+
+function savePetStats(stats) {
+  saveJsonCached(PETS_FILE, stats);
+}
+
+function getPetUser(stats, userId) {
+  if (!stats[userId] || typeof stats[userId] !== "object") {
+    stats[userId] = {
+      barnSlots: 3,
+      pets: [],
+      activeCompanionId: null,
+      showcasePetId: null,
+      arenaWins: 0,
+      arenaLosses: 0,
+      totalHarvests: 0,
+      petSeq: 1,
+    };
+  }
+  const u = stats[userId];
+  if (typeof u.barnSlots !== "number" || u.barnSlots < 3) u.barnSlots = 3;
+  if (!Array.isArray(u.pets)) u.pets = [];
+  if (u.activeCompanionId === undefined) u.activeCompanionId = null;
+  if (u.showcasePetId === undefined) u.showcasePetId = null;
+  if (typeof u.arenaWins !== "number") u.arenaWins = 0;
+  if (typeof u.arenaLosses !== "number") u.arenaLosses = 0;
+  if (typeof u.totalHarvests !== "number") u.totalHarvests = 0;
+  if (typeof u.petSeq !== "number" || u.petSeq < 1) u.petSeq = u.pets.length + 1;
+  return u;
+}
+
 // ===== Admin Reset Helpers (ไม่ลบ panels.json เพื่อไม่ให้แผงปุ่มกดทุกห้องพัง) =====
 function resetAllPlayerData({ includeStats = true } = {}) {
   saveJsonCached(ECONOMY_FILE, {}, { immediate: true });
@@ -487,6 +530,7 @@ function resetAllPlayerData({ includeStats = true } = {}) {
     saveJsonCached(MINING_STATS_FILE, {}, { immediate: true });
     saveJsonCached(CRIME_STATS_FILE, {}, { immediate: true });
     saveJsonCached(RPG_STATS_FILE, {}, { immediate: true });
+    saveJsonCached(PETS_FILE, {}, { immediate: true });
   }
 }
 
@@ -519,6 +563,10 @@ function resetUserData(userId, { includeStats = true } = {}) {
     const rpg = loadRpgStats();
     delete rpg[userId];
     saveJsonCached(RPG_STATS_FILE, rpg, { immediate: true });
+
+    const pets = loadPetStats();
+    delete pets[userId];
+    saveJsonCached(PETS_FILE, pets, { immediate: true });
   }
 }
 
@@ -540,6 +588,7 @@ module.exports = {
   MINING_STATS_FILE,
   CRIME_STATS_FILE,
   RPG_STATS_FILE,
+  PETS_FILE,
   PANELS_FILE,
   START_GALLEONS,
   flushAllCaches,
@@ -565,6 +614,9 @@ module.exports = {
   loadRpgStats,
   saveRpgStats,
   getRpgUser,
+  loadPetStats,
+  savePetStats,
+  getPetUser,
   resetAllPlayerData,
   resetUserData,
   loadPanels,
