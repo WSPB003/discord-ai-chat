@@ -182,9 +182,9 @@ const GACHA_BOXES = {
     rates: [
       { rarity: "common", weight: 64 },
       { rarity: "rare", weight: 26 },
-      { rarity: "epic", weight: 8 },
-      { rarity: "ssr", weight: 1.8 },
-      { rarity: "mythic", weight: 0.2 },
+      { rarity: "epic", weight: 8.2 },
+      { rarity: "ssr", weight: 1.7 },
+      { rarity: "mythic", weight: 0.1 },
     ],
     desc: "งบประหยัด • ลุ้นบัฟฟาร์มไว + 💎 อัญมณีตีบวก 100% + 💍📿🪬 เครื่องประดับ +MP (Epic) & สัตว์หายาก!",
   },
@@ -197,9 +197,9 @@ const GACHA_BOXES = {
     rates: [
       { rarity: "common", weight: 24 },
       { rarity: "rare", weight: 46 },
-      { rarity: "epic", weight: 21 },
+      { rarity: "epic", weight: 22 },
       { rarity: "ssr", weight: 7.5 },
-      { rarity: "mythic", weight: 1.5 },
+      { rarity: "mythic", weight: 0.5 },
     ],
     desc: "คุ้มสุด! ลุ้น 💍📿🪬 เครื่องประดับ +MP (Epic) + 💎 อัญมณีตีบวก 100% + 🗡️ เจาะเกราะ / 🩸 ตัดดูดเลือด + สัตว์หายาก!",
   },
@@ -210,13 +210,11 @@ const GACHA_BOXES = {
     price: 100000,
     usesPity: true,
     rates: [
-      { rarity: "common", weight: 20 },
-      { rarity: "rare", weight: 35 },
-      { rarity: "epic", weight: 27 },
-      { rarity: "ssr", weight: 14 },
-      { rarity: "mythic", weight: 4 },
+      { rarity: "epic", weight: 79 },
+      { rarity: "ssr", weight: 20 },
+      { rarity: "mythic", weight: 1 },
     ],
-    desc: "เฉพาะหีบแสน (Pity 30): 💍 แหวน / 📿 สร้อย / 🪬 กำไล (+Max MP!) + ☠️ ไม้เอลเดอร์ยมทูต + 👑 มังกรจักรพรรดิ!",
+    desc: "การันตีขั้นต่ำ 🟣 Epic+ (ไม่มี Common/Rare!) • Pity 30 • ☠️ ไม้เอลเดอร์ยมทูต + 👑 มังกรจักรพรรดิ!",
   },
 };
 
@@ -235,7 +233,7 @@ function sleep(ms) {
 function pickRarityForBox(box, currentPity) {
   if (box.usesPity && currentPity + 1 >= SSR_PITY_LIMIT) {
     return {
-      rarity: Math.random() < 0.25 ? "mythic" : "ssr",
+      rarity: Math.random() < 0.08 ? "mythic" : "ssr",
       wasPity: true,
     };
   }
@@ -387,9 +385,9 @@ function buildGachaRatesView() {
   const embed = new EmbedBuilder()
     .setTitle("📜 อัตราการออก & รายชื่อไอเทมกล่องสุ่มเวทมนตร์")
     .setDescription(
-      `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n` +
-        `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +13 ของเทพเฉพาะหีบแสน!)*`
+      `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ⚪ 64% | 🔵 26% | 🟣 8.2% | 🌟 1.7% | 👑 0.1%\n` +
+        `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 22% | 🌟 7.5% | 👑 0.5%\n` +
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ~~⚪ 0%~~ | ~~🔵 0%~~ | 🟣 **79%** | 🌟 **20%** | 👑 **1%** *(ไม่มี Common/Rare! • การันตี 🌟/👑 ทุก 30 ครั้ง • +13 ของเทพเฉพาะหีบแสน!)*`
     )
     .addFields(
       { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList(ssrOnlyAll) },
