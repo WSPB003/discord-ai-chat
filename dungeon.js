@@ -414,13 +414,20 @@ function grantDungeonVictoryRewards(userId, spec) {
     drops.push(`🏆 **${trophy}** ×1`);
   }
 
-  // 4) 🌟 ไข่สัตว์ในตำนานดรอป % น้อยจากบอสดันเจี้ยนชั้น 15–30! (1.5% / 2.5% / 3.5% / 5%)
+  // 4) 🌟 ไข่สัตว์ในตำนานดรอป % น้อยมากๆ จากบอสดันเจี้ยนชั้น 15–30! (0.1% / 0.2% / 0.35% / 0.5%)
   if (spec.isBoss && spec.floor >= 15) {
     const legEggChance =
-      spec.floor >= 30 ? 0.05 : spec.floor >= 25 ? 0.035 : spec.floor >= 20 ? 0.025 : 0.015;
+      spec.floor >= 30
+        ? 0.005
+        : spec.floor >= 25
+          ? 0.0035
+          : spec.floor >= 20
+            ? 0.002
+            : 0.001;
     if (Math.random() < legEggChance) {
-      const legEggs = ["egg_phoenix", "egg_basilisk", "egg_dragon"];
-      const pickedEgg = legEggs[randInt(0, legEggs.length - 1)];
+      const r = Math.random();
+      const pickedEgg =
+        r < 0.1 ? "egg_dragon" : r < 0.55 ? "egg_phoenix" : "egg_basilisk";
       ecoUser.inventory[pickedEgg] = (ecoUser.inventory[pickedEgg] || 0) + 1;
       drops.push(`🌟 **${SHOP_ITEMS[pickedEgg].name}** ×1!!`);
     }
