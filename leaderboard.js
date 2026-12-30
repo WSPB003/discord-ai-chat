@@ -1,0 +1,636 @@
+const fs = require("fs");
+const path = require("path");
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  MessageFlags,
+  StringSelectMenuBuilder,
+} = require("discord.js");
+const {
+  loadEconomy,
+  loadRpgStats,
+  loadPvpStats,
+  loadCasinoStats,
+  loadCrimeStats,
+  loadWorkStats,
+  loadMiningStats,
+} = require("./storage");
+
+const ASSETS_DIR = path.join(__dirname, "assets");
+const LB_BANNER_FILE = path.join(ASSETS_DIR, "leaderboard-banner.png");
+const LB_BANNER_NAME = "leaderboard-banner.png";
+
+const AUTO_REFRESH_MS = 5 * 60 * 1000; // รีเฟรชกระดานอัตโนมัติทุก 5 นาที
+const MANUAL_REFRESH_COOLDOWN_MS = 10 * 1000; // กันกดปุ่มรีเฟรชถี่เกิน 10 วิ
+
+let autoRefreshTimer = null;
+let lastManualRefreshAt = 0;
+
+function fmt(n) {
+  return Math.floor(Number(n) || 0).toLocaleString();
+}
+
+function fmtSigned(n) {
+  const v = Math.floor(Number(n) || 0);
+  return v >= 0 ? `+${v.toLocaleString()}` : v.toLocaleString();
+}
+
+function buildLeaderboardBannerAttachment() {
+  if (!fs.existsSync(LB_BANNER_FILE)) return null;
+  return {
+    attachment: new AttachmentBuilder(LB_BANNER_FILE, {
+      name: LB_BANNER_NAME,
+    }),
+    url: `attachment://${LB_BANNER_NAME}`,
+  };
+}
+
+// ===== คำนวณอันดับครบทั้ง 7 หมวด =====
+const CATEGORIES = {
+  wealth: {
+    key: "wealth",
+    emoji: "💰",
+    name: "มหาเศรษฐีฮอกวอตส์",
+    short: "มหาเศรษฐี",
+    color: 0xf1c40f,
+    getRows() {
+      const data = loadEconomy();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => {
+          const cash = Number(u.galleons) || 0;
+          const vault = Number(u.bankBalance) || 0;
+          const total = cash + vault;
+          return { uid, score: total, cash, vault, debt: Number(u.debt) || 0 };
+        })
+        .filter((r) => r.score > 0)
+        .sort((a, b) => b.score - a.score);
+    },
+    formatRow(r) {
+      const vaultTag = r.vault > 0 ? ` *(สด ${fmt(r.cash)} • ฝาก ${fmt(r.vault)})*` : "";
+      return `**${fmt(r.score)} G**${vaultTag}`;
+    },
+    formatTop1(r) {
+      return `<@${r.uid}> — **${fmt(r.score)} G**`;
+    },
+  },
+
+  dungeon: {
+    key: "dungeon",
+    emoji: "🏰",
+    name: "ผู้พิชิตหอคอยดันเจี้ยน",
+    short: "ดันเจี้ยน & เลเวล",
+    color: 0x9b59b6,
+    getRows() {
+      const data = loadRpgStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          highest: Number(u.highestCleared) || 0,
+          level: Number(u.level) || 1,
+          bosses: Number(u.bossesKilled) || 0,
+          runs: Number(u.clearedRuns) || 0,
+        }))
+        .filter((r) => r.highest > 0 || r.level > 1)
+        .sort((a, b) => {
+          if (b.highest !== a.highest) return b.highest - a.highest;
+          if (b.level !== a.level) return b.level - a.level;
+          return b.bosses - a.bosses;
+        });
+    },
+    formatRow(r) {
+      return `**ชั้น ${r.highest}/30** • **Lv.${r.level}** *(บอส ${r.bosses} ตัว)*`;
+    },
+    formatTop1(r) {
+      return `<@${r.uid}> — **ชั้น ${r.highest}/30 • Lv.${r.level}**`;
+    },
+  },
+
+  pvp: {
+    key: "pvp",
+    emoji: "⚔️",
+    name: "ราชันย์ลานประลอง PvP",
+    short: "ลานประลอง PvP",
+    color: 0xe74c3c,
+    getRows() {
+      const data = loadPvpStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          wins: Number(u.wins) || 0,
+          losses: Number(u.losses) || 0,
+          streak: Number(u.streak) || 0,
+          bestStreak: Number(u.bestStreak) || 0,
+        }))
+        .filter((r) => r.wins > 0 || r.losses > 0)
+        .sort((a, b) => {
+          if (b.wins !== a.wins) return b.wins - a.wins;
+          if (b.bestStreak !== a.bestStreak) return b.bestStreak - a.bestStreak;
+          return a.losses - b.losses;
+        });
+    },
+    formatRow(r) {
+      const total = r.wins + r.losses;
+      const wr = total > 0 ? Math.round((r.wins / total) * 100) : 0;
+      return `ชนะ **${r.wins}** / แพ้ ${r.losses} *(WR ${wr}% • 🔥 Best ${r.bestStreak})*`;
+    },
+    formatTop1(r) {
+      return `<@${r.uid}> — **ชนะ ${r.wins} ครั้ง** *(🔥 ${r.bestStreak})*`;
+    },
+  },
+
+  casino: {
+    key: "casino",
+    emoji: "🎰",
+    name: "เจ้าพ่อคาสิโนพ่อมด",
+    short: "สายปั่นคาสิโน",
+    color: 0x2ecc71,
+    getRows() {
+      const data = loadCasinoStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          netProfit: Number(u.netProfit) || 0,
+          games: Number(u.games) || 0,
+          biggestWin: Number(u.biggestWin) || 0,
+          jackpots: Number(u.jackpots) || 0,
+        }))
+        .filter((r) => r.games > 0)
+        .sort((a, b) => {
+          if (b.netProfit !== a.netProfit) return b.netProfit - a.netProfit;
+          return b.biggestWin - a.biggestWin;
+        });
+    },
+    formatRow(r) {
+      return `กำไรสุทธิ **${fmtSigned(r.netProfit)} G** *(เล่น ${r.games} ตา • แจ็กพอต ${r.jackpots})*`;
+    },
+    formatTop1(r) {
+      return `<@${r.uid}> — **${fmtSigned(r.netProfit)} G**`;
+    },
+  },
+
+  heist: {
+    key: "heist",
+    emoji: "🥷",
+    name: "โจรตัวพ่อกริงกอตส์",
+    short: "โจรตัวพ่อ",
+    color: 0xc0392b,
+    getRows() {
+      const data = loadCrimeStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          totalStolen: Number(u.totalStolen) || 0,
+          heistsWon: Number(u.heistsWon) || 0,
+          robsWon: Number(u.robsWon) || 0,
+          timesJailed: Number(u.timesJailed) || 0,
+        }))
+        .filter((r) => r.totalStolen > 0)
+        .sort((a, b) => b.totalStolen - a.totalStolen);
+    },
+    formatRow(r) {
+      return `ปล้นรวม **${fmt(r.totalStolen)} G** *(สำเร็จ ${r.heistsWon + r.robsWon} • ติดคุก ${r.timesJailed})*`;
+    },
+    formatTop1(r) {
+      return `<@${r.uid}> — **${fmt(r.totalStolen)} G**`;
+    },
+  },
+
+  work: {
+    key: "work",
+    emoji: "🌿",
+    name: "ยอดพนักงานดีเด่นฮอกวอตส์",
+    short: "ยอดพนักงาน",
+    color: 0x27ae60,
+    getRows() {
+      const data = loadWorkStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          xp: Number(u.xp) || 0,
+          level: Number(u.level) || 1,
+          totalWorks: Number(u.totalWorks) || 0,
+          successes: Number(u.successes) || 0,
+        }))
+        .filter((r) => r.totalWorks > 0 || r.xp > 0)
+        .sort((a, b) => {
+          if (b.xp !== a.xp) return b.xp - a.xp;
+          return b.successes - a.successes;
+        });
+    },
+    formatRow(r) {
+      return `**Lv.${r.level}** • **${fmt(r.xp)} XP** *(ทำงาน ${r.totalWorks} ครั้ง)*`;
+    },
+    formatTop1(r) {
+      return `<@${r.uid}> — **Lv.${r.level} (${fmt(r.xp)} XP)**`;
+    },
+  },
+
+  mine: {
+    key: "mine",
+    emoji: "⛏️",
+    name: "ราชาเหมืองคริสตัล",
+    short: "ราชาเหมือง",
+    color: 0x1abc9c,
+    getRows() {
+      const data = loadMiningStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          gemsFound: Number(u.gemsFound) || 0,
+          totalMines: Number(u.totalMines) || 0,
+        }))
+        .filter((r) => r.gemsFound > 0 || r.totalMines > 0)
+        .sort((a, b) => {
+          if (b.gemsFound !== a.gemsFound) return b.gemsFound - a.gemsFound;
+          return b.totalMines - a.totalMines;
+        });
+    },
+    formatRow(r) {
+      return `ขุดเจอ **${fmt(r.gemsFound)} ชิ้น** *(ลงเหมือง ${fmt(r.totalMines)} รอบ)*`;
+    },
+    formatTop1(r) {
+      return `<@${r.uid}> — **${fmt(r.gemsFound)} ชิ้น**`;
+    },
+  },
+};
+
+const CATEGORY_ORDER = [
+  "wealth",
+  "dungeon",
+  "pvp",
+  "casino",
+  "heist",
+  "work",
+  "mine",
+];
+
+function buildCategorySelectRow(selectedKey = null) {
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId("lb:select")
+      .setPlaceholder("🏆 เลือกหมวดเพื่อดูตาราง Top 10 แบบละเอียด...")
+      .addOptions(
+        CATEGORY_ORDER.map((key) => {
+          const c = CATEGORIES[key];
+          return {
+            label: `Top 10 ${c.name}`,
+            description: `ดูอันดับ 1–10 หมวด${c.short}`,
+            value: key,
+            emoji: c.emoji,
+            default: key === selectedKey,
+          };
+        })
+      )
+  );
+}
+
+// ===== แผง Dashboard หลักห้อง #หอเกียรติยศ =====
+function buildLeaderboardPanelPayload() {
+  const banner = buildLeaderboardBannerAttachment();
+  const medals = ["🥇", "🥈", "🥉", "`#4`", "`#5`"];
+
+  // 1) แชมป์อันดับ 1 ของทุกหมวด (7 สาย)
+  const champLines = CATEGORY_ORDER.map((key) => {
+    const c = CATEGORIES[key];
+    const rows = c.getRows();
+    const top1 = rows[0] ? c.formatTop1(rows[0]) : "*ยังไม่มีผู้ครองตำแหน่ง*";
+    return `${c.emoji} **${c.short}:** ${top1}`;
+  });
+
+  // 2) Top 5 มหาเศรษฐี
+  const wealthRows = CATEGORIES.wealth.getRows().slice(0, 5);
+  const wealthText =
+    wealthRows.length > 0
+      ? wealthRows
+          .map((r, i) => `${medals[i]} <@${r.uid}> — **${fmt(r.score)} G**`)
+          .join("\n")
+      : "*ยังไม่มีข้อมูล*";
+
+  // 3) Top 5 หอคอยดันเจี้ยน
+  const dungeonRows = CATEGORIES.dungeon.getRows().slice(0, 5);
+  const dungeonText =
+    dungeonRows.length > 0
+      ? dungeonRows
+          .map(
+            (r, i) =>
+              `${medals[i]} <@${r.uid}> — **ชั้น ${r.highest}** (Lv.${r.level})`
+          )
+          .join("\n")
+      : "*ยังไม่มีข้อมูล*";
+
+  const embed = new EmbedBuilder()
+    .setTitle("🏆 หอเกียรติยศฮอกวอตส์ | Hogwarts Hall of Fame Dashboard")
+    .setDescription(
+      "กระดานจัดอันดับสดของพ่อมดแม่มดทั่วเซิร์ฟเวอร์ — เลือกหมวดจากเมนูด้านล่างเพื่อดู **Top 10** หรือกด **`🔍 อันดับของฉัน`** เพื่อเช็กอันดับตัวเองครบทุกสาย!\n\n" +
+        "**👑 ทำเนียบแชมป์อันดับ 1 ประจำเซิร์ฟเวอร์ (7 สาย):**\n" +
+        champLines.join("\n")
+    )
+    .addFields(
+      {
+        name: "💰 Top 5 มหาเศรษฐี (ทรัพย์สินรวม)",
+        value: wealthText,
+        inline: true,
+      },
+      {
+        name: "🏰 Top 5 พิชิตหอคอยดันเจี้ยน",
+        value: dungeonText,
+        inline: true,
+      }
+    )
+    .setColor(0xf1c40f)
+    .setTimestamp()
+    .setFooter({
+      text: "🏆 อัปเดตอัตโนมัติทุก 5 นาที • กดปุ่ม 🔄 รีเฟรชกระดาน หรือพิมพ์ !top / !rank ได้ทุกห้อง",
+    });
+
+  const files = [];
+  if (banner) {
+    embed.setImage(banner.url);
+    files.push(banner.attachment);
+  }
+
+  const row1 = buildCategorySelectRow();
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("lb:myrank")
+      .setLabel("อันดับของฉัน (My Rank)")
+      .setEmoji("🔍")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("lb:cat:wealth")
+      .setLabel("Top 10 เศรษฐี")
+      .setEmoji("💰")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId("lb:cat:dungeon")
+      .setLabel("Top 10 ดันเจี้ยน")
+      .setEmoji("🏰")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("lb:cat:pvp")
+      .setLabel("Top 10 PvP")
+      .setEmoji("⚔️")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("lb:refresh")
+      .setLabel("รีเฟรชกระดาน")
+      .setEmoji("🔄")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row1, row2], files };
+}
+
+// ===== มุมมอง Top 10 แยกตามหมวด (Ephemeral หรือตอบคำสั่ง) =====
+function buildCategoryLeaderboardPayload(catKey, viewerId = null) {
+  const cat = CATEGORIES[catKey] || CATEGORIES.wealth;
+  const rows = cat.getRows();
+  const medals = ["🥇", "🥈", "🥉"];
+
+  let body;
+  if (rows.length === 0) {
+    body = "ยังไม่มีพ่อมดแม่มดติดอันดับในหมวดนี้เลยเพื่อน ลองประเดิมเป็นอันดับ 1 ดิ๊!";
+  } else {
+    body = rows
+      .slice(0, 10)
+      .map((r, idx) => {
+        const icon = medals[idx] || `\`#${idx + 1}\``;
+        const me = viewerId && r.uid === viewerId ? " ⬅️ *(คุณ)*" : "";
+        return `${icon} <@${r.uid}> — ${cat.formatRow(r)}${me}`;
+      })
+      .join("\n");
+
+    if (viewerId) {
+      const myIdx = rows.findIndex((r) => r.uid === viewerId);
+      if (myIdx >= 10) {
+        body += `\n\n📍 **อันดับของคุณ:** \`#${myIdx + 1}/${rows.length}\` — ${cat.formatRow(rows[myIdx])}`;
+      } else if (myIdx === -1) {
+        body += `\n\n📍 **อันดับของคุณ:** *ยังไม่มีสถิติในหมวดนี้*`;
+      }
+    }
+  }
+
+  const embed = new EmbedBuilder()
+    .setTitle(`${cat.emoji} Top 10 ${cat.name}`)
+    .setDescription(body)
+    .setColor(cat.color)
+    .setTimestamp()
+    .setFooter({ text: `ผู้เล่นที่มีสถิติในหมวดนี้ทั้งหมด ${rows.length} คน` });
+
+  const row1 = buildCategorySelectRow(cat.key);
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("lb:myrank")
+      .setLabel("เช็กอันดับทุกสายของฉัน")
+      .setEmoji("🔍")
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  return { embeds: [embed], components: [row1, row2] };
+}
+
+// ===== มุมมอง "อันดับของฉัน" ครบทั้ง 7 หมวดในหน้าเดียว! =====
+function buildUserRankCardPayload(targetId, displayName) {
+  const lines = CATEGORY_ORDER.map((key) => {
+    const c = CATEGORIES[key];
+    const rows = c.getRows();
+    const idx = rows.findIndex((r) => r.uid === targetId);
+    if (idx === -1) {
+      return `${c.emoji} **${c.short}:** *ยังไม่ติดอันดับ*`;
+    }
+    const medal = idx === 0 ? "🥇 " : idx === 1 ? "🥈 " : idx === 2 ? "🥉 " : "";
+    return `${c.emoji} **${c.short}:** ${medal}**อันดับ #${idx + 1}** / ${rows.length} คน — ${c.formatRow(rows[idx])}`;
+  });
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🔍 สรุปอันดับทุกสายของ ${displayName}`)
+    .setDescription(lines.join("\n"))
+    .setColor(0x3498db)
+    .setTimestamp()
+    .setFooter({ text: "🏆 หอเกียรติยศฮอกวอตส์ • เลือกดู Top 10 ของแต่ละหมวดได้จากเมนูด้านล่าง" });
+
+  return {
+    embeds: [embed],
+    components: [buildCategorySelectRow()],
+  };
+}
+
+// ===== Auto-Refresh กระดานทุก 5 นาที =====
+function startLeaderboardAutoRefresh(syncFn) {
+  if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+  autoRefreshTimer = setInterval(async () => {
+    try {
+      await syncFn();
+    } catch (err) {
+      console.error("[Leaderboard Auto-Refresh Error]", err?.message || err);
+    }
+  }, AUTO_REFRESH_MS);
+  autoRefreshTimer.unref?.();
+}
+
+function cleanupLeaderboardOnShutdown() {
+  if (autoRefreshTimer) {
+    clearInterval(autoRefreshTimer);
+    autoRefreshTimer = null;
+  }
+}
+
+// ===== Chat Commands (!top / !rank / !leaderboard / !อันดับ) =====
+function isLeaderboardCommand(content = "") {
+  const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
+  return (
+    cmd === "!top" ||
+    cmd === "!leaderboard" ||
+    cmd === "!lb" ||
+    cmd === "!rank" ||
+    cmd === "!myrank" ||
+    cmd === "!อันดับ" ||
+    cmd === "!อันดับฉัน"
+  );
+}
+
+const CAT_ALIASES = {
+  wealth: "wealth",
+  money: "wealth",
+  gold: "wealth",
+  rich: "wealth",
+  เงิน: "wealth",
+  เศรษฐี: "wealth",
+  dungeon: "dungeon",
+  tower: "dungeon",
+  level: "dungeon",
+  lv: "dungeon",
+  ดัน: "dungeon",
+  ดันเจี้ยน: "dungeon",
+  pvp: "pvp",
+  duel: "pvp",
+  ประลอง: "pvp",
+  casino: "casino",
+  คาสิโน: "casino",
+  heist: "heist",
+  rob: "heist",
+  crime: "heist",
+  ปล้น: "heist",
+  โจร: "heist",
+  work: "work",
+  job: "work",
+  ทำงาน: "work",
+  mine: "mine",
+  mining: "mine",
+  เหมือง: "mine",
+  ขุดแร่: "mine",
+};
+
+async function handleLeaderboardCommand(message) {
+  const parts = message.content.trim().split(/\s+/);
+  const cmd = parts[0]?.toLowerCase();
+  const arg = (parts[1] || "").toLowerCase();
+
+  if (cmd === "!rank" || cmd === "!myrank" || cmd === "!อันดับฉัน") {
+    const target = message.mentions.users.first() || message.author;
+    const member = message.guild?.members?.cache?.get(target.id);
+    const name = member?.displayName || target.displayName || target.username;
+    return message.reply(buildUserRankCardPayload(target.id, name));
+  }
+
+  const matchedCat = CAT_ALIASES[arg];
+  if (matchedCat) {
+    return message.reply(
+      buildCategoryLeaderboardPayload(matchedCat, message.author.id)
+    );
+  }
+
+  return message.reply(buildLeaderboardPanelPayload());
+}
+
+// ===== Interaction Handler =====
+async function handleLeaderboardInteraction(interaction) {
+  const cid = interaction.customId || "";
+  if (!cid.startsWith("lb:")) return false;
+
+  const userId = interaction.user.id;
+  const displayName =
+    interaction.member?.displayName ||
+    interaction.user.displayName ||
+    interaction.user.username;
+  const isFromEphemeral = interaction.message?.flags?.has(
+    MessageFlags.Ephemeral
+  );
+
+  const respondEphemeral = async (payload) => {
+    if (isFromEphemeral) {
+      await interaction.update(payload);
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+  };
+
+  if (interaction.isStringSelectMenu() && cid === "lb:select") {
+    const catKey = interaction.values[0];
+    await respondEphemeral(buildCategoryLeaderboardPayload(catKey, userId));
+    return true;
+  }
+
+  if (!interaction.isButton()) return false;
+
+  const parts = cid.split(":");
+  const action = parts[1];
+
+  if (action === "myrank") {
+    await respondEphemeral(buildUserRankCardPayload(userId, displayName));
+    return true;
+  }
+
+  if (action === "cat") {
+    const catKey = parts[2];
+    await respondEphemeral(buildCategoryLeaderboardPayload(catKey, userId));
+    return true;
+  }
+
+  if (action === "refresh") {
+    const now = Date.now();
+    if (now - lastManualRefreshAt < MANUAL_REFRESH_COOLDOWN_MS) {
+      const waitSec = Math.ceil(
+        (MANUAL_REFRESH_COOLDOWN_MS - (now - lastManualRefreshAt)) / 1000
+      );
+      await interaction.reply({
+        content: `⏳ กระดานเพิ่งอัปเดตไปหยกๆ รออีก **${waitSec} วิ** ค่อยกดรีเฟรชใหม่นะเพื่อน`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+    lastManualRefreshAt = now;
+    const fresh = buildLeaderboardPanelPayload();
+    const editPayload =
+      fresh.files && fresh.files.length > 0
+        ? { ...fresh, attachments: [] }
+        : fresh;
+    await interaction.update(editPayload);
+    return true;
+  }
+
+  return false;
+}
+
+module.exports = {
+  CATEGORIES,
+  CATEGORY_ORDER,
+  isLeaderboardCommand,
+  buildLeaderboardPanelPayload,
+  buildCategoryLeaderboardPayload,
+  buildUserRankCardPayload,
+  handleLeaderboardCommand,
+  handleLeaderboardInteraction,
+  startLeaderboardAutoRefresh,
+  cleanupLeaderboardOnShutdown,
+};

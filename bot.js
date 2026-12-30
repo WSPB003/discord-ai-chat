@@ -131,6 +131,14 @@ const {
   cleanupRandomizerOnShutdown,
 } = require("./randomizer");
 const {
+  isLeaderboardCommand,
+  buildLeaderboardPanelPayload,
+  handleLeaderboardCommand,
+  handleLeaderboardInteraction,
+  startLeaderboardAutoRefresh,
+  cleanupLeaderboardOnShutdown,
+} = require("./leaderboard");
+const {
   DATA_DIR,
   START_GALLEONS,
   loadPanels,
@@ -206,6 +214,13 @@ function getRandomChannelId() {
     process.env.GUILD_MEMBERS_CHANNEL_ID?.trim() ||
     process.env.GUILD_MEMBERS?.trim() ||
     "1587764881036157010"
+  );
+}
+
+function getLeaderboardChannelId() {
+  return (
+    process.env.LEADERBOARD_CHANNEL_ID?.trim() ||
+    "1587787271934050464"
   );
 }
 
@@ -851,6 +866,7 @@ async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
     { key: "dungeon", ch: process.env.DUNGEON_CHANNEL_ID?.trim(), payload: () => buildDungeonPanelPayload() },
     { key: "skill", ch: process.env.SKILL_CHANNEL_ID?.trim(), payload: () => buildSkillPanelPayload() },
     { key: "random", ch: getRandomChannelId(), payload: () => buildRandomPanelPayload() },
+    { key: "leaderboard", ch: getLeaderboardChannelId(), payload: () => buildLeaderboardPanelPayload() },
   ];
 
   let syncedCount = 0;
@@ -895,6 +911,20 @@ client.once(Events.ClientReady, async (readyClient) => {
   });
 
   await syncAllPanels(readyClient, { forceRepost: false });
+
+  // อัปเดตกระดานหอเกียรติยศอัตโนมัติทุก 5 นาที (แก้ข้อความเดิม ไม่สแปมห้อง)
+  const lbChId = getLeaderboardChannelId();
+  if (lbChId) {
+    startLeaderboardAutoRefresh(async () => {
+      await syncPanelMessage(
+        readyClient,
+        lbChId,
+        "leaderboard",
+        buildLeaderboardPanelPayload(),
+        { forceRepost: false }
+      );
+    });
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -915,6 +945,7 @@ client.on(Events.MessageCreate, async (message) => {
   const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
   const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
   const randomChannelId = getRandomChannelId();
+  const leaderboardChannelId = getLeaderboardChannelId();
 
   // ===== คำสั่งแอดมินรีเฟรชบอททั้งระบบจากแชทไหนก็ได้ (!refreshbot / !rebot / !รีบอท / !refresh all / !restartbot) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1214,6 +1245,16 @@ client.on(Events.MessageCreate, async (message) => {
       );
       return;
     }
+    if (leaderboardChannelId && message.channelId === leaderboardChannelId) {
+      await syncPanelMessage(
+        client,
+        leaderboardChannelId,
+        "leaderboard",
+        buildLeaderboardPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
     // ถ้าแอดมินพิมพ์ !refresh ในแชทอื่นๆ ที่ไม่ใช่ห้องแผงปุ่มกด -> รีเฟรชบอททั้งระบบให้เลย!
     if (trimmedLower === "!refresh" && isServerAdmin(message)) {
       const statusMsg = await message.reply({
@@ -1405,8 +1446,24 @@ client.on(Events.MessageCreate, async (message) => {
         () => buildRandomPanelPayload(),
         1800
       );
+    } else if (leaderboardChannelId && message.channelId === leaderboardChannelId) {
+      scheduleStickyPanel(
+        "leaderboard",
+        leaderboardChannelId,
+        () => buildLeaderboardPanelPayload(),
+        1800
+      );
     }
   };
+
+  // จัดการระบบหอเกียรติยศ / กระดานจัดอันดับ (!top / !rank / !leaderboard / !อันดับ ใช้ได้ทุกห้อง)
+  if (isLeaderboardCommand(message.content)) {
+    await handleLeaderboardCommand(message).catch((err) => {
+      console.error("[Leaderboard Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการระบบถ้วยอัคนีสุ่มรายชื่อ (!สุ่ม / !random / !pick / !จับฉลาก ใช้ได้ทุกห้อง)
   if (isRandomCommand(message.content)) {
@@ -1783,7 +1840,8 @@ client.on(Events.MessageCreate, async (message) => {
     (hospitalChannelId && message.channelId === hospitalChannelId) ||
     (dungeonChannelId && message.channelId === dungeonChannelId) ||
     (skillChannelId && message.channelId === skillChannelId) ||
-    (randomChannelId && message.channelId === randomChannelId)
+    (randomChannelId && message.channelId === randomChannelId) ||
+    (leaderboardChannelId && message.channelId === leaderboardChannelId)
   ) {
     maybeStickyShopOrBank();
   } else if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -1994,6 +2052,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
     }
 
+    const handledLeaderboard = await handleLeaderboardInteraction(interaction);
+    if (handledLeaderboard) return;
     const handledRandom = await handleRandomInteraction(interaction);
     if (handledRandom) return;
     const handledJail = await handleJailInteraction(interaction);
@@ -2069,6 +2129,7 @@ async function shutdown(signal) {
       cleanupHeistOnShutdown(),
       cleanupDungeonOnShutdown(),
       cleanupRandomizerOnShutdown(),
+      cleanupLeaderboardOnShutdown(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
