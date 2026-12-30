@@ -165,6 +165,14 @@ const {
   setOnAngpaoPublicEvent,
 } = require("./angpao");
 const {
+  isPotionCommand,
+  buildPotionsPanelPayload,
+  handlePotionCommand,
+  handlePotionInteraction,
+  setOnPotionPublicEvent,
+  cleanupPotionsOnShutdown,
+} = require("./potions");
+const {
   DATA_DIR,
   START_GALLEONS,
   loadPanels,
@@ -271,6 +279,14 @@ function getAngpaoChannelId() {
   return (
     process.env.ANGPAO_CHANNEL_ID?.trim() ||
     "1587936361770655844"
+  );
+}
+
+function getPotionChannelId() {
+  return (
+    process.env.POTION_CHANNEL_ID?.trim() ||
+    process.env.POTIONS_CHANNEL_ID?.trim() ||
+    "1587944860990705704"
   );
 }
 
@@ -728,6 +744,7 @@ function getAllChannelRaws() {
     leaderboard: getLeaderboardChannelId() || "",
     pet: getPetChannelId() || "",
     angpao: getAngpaoChannelId() || "",
+    potion: getPotionChannelId() || "",
     target: process.env.TARGET_CHANNEL_ID?.trim() || "",
   };
 }
@@ -937,6 +954,10 @@ setOnAngpaoPublicEvent((channelId) => {
   if (hasActiveAngpaoInChannel(channelId)) return;
   scheduleStickyPanel("angpao", channelId, () => buildAngpaoPanelPayload(), 2200);
 });
+setOnPotionPublicEvent((channelId) => {
+  if (!channelId || !hasChannelId(getAllChannelRaws().potion, channelId)) return;
+  scheduleStickyPanel("potion", channelId, () => buildPotionsPanelPayload(), 1800);
+});
 
 async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
   const raw = getAllChannelRaws();
@@ -962,6 +983,7 @@ async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
       payload: () => buildLeaderboardPanelPayloadResolved({ client: targetClient }),
     },
     { key: "angpao", ch: raw.angpao, payload: () => buildAngpaoPanelPayload() },
+    { key: "potion", ch: raw.potion, payload: () => buildPotionsPanelPayload() },
   ];
 
   let syncedCount = 0;
@@ -994,6 +1016,7 @@ async function performFullBotRefresh(targetClient) {
     cleanupHeistOnShutdown(),
     resetAllActiveDungeons(),
     cleanupRandomizerOnShutdown(),
+    cleanupPotionsOnShutdown(),
   ]);
 
   flushAllCaches();
@@ -1055,6 +1078,7 @@ client.on(Events.MessageCreate, async (message) => {
   const leaderboardChannelId = resolveGuildCh(rawCh.leaderboard);
   const petChannelId = resolveGuildCh(rawCh.pet);
   const angpaoChannelId = resolveGuildCh(rawCh.angpao);
+  const potionChannelId = resolveGuildCh(rawCh.potion);
 
   // ===== คำสั่งแอดมินรีเฟรชบอททั้งระบบจากแชทไหนก็ได้ (!refreshbot / !rebot / !รีบอท / !refresh all / !restartbot) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1397,6 +1421,16 @@ client.on(Events.MessageCreate, async (message) => {
       );
       return;
     }
+    if (potionChannelId && message.channelId === potionChannelId) {
+      await syncPanelMessage(
+        client,
+        potionChannelId,
+        "potion",
+        buildPotionsPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
     // ถ้าแอดมินพิมพ์ !refresh ในแชทอื่นๆ ที่ไม่ใช่ห้องแผงปุ่มกด -> รีเฟรชบอททั้งระบบให้เลย!
     if (trimmedLower === "!refresh" && isServerAdmin(message)) {
       const statusMsg = await message.reply({
@@ -1432,7 +1466,8 @@ client.on(Events.MessageCreate, async (message) => {
       isMineCommand(message.content) ||
       isUpgradeCommand(message.content) ||
       isHeistCommand(message.content) ||
-      isDungeonCommand(message.content))
+      isDungeonCommand(message.content) ||
+      isPotionCommand(message.content))
   ) {
     if (getJailStatus(message.author.id).jailed) {
       await message.reply({
@@ -1450,7 +1485,9 @@ client.on(Events.MessageCreate, async (message) => {
       isDuelCommand(message.content) ||
       isTeamCommand(message.content);
     const isLaborCmd =
-      isWorkCommand(message.content) || isMineCommand(message.content);
+      isWorkCommand(message.content) ||
+      isMineCommand(message.content) ||
+      isPotionCommand(message.content);
     if (isCombatCmd || isLaborCmd) {
       const hospSt = getHospitalStatus(message.author.id);
       if (hospSt.injured && (isCombatCmd || hospSt.blocksWorkMine)) {
@@ -1631,8 +1668,39 @@ client.on(Events.MessageCreate, async (message) => {
           2000
         );
       }
+    } else if (potionChannelId && message.channelId === potionChannelId) {
+      scheduleStickyPanel(
+        "potion",
+        potionChannelId,
+        () => buildPotionsPanelPayload(),
+        1800
+      );
     }
   };
+
+  // จัดการห้องปรุงยา (!ปรุงยา / !ยา / !potion / !brew)
+  if (isPotionCommand(message.content)) {
+    if (potionChannelId && message.channelId !== potionChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId
+      ) {
+        await message.reply({
+          content: `จะปรุงยาไปห้อง <#${potionChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+    await handlePotionCommand(message).catch((err) => {
+      console.error("[Potion Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการระบบอั่งเปา (!อั่งเปา / !angpao / !ซองแดง)
   if (isAngpaoCommand(message.content)) {
@@ -2047,6 +2115,7 @@ client.on(Events.MessageCreate, async (message) => {
     (randomChannelId && message.channelId === randomChannelId) ||
     (petChannelId && message.channelId === petChannelId) ||
     (angpaoChannelId && message.channelId === angpaoChannelId) ||
+    (potionChannelId && message.channelId === potionChannelId) ||
     (leaderboardChannelId && message.channelId === leaderboardChannelId)
   ) {
     maybeStickyShopOrBank();
@@ -2214,7 +2283,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       cid === "heist:leaderboard" ||
       cid === "dungeon:profile" ||
       cid === "dungeon:leaderboard" ||
-      cid === "dungeon:unstick";
+      cid === "dungeon:unstick" ||
+      cid === "potion:book" ||
+      cid === "potion:bag";
 
     const isBlockedActivityPrefix =
       cid.startsWith("pvp:") ||
@@ -2223,7 +2294,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
       cid.startsWith("casino:") ||
       cid.startsWith("mine:") ||
       cid.startsWith("heist:") ||
-      cid.startsWith("dungeon:");
+      cid.startsWith("dungeon:") ||
+      cid.startsWith("potion:");
 
     if (
       isBlockedActivityPrefix &&
@@ -2243,7 +2315,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       cid.startsWith("pvp:") ||
       cid.startsWith("team:");
     const isLaborInjuryPrefix =
-      cid.startsWith("work:") || cid.startsWith("mine:");
+      cid.startsWith("work:") ||
+      cid.startsWith("mine:") ||
+      cid.startsWith("potion:");
     if (
       (isCombatInjuryPrefix || isLaborInjuryPrefix) &&
       !isReadOnlyAllowedInJail
@@ -2290,6 +2364,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (handledPet) return;
     const handledAngpao = await handleAngpaoInteraction(interaction);
     if (handledAngpao) return;
+    const handledPotion = await handlePotionInteraction(interaction);
+    if (handledPotion) return;
     const handledVault = await handleVaultInteraction(interaction);
     if (handledVault) return;
     const handledBank = await handleBankInteraction(interaction);
@@ -2344,6 +2420,7 @@ async function shutdown(signal) {
       cleanupLeaderboardOnShutdown(),
       cleanupPetsOnShutdown(),
       cleanupAngpaoOnShutdown(),
+      cleanupPotionsOnShutdown(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
