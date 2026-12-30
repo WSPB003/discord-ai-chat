@@ -613,6 +613,16 @@ function buildPotionRow(player, duelId, inv) {
         .setDisabled(player.hp >= 100)
     );
   }
+  if ((inv.mana_elixir || 0) > 0) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`duel:item:${duelId}:mana_elixir`)
+        .setLabel(`น้ำยามานา +100 [${inv.mana_elixir}]`)
+        .setEmoji("💧")
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(player.stamina >= player.maxStamina)
+    );
+  }
   if ((inv.felix_felicis || 0) > 0) {
     buttons.push(
       new ButtonBuilder()
@@ -724,6 +734,12 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     attacker.shield = true;
     logs.push(
       `⭐🛡️ ${actorTag} ใช้สกิลประจำตัว **เกราะเวท** (ลดดาเมจ 50% + ฟื้นแรง +30)`
+    );
+    return;
+  }
+  if (skillKey === "mana_surge") {
+    logs.push(
+      `⭐💠 ${actorTag} ใช้สกิลประจำตัว **ธารามานา** ฟื้นแรงเวทเต็มพิกัด **+100**!`
     );
     return;
   }
@@ -1982,6 +1998,16 @@ async function handleDuelInteraction(interaction) {
       }
       player.hp = Math.min(100, player.hp + 30);
       log = `💚 <@${player.id}> ดื่ม **น้ำยาฟื้นฟู** ฟื้นเลือด **+30**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+    } else if (itemKey === "mana_elixir") {
+      if (player.stamina >= player.maxStamina) {
+        return interaction.reply({
+          content: `แรง/มานาเต็มเพดาน (${player.maxStamina}) แล้ว จะกินเปลืองทำไม`,
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      const gained = Math.min(player.maxStamina - player.stamina, 100);
+      player.stamina = Math.min(player.maxStamina, player.stamina + 100);
+      log = `💧 <@${player.id}> ดื่ม **น้ำยามานาบริสุทธิ์** ฟื้นแรง/มานา **+${gained}**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
     } else if (itemKey === "felix_felicis") {
       if (player.luckyCrit) {
         return interaction.reply({

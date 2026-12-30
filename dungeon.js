@@ -780,6 +780,24 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     return { ok: true, freeAction: true, logs };
   }
 
+  if (moveType === "potion_mana") {
+    if ((ecoUser.inventory?.mana_elixir || 0) <= 0) {
+      return { ok: false, error: "❌ ไม่มี **💧 น้ำยามานาบริสุทธิ์ (+100 MP)** ในคลังเลยเพื่อน" };
+    }
+    if (fighter.mp >= fighter.maxMp) {
+      return { ok: false, error: `💧 มานาเต็มหลอด (${fighter.maxMp} MP) อยู่แล้วเพื่อน!` };
+    }
+    ecoUser.inventory.mana_elixir -= 1;
+    if (ecoUser.inventory.mana_elixir <= 0) delete ecoUser.inventory.mana_elixir;
+    saveEconomy(eco);
+    const gained = Math.min(fighter.maxMp - fighter.mp, 100);
+    fighter.mp = Math.min(fighter.maxMp, fighter.mp + 100);
+    logs.push(
+      `💧 **${fighter.name}** ซด **น้ำยามานาบริสุทธิ์** ฟื้นมานา **+${gained} MP** *(ตอนนี้ ${fighter.mp}/${fighter.maxMp} MP • ไม่เสียเทิร์น!)*`
+    );
+    return { ok: true, freeAction: true, logs };
+  }
+
   if (moveType === "potion_lucky") {
     if ((ecoUser.inventory?.felix_felicis || 0) <= 0) {
       return { ok: false, error: "❌ ไม่มี **🍀 น้ำยานำโชค** ในคลังเลยเพื่อน" };
@@ -1198,6 +1216,13 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   if (moveType === "shield") {
     fighter.shield = true;
     logs.push(`🛡️ **${fighter.name}** กางเกราะเวท *(ลดดาเมจบอส 55% รอบหน้า + ฟื้น MP +35)*`);
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "mana_surge") {
+    logs.push(
+      `💠 **${fighter.name}** ร่าย **ธารามานา (Mana Surge)**! ฟื้นมานาเต็มพิกัด **+100 MP** *(ตอนนี้ ${fighter.mp}/${fighter.maxMp} MP)*`
+    );
     return { ok: true, freeAction: false, logs };
   }
 
@@ -1783,6 +1808,7 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
   const eco = loadEconomy();
   const u = getEconomyUser(eco, fighter.id);
   const healPotQty = u.inventory?.episkey_kit || 0;
+  const manaPotQty = u.inventory?.mana_elixir || 0;
   const luckyPotQty = u.inventory?.felix_felicis || 0;
   const featherQty = u.inventory?.phoenix_feather || 0;
   const hasFallenAlly = Array.isArray(allies) && allies.some((a) => a.hp <= 0);
@@ -1821,7 +1847,7 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
     );
   }
 
-  // แถว 2: ไอเทมจากคลังเก็บของ + ถอยหนี
+  // แถว 2: ไอเทมจากคลังเก็บของ (+ ถอยหนีเมื่อไม่มีเพื่อนล้ม)
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`${prefix}:potion_heal${tail}`)
@@ -1829,6 +1855,12 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
       .setEmoji("🧪")
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(healPotQty <= 0),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:potion_mana${tail}`)
+      .setLabel(`น้ำยามานา +100 [${manaPotQty}]`)
+      .setEmoji("💧")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(manaPotQty <= 0 || fighter.mp >= fighter.maxMp),
     new ButtonBuilder()
       .setCustomId(`${prefix}:potion_lucky${tail}`)
       .setLabel(`น้ำยานำโชค [${luckyPotQty}]`)
@@ -1844,16 +1876,24 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
       .setStyle(ButtonStyle.Danger)
       .setDisabled(!bestScroll)
   );
+
   if (hasFallenAlly) {
-    row2.addComponents(
+    const row3 = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`${prefix}:revive_ally${tail}`)
         .setLabel(`ชุบเพื่อน [${featherQty}]`)
         .setEmoji("🪶")
         .setStyle(ButtonStyle.Success)
-        .setDisabled(featherQty <= 0)
+        .setDisabled(featherQty <= 0),
+      new ButtonBuilder()
+        .setCustomId(`${prefix}:flee${tail}`)
+        .setLabel("ถอยหนี")
+        .setEmoji("🏃")
+        .setStyle(ButtonStyle.Secondary)
     );
+    return [row1, row2, row3];
   }
+
   row2.addComponents(
     new ButtonBuilder()
       .setCustomId(`${prefix}:flee${tail}`)

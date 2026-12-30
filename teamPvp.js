@@ -536,6 +536,16 @@ function buildTeamBattleComponents(match, matchId) {
         .setDisabled(activeTeam.hp >= activeTeam.maxHp)
     );
   }
+  if ((inv.mana_elixir || 0) > 0) {
+    potionButtons.push(
+      new ButtonBuilder()
+        .setCustomId(`team:item:${matchId}:mana_elixir`)
+        .setLabel(`น้ำยามานา +100 [${inv.mana_elixir}]`)
+        .setEmoji("💧")
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(activeTeam.stamina >= activeTeam.maxStamina)
+    );
+  }
   if ((inv.felix_felicis || 0) > 0) {
     potionButtons.push(
       new ButtonBuilder()
@@ -1085,6 +1095,19 @@ async function handleTeamInteraction(interaction) {
       }
       attackerTeam.hp = Math.min(attackerTeam.maxHp, attackerTeam.hp + 30);
       log = `💚 <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟู** ฮีลเลือดทีม **+30**!`;
+    } else if (itemKey === "mana_elixir") {
+      if (attackerTeam.stamina >= attackerTeam.maxStamina) {
+        return interaction.reply({
+          content: `แรง/มานาทีมเต็มเพดาน (${attackerTeam.maxStamina}) แล้ว จะกินเปลืองทำไม`,
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      const gained = Math.min(attackerTeam.maxStamina - attackerTeam.stamina, 100);
+      attackerTeam.stamina = Math.min(
+        attackerTeam.maxStamina,
+        attackerTeam.stamina + 100
+      );
+      log = `💧 <@${activeMember.id}> ใช้ **น้ำยามานาบริสุทธิ์** เติมแรง/มานาทีม **+${gained}**!`;
     } else if (itemKey === "felix_felicis") {
       if (attackerTeam.luckyCrit) {
         return interaction.reply({
