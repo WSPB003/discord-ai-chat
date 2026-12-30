@@ -129,7 +129,7 @@ const LOOT_POOLS = {
   ],
 };
 
-// ===== ของ Exclusive เฉพาะกล่องพ่อมดชั้นสูง (30,000 G) =====
+// ===== ของ Exclusive เฉพาะกล่องพ่อมดชั้นสูง (10,000 G) =====
 const WIZARD_EXCLUSIVE_POOLS = {};
 
 // ===== ของ Exclusive เฉพาะหีบต้องห้าม SSR (100,000 G — เครื่องประดับ SSR/Mythic, ผ้าคลุมยมทูต & ไม้ตีแรงโคตร!) =====
@@ -176,7 +176,7 @@ const GACHA_BOXES = {
     key: "student_box",
     emoji: "📦",
     name: "กล่องนักเรียนฮอกวอตส์",
-    price: 10000,
+    price: 4000,
     usesPity: false,
     rates: [
       { rarity: "common", weight: 64 },
@@ -191,7 +191,7 @@ const GACHA_BOXES = {
     key: "wizard_box",
     emoji: "🔮",
     name: "กล่องพ่อมดชั้นสูง",
-    price: 30000,
+    price: 10000,
     usesPity: false,
     rates: [
       { rarity: "common", weight: 24 },
