@@ -770,7 +770,9 @@ function buildSoloStagePayload(session) {
     .setDescription(
       `${logBlock}` +
         `🎯 **โอกาสสำเร็จตอนนี้:** **${curChance}%**${lootTag}\n` +
-        `⚡ **สถานการณ์:** ${session.scenario.prompt}\n\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
+        `# ❓ ${session.scenario.prompt}\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
         `${formatChoicesList(session.choices)}\n\n` +
         `*(เลือกถูก **+${heist.passBonusPct}%** • เลือกผิด **-${heist.failPenaltyPct}%**)*`
     )
@@ -814,8 +816,10 @@ function buildRobMinigamePayload(session) {
     .setDescription(
       `${logBlock}` +
         `🎯 **เป้าหมาย:** <@${session.targetId}> | **โอกาสตอนนี้:** **${curChance}%** *(ถูก +${ROB_PASS_BONUS_PCT}% / ผิด -${ROB_FAIL_PENALTY_PCT}%)*\n` +
-        `💥 **พิเศษ:** สำเร็จฉก **15–25%** *(สูงสุด **2,000 G**)* + โอกาส **${Math.round(ROB_WIPEOUT_CHANCE * 100)}% กวาดหมดตัว 100%!**\n\n` +
-        `⚡ **สถานการณ์:** ${session.scenario.prompt}\n\n` +
+        `💥 **พิเศษ:** สำเร็จฉก **15–25%** *(สูงสุด **2,000 G**)* + โอกาส **${Math.round(ROB_WIPEOUT_CHANCE * 100)}% กวาดหมดตัว 100%!**\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
+        `# ❓ ${session.scenario.prompt}\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n` +
         `${formatChoicesList(session.choices)}`
     )
     .setColor(0xe67e22);
@@ -1377,10 +1381,10 @@ function buildGangStagePayload(lobby) {
     .setDescription(
       `${logBlock}` +
         `🎯 **โอกาสสำเร็จตอนนี้:** **${curChance}%** *(สูงสุด 80%)*${lootNote}\n` +
+        `### 🎯 คิวรับหน้าที่ด่านนี้: <@${actor.id}> ⏳ (${stageSec} วิ!)\n` +
         `━━━━━━━━━━━━━━━━━━━━\n` +
-        `## 🎯 คิวรับหน้าที่ด่านนี้: <@${actor.id}> ⏳ (${stageSec} วิ!)\n` +
+        `# ❓ ${lobby.currentScenario.prompt}\n` +
         `━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚡ **สถานการณ์:** ${lobby.currentScenario.prompt}\n\n` +
         `${formatChoicesList(lobby.currentChoices)}`
     )
     .setColor(0xc0392b)
