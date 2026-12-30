@@ -270,7 +270,7 @@ function getPetChannelId() {
 function getAngpaoChannelId() {
   return (
     process.env.ANGPAO_CHANNEL_ID?.trim() ||
-    "1587787271934050464"
+    "1587936361770655844"
   );
 }
 
