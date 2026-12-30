@@ -834,6 +834,58 @@ setOnRandomPublicEvent((channelId) => {
   );
 });
 
+async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
+  const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
+  const tasks = [
+    { key: "pvp", ch: process.env.PVP_CHANNEL_ID?.trim(), payload: () => buildPvpPanelPayload() },
+    { key: "shop", ch: getShopChannelId(), payload: () => buildShopPanelPayload({ includeBankButtons: !bankChannelId }) },
+    { key: "bank", ch: bankChannelId, payload: () => buildBankPanelPayload() },
+    { key: "vault", ch: process.env.VAULT_CHANNEL_ID?.trim(), payload: () => buildVaultPanelPayload() },
+    { key: "work", ch: process.env.WORK_CHANNEL_ID?.trim(), payload: () => buildWorkPanelPayload() },
+    { key: "casino", ch: process.env.CASINO_CHANNEL_ID?.trim(), payload: () => buildCasinoPanelPayload() },
+    { key: "mine", ch: process.env.MINE_CHANNEL_ID?.trim(), payload: () => buildMinePanelPayload() },
+    { key: "upgrade", ch: process.env.UPGRADE_CHANNEL_ID?.trim(), payload: () => buildUpgradeShopPanelPayload() },
+    { key: "heist", ch: process.env.HEIST_CHANNEL_ID?.trim(), payload: () => buildHeistPanelPayload() },
+    { key: "jail", ch: process.env.JAIL_CHANNEL_ID?.trim(), payload: () => buildJailPanelPayload() },
+    { key: "hospital", ch: process.env.HOSPITAL_CHANNEL_ID?.trim(), payload: () => buildHospitalPanelPayload() },
+    { key: "dungeon", ch: process.env.DUNGEON_CHANNEL_ID?.trim(), payload: () => buildDungeonPanelPayload() },
+    { key: "skill", ch: process.env.SKILL_CHANNEL_ID?.trim(), payload: () => buildSkillPanelPayload() },
+    { key: "random", ch: getRandomChannelId(), payload: () => buildRandomPanelPayload() },
+  ];
+
+  let syncedCount = 0;
+  for (const t of tasks) {
+    if (!t.ch) continue;
+    await syncPanelMessage(targetClient, t.ch, t.key, t.payload(), {
+      forceRepost,
+    });
+    syncedCount += 1;
+  }
+  return syncedCount;
+}
+
+async function performFullBotRefresh(targetClient) {
+  for (const timer of panelDebounceTimers.values()) {
+    clearTimeout(timer);
+  }
+  panelDebounceTimers.clear();
+  channelSessions.clear();
+  channelQueues.clear();
+  keyCooldownUntil.clear();
+
+  await Promise.allSettled([
+    cleanupActiveDuelsOnShutdown(),
+    cleanupTeamBattlesOnShutdown(),
+    cleanupCasinoOnShutdown(),
+    cleanupHeistOnShutdown(),
+    resetAllActiveDungeons(),
+    cleanupRandomizerOnShutdown(),
+  ]);
+
+  const syncedCount = await syncAllPanels(targetClient, { forceRepost: true });
+  return { syncedCount };
+}
+
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
     `บอทออนไลน์แล้วในชื่อ: ${readyClient.user.tag} (doobby mode | โหลด AI Key ${AI_API_KEYS.length} คีย์ | DATA_DIR=${DATA_DIR})`
@@ -842,127 +894,7 @@ client.once(Events.ClientReady, async (readyClient) => {
     type: ActivityType.Custom,
   });
 
-  // โพสต์หรืออัปเดตเมนูปุ่มกดอัตโนมัติในห้อง PvP, Shop, Bank, Vault, Work, Casino, Mine, Heist และ Jail (ถ้าตั้งไว้)
-  const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
-  const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
-  const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
-  const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
-  const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
-  const upgradeChannelId = process.env.UPGRADE_CHANNEL_ID?.trim();
-  const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
-  const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
-  const hospitalChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
-  const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
-  const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
-  const randomChannelId = getRandomChannelId();
-  await syncPanelMessage(
-    readyClient,
-    process.env.PVP_CHANNEL_ID?.trim(),
-    "pvp",
-    buildPvpPanelPayload()
-  );
-  await syncPanelMessage(
-    readyClient,
-    getShopChannelId(),
-    "shop",
-    buildShopPanelPayload({ includeBankButtons: !bankChannelId })
-  );
-  if (bankChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      bankChannelId,
-      "bank",
-      buildBankPanelPayload()
-    );
-  }
-  if (vaultChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      vaultChannelId,
-      "vault",
-      buildVaultPanelPayload()
-    );
-  }
-  if (workChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      workChannelId,
-      "work",
-      buildWorkPanelPayload()
-    );
-  }
-  if (casinoChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      casinoChannelId,
-      "casino",
-      buildCasinoPanelPayload()
-    );
-  }
-  if (mineChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      mineChannelId,
-      "mine",
-      buildMinePanelPayload()
-    );
-  }
-  if (upgradeChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      upgradeChannelId,
-      "upgrade",
-      buildUpgradeShopPanelPayload()
-    );
-  }
-  if (heistChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      heistChannelId,
-      "heist",
-      buildHeistPanelPayload()
-    );
-  }
-  if (jailChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      jailChannelId,
-      "jail",
-      buildJailPanelPayload()
-    );
-  }
-  if (hospitalChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      hospitalChannelId,
-      "hospital",
-      buildHospitalPanelPayload()
-    );
-  }
-  if (dungeonChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      dungeonChannelId,
-      "dungeon",
-      buildDungeonPanelPayload()
-    );
-  }
-  if (skillChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      skillChannelId,
-      "skill",
-      buildSkillPanelPayload()
-    );
-  }
-  if (randomChannelId) {
-    await syncPanelMessage(
-      readyClient,
-      randomChannelId,
-      "random",
-      buildRandomPanelPayload()
-    );
-  }
+  await syncAllPanels(readyClient, { forceRepost: false });
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -984,8 +916,59 @@ client.on(Events.MessageCreate, async (message) => {
   const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
   const randomChannelId = getRandomChannelId();
 
-  // ===== คำสั่งแอดมินรีเซ็ตเงิน/ของ/ข้อมูลทั้งหมดก่อนเปิดเซิร์ฟจริง (!resetall / !reseteco / !resetuser) =====
+  // ===== คำสั่งแอดมินรีเฟรชบอททั้งระบบจากแชทไหนก็ได้ (!refreshbot / !rebot / !รีบอท / !refresh all / !restartbot) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
+  if (
+    firstWord === "!refreshbot" ||
+    firstWord === "!rebot" ||
+    firstWord === "!refreshall" ||
+    firstWord === "!รีบอท" ||
+    firstWord === "!รีเฟรชบอท" ||
+    trimmedLower === "!refresh all"
+  ) {
+    if (!isServerAdmin(message)) {
+      await message.reply({
+        content: "❌ เฉพาะแอดมินเท่านั้นที่ใช้คำสั่งรีเฟรชบอททั้งระบบได้นะเพื่อน",
+        allowedMentions: SAFE_ALLOWED_MENTIONS,
+      });
+      return;
+    }
+
+    const statusMsg = await message.reply({
+      content: "🔄 กำลังรีเฟรชบอท ล้างห้องเกมที่ค้างทั้งหมด และส่งแผงปุ่มกดใหม่ทุกห้อง...",
+      allowedMentions: SAFE_ALLOWED_MENTIONS,
+    });
+    const { syncedCount } = await performFullBotRefresh(client);
+    await statusMsg
+      .edit({
+        content:
+          `✅ **รีเฟรชบอทเรียบร้อยแล้ว!**\n` +
+          `• 🧹 ล้างแมตช์/ล็อบบี้ที่ค้างทั้งหมด *(PvP, ทีม, คาสิโน, ปล้น, ดันเจี้ยน, สุ่มชื่อ, คิวแชต AI)*\n` +
+          `• 🔁 รีโหลดและส่งแผงปุ่มกดใหม่ครบ **${syncedCount} ห้อง**\n` +
+          `• 💾 *ข้อมูลเงิน ของในคลัง อัญมณี สกิล และสถิติทุกคนอยู่ครบ 100% ไม่หาย!*`,
+      })
+      .catch(() => {});
+    return;
+  }
+
+  if (firstWord === "!restartbot" || firstWord === "!รีสตาร์ทบอท") {
+    if (!isServerAdmin(message)) {
+      await message.reply({
+        content: "❌ เฉพาะแอดมินเท่านั้นที่ใช้คำสั่งรีสตาร์ทบอทได้นะเพื่อน",
+        allowedMentions: SAFE_ALLOWED_MENTIONS,
+      });
+      return;
+    }
+
+    await message.reply({
+      content: "🔁 กำลังรีสตาร์ทโปรเซสบอท **doobby** ใหม่ทั้งระบบ *(Railway จะเปิดบอทกลับมาอัตโนมัติใน ~3–5 วินาที)*...",
+      allowedMentions: SAFE_ALLOWED_MENTIONS,
+    });
+    setTimeout(() => shutdown("ADMIN_RESTART"), 500);
+    return;
+  }
+
+  // ===== คำสั่งแอดมินรีเซ็ตเงิน/ของ/ข้อมูลทั้งหมดก่อนเปิดเซิร์ฟจริง (!resetall / !reseteco / !resetuser) =====
   if (
     firstWord === "!resetall" ||
     firstWord === "!reseteco" ||
@@ -1229,6 +1212,20 @@ client.on(Events.MessageCreate, async (message) => {
         buildRandomPanelPayload(),
         { forceRepost: true }
       );
+      return;
+    }
+    // ถ้าแอดมินพิมพ์ !refresh ในแชทอื่นๆ ที่ไม่ใช่ห้องแผงปุ่มกด -> รีเฟรชบอททั้งระบบให้เลย!
+    if (trimmedLower === "!refresh" && isServerAdmin(message)) {
+      const statusMsg = await message.reply({
+        content: "🔄 กำลังรีเฟรชบอท ล้างห้องเกมที่ค้างทั้งหมด และส่งแผงปุ่มกดใหม่ทุกห้อง...",
+        allowedMentions: SAFE_ALLOWED_MENTIONS,
+      });
+      const { syncedCount } = await performFullBotRefresh(client);
+      await statusMsg
+        .edit({
+          content: `✅ **รีเฟรชบอททั้งระบบเรียบร้อยแล้ว!** ล้างรอบค้างทั้งหมด + รีโหลดแผงปุ่มกดใหม่ครบ **${syncedCount} ห้อง** *(ข้อมูลเงิน/ของอยู่ครบ 100%)*`,
+        })
+        .catch(() => {});
       return;
     }
   }
