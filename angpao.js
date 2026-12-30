@@ -194,7 +194,7 @@ function getGiveableItemEntries(user) {
   return entries;
 }
 
-function buildItemPickerView(userId, notice = "") {
+function buildItemPickerView(userId, notice = "", page = 0) {
   const eco = loadEconomy();
   const user = getEconomyUser(eco, userId);
   const items = getGiveableItemEntries(user);
@@ -214,34 +214,69 @@ function buildItemPickerView(userId, notice = "") {
     };
   }
 
-  const shown = items.slice(0, 25);
+  const PAGE_SIZE = 25;
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const safePage = Math.max(0, Math.min(Number(page) || 0, totalPages - 1));
+  const start = safePage * PAGE_SIZE;
+  const shown = items.slice(start, start + PAGE_SIZE);
   const listText = shown
     .map((it) => `• **${it.name}** — มี **×${fmt(it.qty)}**`)
     .join("\n");
 
   const menu = new StringSelectMenuBuilder()
     .setCustomId("angpao:pick_item")
-    .setPlaceholder("เลือกสิ่งของที่ต้องการใส่ซองอั่งเปา...")
+    .setPlaceholder(
+      `เลือกสิ่งของที่ต้องการใส่ซองอั่งเปา${totalPages > 1 ? ` (หน้า ${safePage + 1}/${totalPages})` : ""}...`
+    )
     .addOptions(
-      shown.map((it, idx) => ({
+      shown.map((it, localIdx) => ({
         label: `${it.name} (มี ×${it.qty})`.slice(0, 100),
         description: it.desc.slice(0, 100),
-        // ใช้ index แทน customName ตรงๆ กันอักขระพิเศษหรือยาวเกิน 100 ตัวอักษร
-        value: `${it.kind}:${idx}`,
+        // ใช้ global index แทน customName ตรงๆ กันอักขระพิเศษหรือยาวเกิน 100 ตัวอักษร
+        value: `${it.kind}:${start + localIdx}`,
       }))
     );
 
+  const pageTitle =
+    totalPages > 1
+      ? ` (หน้า ${safePage + 1}/${totalPages} • ทั้งหมด ${items.length} รายการ)`
+      : "";
+
   const embed = new EmbedBuilder()
-    .setTitle("🎁 เลือกสิ่งของที่จะใส่ซองอั่งเปา")
+    .setTitle(`🎁 เลือกสิ่งของที่จะใส่ซองอั่งเปา${pageTitle}`)
     .setDescription(
-      `${header}เลือกไอเทมจากคลังของคุณด้านล่าง จากนั้นจะเด้งหน้าต่างให้ตั้ง **จำนวนคนรับ**, **จำนวนชิ้นต่อคน**, และ **เวลาหมดอายุ** ครับ!\n\n${listText}` +
-        (items.length > 25 ? `\n*(แสดง 25 รายการแรกจากทั้งหมด ${items.length} รายการ)*` : "")
+      `${header}เลือกไอเทมจากคลังของคุณด้านล่าง จากนั้นจะเด้งหน้าต่างให้ตั้ง **จำนวนคนรับ**, **จำนวนชิ้นต่อคน**, และ **เวลาหมดอายุ** ครับ!\n\n${listText}`
     )
     .setColor(0x2ecc71);
 
+  const components = [new ActionRowBuilder().addComponents(menu)];
+  if (totalPages > 1) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`angpao:item_page:${safePage - 1}`)
+          .setLabel("หน้าก่อน")
+          .setEmoji("◀️")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(safePage <= 0),
+        new ButtonBuilder()
+          .setCustomId(`angpao:item_page_info:${safePage}`)
+          .setLabel(`หน้า ${safePage + 1}/${totalPages}`)
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(true),
+        new ButtonBuilder()
+          .setCustomId(`angpao:item_page:${safePage + 1}`)
+          .setLabel("หน้าถัดไป")
+          .setEmoji("▶️")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(safePage >= totalPages - 1)
+      )
+    );
+  }
+
   return {
     embeds: [embed],
-    components: [new ActionRowBuilder().addComponents(menu)],
+    components,
   };
 }
 
@@ -1030,6 +1065,12 @@ async function handleAngpaoInteraction(interaction) {
   // ===== 4. Buttons =====
   if (!interaction.isButton()) return false;
   if (!interaction.customId.startsWith("angpao:")) return false;
+
+  if (interaction.customId.startsWith("angpao:item_page:")) {
+    const page = parseInt(interaction.customId.split(":")[2], 10) || 0;
+    await interaction.update(buildItemPickerView(interaction.user.id, "", page));
+    return true;
+  }
 
   if (interaction.customId === "angpao:create_money") {
     const eco = loadEconomy();
