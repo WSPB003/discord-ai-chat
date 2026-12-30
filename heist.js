@@ -32,12 +32,14 @@ const ROB_MIN_TARGET_GOLD = 500; // เหยื่อต้องมีเง�
 const GANG_MAX_MEMBERS = 4;
 const GANG_LOBBY_TTL_MS = 2 * 60 * 1000;
 const GANG_STAGE_TIMEOUT_MS = 15 * 1000; // เวลาตัดสินใจแต่ละด่านของแก๊ง 15 วิ
+const SOLO_SESSION_TTL_MS = 2 * 60 * 1000; // มินิเกมปล้นเดี่ยว/ล้วงกระเป๋าหมดอายุใน 2 นาที
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 const HEIST_BANNER_FILE = path.join(ASSETS_DIR, "heist-banner.png");
 const HEIST_BANNER_NAME = "heist-banner.png";
 
 const gangLobbies = new Map(); // lobbyId -> { id, hostId, members: [{id, name}], channelId, message, timeout }
+const soloHeistSessions = new Map(); // userId -> { kind: "solo"|"rob", ... , createdAt }
 let gangSeq = 1;
 let onHeistPublicEvent = null;
 
@@ -99,39 +101,251 @@ function isHeistCommand(content = "") {
 
 // ===== ข้อมูลแผนปล้นธนาคารกริงกอตส์ =====
 const SOLO_HEISTS = {
+  quick: {
+    key: "quick",
+    title: "⚡ ฉกเหรียญหน้าเคาน์เตอร์ (ด่วน)",
+    noMinigame: true, // ไม่ต้องเล่นมินิเกม กดแล้ววัดดวงทันที!
+    successChance: 0.7,
+    minLoot: 100,
+    maxLoot: 220,
+    fine: 100,
+    jailMinutes: 60, // จำคุก 1 ชั่วโมง
+    bailCost: 200,
+    reason: "แอบฉกเหรียญหน้าเคาน์เตอร์ธนาคารกริงกอตส์",
+    plans: [
+      { id: "grab", label: "⚡ ฉวยจังหวะก็อบลินก้มนับเหรียญแล้วคว้าหนี" },
+      { id: "accio", label: "🪄 แอบร่ายแอ็กซีโอดึงถุงเหรียญจากโต๊ะเคาน์เตอร์" },
+      { id: "smoke", label: "💨 โยนระเบิดควันจิ๋วแล้วกวาดเหรียญใส่กระเป๋า" },
+    ],
+  },
   shallow: {
     key: "shallow",
     title: "🔦 ปล้นตู้นิรภัยชั้นตื้น",
-    successChance: 0.65,
+    noMinigame: false,
+    baseChancePct: 50, // มินิเกม 1 ด่าน: ถูก +25% (=75%) / ผิด -15% (=35%)
+    passBonusPct: 25,
+    failPenaltyPct: 15,
     minLoot: 300,
     maxLoot: 600,
     fine: 200,
     jailMinutes: 60, // จำคุก 1 ชั่วโมง
     bailCost: 300,
     reason: "แอบบุกตู้นิรภัยชั้นตื้นของธนาคารกริงกอตส์",
-    plans: [
-      { id: "cloak", label: "🧥 คลุมผ้าคลุมล่องหนย่องผ่านก็อบลิน" },
-      { id: "alohomora", label: "🔑 ร่ายคาถาสะเดาะกลอน Alohomora" },
-      { id: "distract", label: "🎇 ปาพลุวิเศษเบี่ยงความสนใจยาม" },
+    stages: [
+      {
+        title: "🔦 ด่าน 1/1: แอบเปิดตู้นิรภัยชั้นตื้น",
+        scenarios: [
+          {
+            prompt: "ก็อบลินยามถือตะเกียงกำลังเดินตรวจหน้าตู้ชั้นตื้นพอดี! คุณจะผ่านไปยังไง?",
+            choices: [
+              { label: "🧥 คลุมผ้าคลุมล่องหนแล้วยืนนิ่งชิดกำแพง", correct: true },
+              { label: "🏃 วิ่งสับขาผ่านหน้ามันไปให้ไวที่สุด", correct: false },
+              { label: "🗣️ ชวนก็อบลินคุยเรื่องดินฟ้าอากาศ", correct: false },
+            ],
+            passText: "ย่องผ่านยามมาหน้าตู้เซฟได้แบบเนียนกริบ!",
+            failText: "ทำเสียงรองเท้าดังจนก็อบลินหันขวับมาเพ่งมอง!",
+          },
+          {
+            prompt: "แม่กุญแจเวทหน้าตู้นิรภัยชั้นตื้นมีสายฟ้าแลบอ่อนๆ กันคนสะเดาะ!",
+            choices: [
+              { label: "🔑 ร่ายไฟไนต์ถอนมนตร์ก่อนแล้วค่อยสะเดาะด้วย Alohomora", correct: true },
+              { label: "🔨 เอาค้อนเหล็กทุบแม่กุญแจตรงๆ", correct: false },
+              { label: "💦 สาดน้ำใส่สายฟ้าให้ดับ", correct: false },
+            ],
+            passText: "ถอนมนตร์แล้วเปิดประตูเซฟออกได้ไร้เสียงเตือนภัย!",
+            failText: "โดนไฟฟ้าช็อตสะดุ้งจนเสียงเตือนภัยเบาๆ เริ่มดัง!",
+          },
+          {
+            prompt: "คว้าถุงเหรียญได้แล้ว แต่พื้นหน้าทางออกมีแผ่นกระดานส่งเสียงร้อง!",
+            choices: [
+              { label: "🪶 ร่ายคาถาตัวเบาแล้วก้าวเหยียบเฉพาะขอบหิน", correct: true },
+              { label: "🦘 กระโดดตึงตังข้ามแผ่นกระดานไปเลย", correct: false },
+              { label: "💣 เป่ากระดานทิ้งให้เป็นรู", correct: false },
+            ],
+            passText: "ย่องผ่านแผ่นกับดักออกมาได้อย่างเงียบเชียบ!",
+            failText: "เหยียบพลาดจนกระดานร้องลั่นโถง ยามเริ่มวิ่งมาดู!",
+          },
+        ],
+      },
     ],
   },
   goblin: {
     key: "goblin",
     title: "💣 เจาะตู้เซฟก็อบลินชั้นลึก",
-    successChance: 0.45,
+    noMinigame: false,
+    baseChancePct: 35, // มินิเกม 2 ด่าน: ถูก +20% ต่อด่าน (สูงสุด 75% + โบนัสทอง 15%!) / ผิด -10%
+    passBonusPct: 20,
+    failPenaltyPct: 10,
     minLoot: 800,
     maxLoot: 1500,
     fine: 400,
     jailMinutes: 90, // จำคุก 1 ชั่วโมง 30 นาที
     bailCost: 600,
     reason: "เจาะตู้เซฟก็อบลินชั้นลึกของธนาคารกริงกอตส์",
-    plans: [
-      { id: "polyjuice", label: "🧪 ซดน้ำยาสรรพรสปลอมตัวเป็นหัวหน้าก็อบลิน" },
-      { id: "bombarda", label: "💥 ร่ายระเบิดกัมปนาทพังประตูเซฟ" },
-      { id: "cart", label: "🛤️ ซิ่งรถรางฝ่าด่านน้ำตกชะล้าง" },
+    stages: [
+      {
+        title: "🚪 ด่าน 1/2: ลอบลงรถรางชั้นลึกกริงกอตส์",
+        scenarios: [
+          {
+            prompt: "ก่อนลงรถรางชั้นลึก ก็อบลินตรวจบัตรประจำตัวลูกค้าอย่างเข้มงวด!",
+            choices: [
+              { label: "🧪 ซดน้ำยาสรรพรสปลอมตัว + ร่ายคาถาสับสนเบาๆ", correct: true },
+              { label: "😎 เดินเชิดหน้าเบ่งว่าตัวเองเป็นรัฐมนตรี", correct: false },
+              { label: "🥊 ชกก็อบลินแล้ววิ่งขึ้นรถรางเอง", correct: false },
+            ],
+            passText: "ผ่านด่านตรวจลงรถรางมาได้แบบไม่เป็นที่สงสัย!",
+            failText: "ก็อบลินจับพิรุธได้บางส่วน รีบส่งสัญญาณให้ยามชั้นล่าง!",
+          },
+          {
+            prompt: "ทางแยกรางรถไฟใต้ดินมี 3 ราง ต้องเลือกทางไหนไปห้องเซฟชั้นลึก?",
+            choices: [
+              { label: "🧭 ร่ายคาถาชี้ทิศและสังเกตรอยคบเพลิงสีทองของก็อบลิน", correct: true },
+              { label: "🎲 หลับตาสับคันโยกรางมั่วๆ เอาดวงเข้าว่า", correct: false },
+              { label: "🛑 หยุดรถรางกลางทางแล้วเดินเท้าเปล่าลงเหว", correct: false },
+            ],
+            passText: "เลี้ยวเข้ารางลับถึงหน้าห้องเซฟชั้นลึกอย่างแม่นยำ!",
+            failText: "รถรางวิ่งผิดโค้งชนไม้กั้นเสียงดังสนั่น!",
+          },
+        ],
+      },
+      {
+        title: "🔐 ด่าน 2/2: ถอดกลอนตู้เซฟก็อบลิน (+โบนัสทอง 15%!)",
+        lootBonus: true,
+        scenarios: [
+          {
+            prompt: "หน้าตู้เซฟชั้นลึกมีรูนเวท 3 วงหมุนสลับกันอยู่ หากกดพลาดประตูจะล็อกตาย!",
+            choices: [
+              { label: "🪄 ใช้คาถาตรึงเวลาชะลอวงรูนแล้วหมุนเรียงตามสัญลักษณ์มังกร", correct: true },
+              { label: "💥 ร่ายระเบิดกัมปนาทใส่หน้าตู้เซฟเต็มแรง", correct: false },
+              { label: "🔧 ใช้ชะแลงงัดแผ่นรูนออกตรงๆ", correct: false },
+            ],
+            passText: "วงรูนเรียงครบเปิดเซฟกว้าง! เจอหีบทองโบนัส (+15% ทอง)!",
+            failText: "วงรูนดีดกลับพร้อมเสียงหวอดังลั่น พลาดหีบโบนัสไป!",
+          },
+          {
+            prompt: "ในตู้เซฟมีลูกแก้วเตือนภัยวางอยู่บนกองเหรียญทองก้อนใหญ่!",
+            choices: [
+              { label: "🪶 ร่ายวิงการ์เดียม เลวิโอซ่าค่อยๆ ยกลูกแก้ววางบนเบาะผ้าก่อนหยิบทอง", correct: true },
+              { label: "👜 รีบกระชากถุงทองออกมาให้ลูกแก้วกลิ้งตกพื้น", correct: false },
+              { label: "🔥 เผาลูกแก้วทิ้งให้แตกคามือ", correct: false },
+            ],
+            passText: "ยกลูกแก้วออกได้เงียบกริบ กวาดทองก้อนใหญ่ได้ครบ (+15% ทอง)!",
+            failText: "ลูกแก้วตกแตกส่งแสงสีแดงวาบทั่วห้องเซฟ!",
+          },
+        ],
+      },
     ],
   },
 };
+
+// ===== มินิเกมล้วงกระเป๋าเพื่อน (1 ด่าน) =====
+const ROB_MINIGAME_SCENARIOS = [
+  {
+    prompt: "เป้าหมายกำลังเดินเลือกซื้อไม้กายสิทธิ์อยู่ในตรอกไดแอกอน! จังหวะไหนเนียนที่สุด?",
+    choices: [
+      { label: "🧥 แกล้งทำของตกข้างๆ แล้วอาศัยจังหวะก้มเก็บฉกถุงเหรียญ", correct: true },
+      { label: "🏃 วิ่งพุ่งเข้าไปล้วงกระเป๋าเสื้อด้านหน้าตรงๆ", correct: false },
+      { label: "📣 ตะโกนเรียกชื่อเพื่อนแล้วล้วงตอนมันหันมามอง", correct: false },
+    ],
+    passText: "อาศัยจังหวะทีเผลอได้เนียนกริบระดับมืออาชีพ!",
+    failText: "มือสั่นไปหน่อยจนไปสะกิดแขนเป้าหมายให้หันมามอง!",
+  },
+  {
+    prompt: "ถุงเหรียญของเป้าหมายผูกเชือกเวทมนตร์ติดกับเข็มขัดไว้แน่นมาก!",
+    choices: [
+      { label: "✂️ แอบร่ายคาถาตัดเชือกเงียบๆ (Diffindo เบาๆ) แล้วรับถุงเหรียญ", correct: true },
+      { label: "💪 กระชากถุงเหรียญสุดแรงเกิดจนเข็มขัดแทบขาด", correct: false },
+      { label: "🔥 จุดไฟเผาเชือกตรงเอวเป้าหมาย", correct: false },
+    ],
+    passText: "ตัดเชือกเงียบกริบไม่ให้เป้าหมายรู้ตัวสักนิด!",
+    failText: "ดึงแรงไปหน่อยจนเป้าหมายสะดุ้งรู้ตัวทันที!",
+  },
+  {
+    prompt: "มีคนเดินผ่านแถวนั้นพอดีตอนคุณกำลังจะย่องเข้าประชิดเป้าหมาย!",
+    choices: [
+      { label: "🌫️ ใช้คาถาพรางตัวกลมกลืนไปกับฝูงชนแล้วค่อยลงมือตอนคนเบียด", correct: true },
+      { label: "👀 ยืนจ้องกระเป๋าเป้าหมายตาไม่กะพริบกลางถนน", correct: false },
+      { label: "💨 ผลักคนเดินผ่านล้มระเนระนาดแล้ววิ่งไปฉก", correct: false },
+    ],
+    passText: "อาศัยจังหวะฝูงชนบังสายตาลงมือได้แนบเนียนสุดๆ!",
+    failText: "ทำท่าทางมีพิรุธเกินไปจนคนรอบข้างหันมามองกันหมด!",
+  },
+];
+
+function buildSoloStagePayload(session) {
+  const heist = SOLO_HEISTS[session.modeKey];
+  const stage = heist.stages[session.stageIndex];
+  const curChance = Math.max(
+    15,
+    Math.min(95, heist.baseChancePct + session.bonusPct)
+  );
+  const logBlock =
+    session.logs.length > 0
+      ? `📋 **ผลงานที่ผ่านมา:**\n${session.logs.join("\n")}\n\n`
+      : "";
+  const lootTag = session.lootBonus ? " • 💰 **โบนัสทอง +15%!**" : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle(`${heist.title} — ${stage.title}`)
+    .setDescription(
+      `${logBlock}` +
+        `🎯 **โอกาสสำเร็จตอนนี้:** **${curChance}%**${lootTag}\n` +
+        `⚡ **สถานการณ์:** ${session.scenario.prompt}\n\n` +
+        `*(เลือกถูก **+${heist.passBonusPct}%** • เลือกผิด **-${heist.failPenaltyPct}%**)*`
+    )
+    .setColor(0xe67e22);
+
+  const rows = session.choices.map((ch, idx) =>
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`heist:soloact:${session.stageIndex}:${idx}`)
+        .setLabel(ch.label)
+        .setStyle(ButtonStyle.Primary)
+    )
+  );
+  rows.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("heist:cancel_solo")
+        .setLabel("ยกเลิกแผน (ไม่ติดคูลดาวน์)")
+        .setEmoji("❌")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return { content: "", embeds: [embed], components: rows };
+}
+
+function buildRobMinigamePayload(session) {
+  const embed = new EmbedBuilder()
+    .setTitle("🥷 มินิเกมล้วงกระเป๋าเพื่อน — เลือกจังหวะลงมือ!")
+    .setDescription(
+      `🎯 **เป้าหมาย:** <@${session.targetId}>\n` +
+        `🎲 **โอกาสพื้นฐาน:** **40%** *(เลือกถูก **+25% → 65%** • เลือกผิด **-15% → 25%**)*\n\n` +
+        `⚡ **สถานการณ์:** ${session.scenario.prompt}`
+    )
+    .setColor(0xe67e22);
+
+  const rows = session.choices.map((ch, idx) =>
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`heist:robact:${idx}`)
+        .setLabel(ch.label)
+        .setStyle(ButtonStyle.Primary)
+    )
+  );
+  rows.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("heist:cancel_solo")
+        .setLabel("เปลี่ยนใจยกเลิก")
+        .setEmoji("❌")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return { content: "", embeds: [embed], components: rows };
+}
 
 const DRAGON_HEIST = {
   title: "🐉 ปล้นห้องนิรภัยมังกร (แก๊ง 2–4 คน)",
@@ -509,11 +723,12 @@ function buildHeistPanelPayload() {
   const embed = new EmbedBuilder()
     .setTitle("🏦 แหล่งซ่องสุมแก๊งปล้นกริงกอตส์ | Gringotts Heist")
     .setDescription(
-      "อยากรวยทางลัดก็เลือกแผนปล้นด้านล่างได้เลย! *(แต่ถ้าพลาดโดนมือปราบมารรวบส่งเข้า **⛓️ คุกอัซคาบัน** ทันที!)*\n\n" +
-        "• 🔦 **ตู้นิรภัยชั้นตื้น (เดี่ยว)** — โอกาส **65%** • ได้ `300–600 G` *(พลาดปรับ `200 G` + คุก `1 ชม.`)*\n" +
-        "• 💣 **เจาะเซฟก็อบลิน (เดี่ยว)** — โอกาส **45%** • ได้ `800–1,500 G` *(พลาดปรับ `400 G` + คุก `1 ชม. 30 นาที`)*\n" +
-        "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน • มินิเกม 3 ด่าน!)** — สลับคิวกันทำภารกิจ 3 ด่าน ลุ้นโอกาสสำเร็จสูงสุด **80–95%** • รับคนละ `1,200–2,500 G` *(+โบนัสทอง 20%! / พลาดปรับ `500 G` + คุกยกแก๊ง `2 ชม.`)*\n" +
-        `• 🥷 **ล้วงกระเป๋าเพื่อน** — โอกาส **50%** • ฉก \`10–20%\` สูงสุด \`600 G\` *(พลาดจ่ายเหยื่อ \`250 G\` + คุก \`1 ชม.\`)*\n\n` +
+      "อยากรวยทางลัดก็เลือกแผนปล้นด้านล่างได้เลย! *(ถ้าพลาดโดนมือปราบมารรวบส่งเข้า **⛓️ คุกอัซคาบัน** ทันที!)*\n\n" +
+        "• ⚡ **ฉกหน้าเคาน์เตอร์ (ด่วน • ไม่ต้องเล่นมินิเกม!)** — โอกาส **70%** • ได้ `100–220 G` *(พลาดปรับ `100 G` + คุก `1 ชม.`)*\n" +
+        "• 🔦 **ตู้นิรภัยชั้นตื้น (เดี่ยว • มินิเกม 1 ด่าน)** — โอกาส **35–75%** • ได้ `300–600 G` *(พลาดปรับ `200 G` + คุก `1 ชม.`)*\n" +
+        "• 💣 **เจาะเซฟก็อบลิน (เดี่ยว • มินิเกม 2 ด่าน)** — โอกาส **15–75%** • ได้ `800–1,500 G` *(+โบนัสทอง 15%! / พลาดปรับ `400 G` + คุก `1 ชม. 30 นาที`)*\n" +
+        "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน • มินิเกม 3 ด่าน)** — โอกาสสูงสุด **80–95%** • รับคนละ `1,200–2,500 G` *(+โบนัสทอง 20%! / พลาดปรับ `500 G` + คุกยกแก๊ง `2 ชม.`)*\n" +
+        "• 🥷 **ล้วงกระเป๋าเพื่อน (มินิเกม 1 ด่าน)** — โอกาส **25–65%** • ฉก `10–20%` สูงสุด `600 G` *(พลาดจ่ายเหยื่อ `250 G` + คุก `1 ชม.`)*\n\n" +
         "⏱️ *คูลดาวน์ปล้นธนาคาร **10 นาที** • คูลดาวน์ล้วงกระเป๋าเพื่อน **15 นาที** (มีโล่กันโดนปล้นซ้ำ 30 นาที)*"
     )
     .setColor(0xc0392b);
@@ -524,23 +739,28 @@ function buildHeistPanelPayload() {
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
+      .setCustomId("heist:solo:quick")
+      .setLabel("ฉกด่วน (ไม่ต้องเล่นเกม)")
+      .setEmoji("⚡")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
       .setCustomId("heist:solo:shallow")
-      .setLabel("ตู้นิรภัยตื้น (65%)")
+      .setLabel("นิรภัยตื้น (1 ด่าน)")
       .setEmoji("🔦")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("heist:solo:goblin")
-      .setLabel("เซฟก็อบลิน (45%)")
+      .setLabel("เซฟก็อบลิน (2 ด่าน)")
       .setEmoji("💣")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId("heist:gang:create")
-      .setLabel("นิรภัยมังกร (แก๊ง 2–4)")
+      .setLabel("นิรภัยมังกร (แก๊ง)")
       .setEmoji("🐉")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId("heist:rob:menu")
-      .setLabel("ล้วงกระเป๋าเพื่อน")
+      .setLabel("ล้วงกระเป๋า (1 ด่าน)")
       .setEmoji("🥷")
       .setStyle(ButtonStyle.Secondary)
   );
@@ -745,89 +965,21 @@ async function handleHeistInteraction(interaction) {
       return true;
     }
 
-    thief.lastRob = now;
-    thief.robsTotal += 1;
-    const robRollPct = randInt(1, 100);
-    const success = robRollPct <= 50;
-
-    if (success) {
-      const pct = randInt(10, 20) / 100;
-      const stolen = Math.max(
-        80,
-        Math.min(600, Math.floor(victimEco.galleons * pct))
-      );
-      const actualStolen = Math.min(victimEco.galleons, stolen);
-
-      const thiefEco = getEconomyUser(eco, userId);
-      victimEco.galleons -= actualStolen;
-      thiefEco.galleons += actualStolen;
-      saveEconomy(eco);
-
-      thief.robsWon += 1;
-      thief.totalStolen += actualStolen;
-      victimCrime.robShieldUntil = now + ROB_SHIELD_MS;
-      saveCrimeStats(crimeStats);
-
-      await interaction.update({
-        content: "",
-        embeds: [
-          new EmbedBuilder()
-            .setTitle("🥷 ล้วงกระเป๋าสำเร็จแบบเนียนกริบ!")
-            .setDescription(
-              `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ 50% — ผ่าน!)*\n` +
-                `คุณแอบย่องเข้าไปฉกเงินจาก <@${targetUser.id}> มาได้ **+${fmt(actualStolen)} G**!\n` +
-                `💰 เงินคงเหลือของคุณ: **${fmt(thiefEco.galleons)} G**\n` +
-                `⏱️ คูลดาวน์ล้วงกระเป๋าเพื่อน: **15 นาที**`
-            )
-            .setColor(0x2ecc71),
-        ],
-        components: [],
-      });
-
-      await interaction.channel
-        ?.send(
-          `🥷💸 **จับขโมยเร็ว!!** <@${userId}> แอบล้วงกระเป๋า <@${targetUser.id}> สำเร็จ *(สุ่มได้ ${robRollPct}%/50%)* ฉกเงินไป **${fmt(actualStolen)} G**!`
-        )
-        .catch(() => {});
-      if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
-    } else {
-      const compPay = 250;
-      const thiefEco = getEconomyUser(eco, userId);
-      const paid = Math.min(thiefEco.galleons, compPay);
-      thiefEco.galleons -= paid;
-      victimEco.galleons += paid;
-      saveEconomy(eco);
-      saveCrimeStats(crimeStats);
-
-      await sendToJail(interaction.client, userId, {
-        minutes: 60,
-        bailCost: 350,
-        reason: `พยายามล้วงกระเป๋าเพื่อนแล้วโดนจับได้คาหนังคาเขา`,
-      });
-
-      await interaction.update({
-        content: "",
-        embeds: [
-          new EmbedBuilder()
-            .setTitle("🚨 ล้วงกระเป๋าพลาด! โดนจับคาหนังคาเขา!")
-            .setDescription(
-              `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ 50% — ไม่ผ่าน!)*\n` +
-                `<@${targetUser.id}> รู้ตัวทันและร่ายคาถาจับมัดส่งมือปราบมาร!\n` +
-                `💸 โดนยึดค่าทำขวัญให้เหยื่อ: **-${fmt(paid)} G** *(คงเหลือ **${fmt(thiefEco.galleons)} G**)*\n` +
-                `⛓️ ถูกส่งเข้า **คุกอัซคาบัน 1 ชั่วโมง** *(ค่าประกันตัว **350 G**)*`
-            )
-            .setColor(0xe74c3c),
-        ],
-        components: [],
-      });
-
-      await interaction.channel
-        ?.send(
-          `🚨⛓️ <@${userId}> แอบล้วงกระเป๋า <@${targetUser.id}> แต่พลาดโดนจับได้ *(สุ่มได้ ${robRollPct}%/50%)*! โดนปรับจ่ายค่าทำขวัญ **${fmt(paid)} G** และโดนส่งเข้าคุกอัซคาบัน **1 ชั่วโมง**!`
-        )
-        .catch(() => {});
-      if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
-    }
+    // เริ่มมินิเกมล้วงกระเป๋าเพื่อน 1 ด่าน!
+    const scenario =
+      ROB_MINIGAME_SCENARIOS[randInt(0, ROB_MINIGAME_SCENARIOS.length - 1)];
+    const shuffled = scenario.choices
+      .map((c) => ({ ...c }))
+      .sort(() => Math.random() - 0.5);
+    const session = {
+      kind: "rob",
+      targetId: targetUser.id,
+      scenario,
+      choices: shuffled,
+      createdAt: Date.now(),
+    };
+    soloHeistSessions.set(userId, session);
+    await interaction.update(buildRobMinigamePayload(session));
     return true;
   }
 
@@ -853,6 +1005,312 @@ async function handleHeistInteraction(interaction) {
     return true;
   }
 
+  // ===== ยกเลิกมินิเกมปล้นเดี่ยว/ล้วงกระเป๋า =====
+  if (action === "cancel_solo") {
+    soloHeistSessions.delete(userId);
+    await interaction.update({
+      content: "❌ ยกเลิกแผนปล้นเรียบร้อยแล้ว (ไม่ติดคูลดาวน์)",
+      embeds: [],
+      components: [],
+    });
+    return true;
+  }
+
+  // ===== ตัดสินผลมินิเกมล้วงกระเป๋าเพื่อน =====
+  if (action === "robact") {
+    const pickIdx = parseInt(parts[2], 10);
+    const session = soloHeistSessions.get(userId);
+    if (
+      !session ||
+      session.kind !== "rob" ||
+      Date.now() - session.createdAt > SOLO_SESSION_TTL_MS
+    ) {
+      soloHeistSessions.delete(userId);
+      await interaction.update({
+        content: "⌛ มินิเกมล้วงกระเป๋าหมดเวลาแล้วเพื่อน กดเลือกเป้าหมายใหม่จากแผงได้เลย",
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+    soloHeistSessions.delete(userId);
+
+    const targetId = session.targetId;
+    const picked = session.choices[pickIdx] || session.choices[0];
+
+    const crimeStats = loadCrimeStats();
+    const thief = getCrimeUser(crimeStats, userId);
+    const victimCrime = getCrimeUser(crimeStats, targetId);
+    const now = Date.now();
+
+    if (ROB_COOLDOWN_MS - (now - thief.lastRob) > 0) {
+      await interaction.update({
+        content: "⏳ ยังติดคูลดาวน์ล้วงกระเป๋าอยู่เพื่อน!",
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+    if (getJailStatus(targetId).jailed || victimCrime.robShieldUntil > now) {
+      await interaction.update({
+        content: `🛡️ <@${targetId}> ติดโล่คุ้มครองหรือเข้าคุกไปแล้ว เปลี่ยนเป้าหมายเถอะเพื่อน`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    const eco = loadEconomy();
+    const victimEco = getEconomyUser(eco, targetId);
+    if (victimEco.galleons < ROB_MIN_TARGET_GOLD) {
+      await interaction.update({
+        content: `💸 <@${targetId}> มีเงินเหลือต่ำกว่า ${fmt(ROB_MIN_TARGET_GOLD)} G แล้ว ปล้นไม่ได้!`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    const targetPct = picked.correct ? 65 : 25;
+    const stageLine = picked.correct
+      ? `✅ **มินิเกมผ่าน (+25%):** ${session.scenario.passText}`
+      : `❌ **มินิเกมพลาด (-15%):** ${session.scenario.failText}`;
+
+    thief.lastRob = now;
+    thief.robsTotal += 1;
+    const robRollPct = randInt(1, 100);
+    const success = robRollPct <= targetPct;
+
+    if (success) {
+      const pct = randInt(10, 20) / 100;
+      const stolen = Math.max(
+        80,
+        Math.min(600, Math.floor(victimEco.galleons * pct))
+      );
+      const actualStolen = Math.min(victimEco.galleons, stolen);
+
+      const thiefEco = getEconomyUser(eco, userId);
+      victimEco.galleons -= actualStolen;
+      thiefEco.galleons += actualStolen;
+      saveEconomy(eco);
+
+      thief.robsWon += 1;
+      thief.totalStolen += actualStolen;
+      victimCrime.robShieldUntil = now + ROB_SHIELD_MS;
+      saveCrimeStats(crimeStats);
+
+      await interaction.update({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("🥷 ล้วงกระเป๋าสำเร็จแบบเนียนกริบ!")
+            .setDescription(
+              `${stageLine}\n` +
+                `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*\n\n` +
+                `คุณแอบย่องเข้าไปฉกเงินจาก <@${targetId}> มาได้ **+${fmt(actualStolen)} G**!\n` +
+                `💰 เงินคงเหลือของคุณ: **${fmt(thiefEco.galleons)} G**\n` +
+                `⏱️ คูลดาวน์ล้วงกระเป๋าเพื่อน: **15 นาที**`
+            )
+            .setColor(0x2ecc71),
+        ],
+        components: [],
+      });
+
+      await interaction.channel
+        ?.send(
+          `🥷💸 **จับขโมยเร็ว!!** <@${userId}> แอบล้วงกระเป๋า <@${targetId}> สำเร็จ *(สุ่มได้ ${robRollPct}%/${targetPct}%)* ฉกเงินไป **${fmt(actualStolen)} G**!`
+        )
+        .catch(() => {});
+      if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
+    } else {
+      const compPay = 250;
+      const thiefEco = getEconomyUser(eco, userId);
+      const paid = Math.min(thiefEco.galleons, compPay);
+      thiefEco.galleons -= paid;
+      victimEco.galleons += paid;
+      saveEconomy(eco);
+      saveCrimeStats(crimeStats);
+
+      await interaction.update({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("🚨 ล้วงกระเป๋าพลาด! โดนจับคาหนังคาเขา!")
+            .setDescription(
+              `${stageLine}\n` +
+                `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ ${targetPct}% — ไม่ผ่าน!)*\n\n` +
+                `<@${targetId}> รู้ตัวทันและร่ายคาถาจับมัดส่งมือปราบมาร!\n` +
+                `💸 โดนยึดค่าทำขวัญให้เหยื่อ: **-${fmt(paid)} G** *(คงเหลือ **${fmt(thiefEco.galleons)} G**)*\n` +
+                `⛓️ ถูกส่งเข้า **คุกอัซคาบัน 1 ชั่วโมง** *(ค่าประกันตัว **350 G**)*`
+            )
+            .setColor(0xe74c3c),
+        ],
+        components: [],
+      });
+
+      await sendToJail(interaction.client, userId, {
+        minutes: 60,
+        bailCost: 350,
+        reason: `พยายามล้วงกระเป๋าเพื่อนแล้วโดนจับได้คาหนังคาเขา`,
+      });
+
+      await interaction.channel
+        ?.send(
+          `🚨⛓️ <@${userId}> แอบล้วงกระเป๋า <@${targetId}> แต่พลาดโดนจับได้ *(สุ่มได้ ${robRollPct}%/${targetPct}%)*! โดนปรับจ่ายค่าทำขวัญ **${fmt(paid)} G** และโดนส่งเข้าคุกอัซคาบัน **1 ชั่วโมง**!`
+        )
+        .catch(() => {});
+      if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
+    }
+    return true;
+  }
+
+  // ===== ตัดสินผลมินิเกมปล้นธนาคารเดี่ยว (shallow 1 ด่าน / goblin 2 ด่าน) =====
+  if (action === "soloact") {
+    const stageIdx = parseInt(parts[2], 10);
+    const pickIdx = parseInt(parts[3], 10);
+    const session = soloHeistSessions.get(userId);
+    if (
+      !session ||
+      session.kind !== "solo" ||
+      session.stageIndex !== stageIdx ||
+      Date.now() - session.createdAt > SOLO_SESSION_TTL_MS
+    ) {
+      soloHeistSessions.delete(userId);
+      await interaction.update({
+        content: "⌛ มินิเกมปล้นหมดเวลาแล้วเพื่อน กดเริ่มใหม่จากแผงได้เลย",
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    const heist = SOLO_HEISTS[session.modeKey];
+    const stageDef = heist.stages[session.stageIndex];
+    const picked = session.choices[pickIdx] || session.choices[0];
+
+    if (picked.correct) {
+      session.bonusPct += heist.passBonusPct;
+      if (stageDef.lootBonus) session.lootBonus = true;
+      session.logs.push(
+        `✅ **ด่าน ${session.stageIndex + 1}:** ${session.scenario.passText} *(+${heist.passBonusPct}%${stageDef.lootBonus ? ", ทอง +15%" : ""})*`
+      );
+    } else {
+      session.bonusPct -= heist.failPenaltyPct;
+      session.logs.push(
+        `❌ **ด่าน ${session.stageIndex + 1}:** ${session.scenario.failText} *(-${heist.failPenaltyPct}%)*`
+      );
+    }
+
+    // ถ้ายังมีด่านต่อไป -> ไปด่านถัดไปเลย!
+    if (session.stageIndex + 1 < heist.stages.length) {
+      session.stageIndex += 1;
+      const nextStage = heist.stages[session.stageIndex];
+      const nextScenario =
+        nextStage.scenarios[randInt(0, nextStage.scenarios.length - 1)];
+      session.scenario = nextScenario;
+      session.choices = nextScenario.choices
+        .map((c) => ({ ...c }))
+        .sort(() => Math.random() - 0.5);
+      session.createdAt = Date.now();
+      await interaction.update(buildSoloStagePayload(session));
+      return true;
+    }
+
+    // จบทุกด่านแล้ว -> ทอย % ตัดสิน!
+    soloHeistSessions.delete(userId);
+    const crimeStats = loadCrimeStats();
+    const u = getCrimeUser(crimeStats, userId);
+    const cd = HEIST_COOLDOWN_MS - (Date.now() - u.lastHeist);
+    if (cd > 0) {
+      await interaction.update({
+        content: `⏳ ยังติดคูลดาวน์ปล้นธนาคารอยู่อีก **${formatDuration(cd)}**`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    const targetPct = Math.max(
+      15,
+      Math.min(95, heist.baseChancePct + session.bonusPct)
+    );
+    const rollPct = randInt(1, 100);
+    const success = rollPct <= targetPct;
+
+    u.lastHeist = Date.now();
+    u.heistsTotal += 1;
+
+    if (success) {
+      const baseLoot = randInt(heist.minLoot, heist.maxLoot);
+      const loot = Math.round(baseLoot * (session.lootBonus ? 1.15 : 1.0));
+      const eco = loadEconomy();
+      const userEco = getEconomyUser(eco, userId);
+      userEco.galleons += loot;
+      saveEconomy(eco);
+
+      u.heistsWon += 1;
+      u.totalStolen += loot;
+      saveCrimeStats(crimeStats);
+
+      await interaction.update({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle(`💰 ปล้นสำเร็จ!! ${heist.title}`)
+            .setDescription(
+              `📋 **สรุปมินิเกม:**\n${session.logs.join("\n")}\n\n` +
+                `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${rollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*${session.lootBonus ? " • 💰 **โบนัสทอง +15%!**" : ""}\n\n` +
+                `💰 กวาดเหรียญมาได้: **+${fmt(loot)} G** *(ยอดรวม **${fmt(userEco.galleons)} G**)*\n` +
+                `⏱️ คูลดาวน์ปล้นธนาคาร: **10 นาที**`
+            )
+            .setColor(0x2ecc71),
+        ],
+        components: [],
+      });
+
+      await interaction.channel
+        ?.send(
+          `🚨💰 **ข่าวด่วนกริงกอตส์!** <@${userId}> บุก **${heist.title}** สำเร็จ *(สุ่มได้ ${rollPct}%/${targetPct}%)* กวาดทองหนีไป **+${fmt(loot)} G**!!`
+        )
+        .catch(() => {});
+      if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
+    } else {
+      saveCrimeStats(crimeStats);
+      const fineRes = removeMoney(userId, heist.fine);
+
+      await interaction.update({
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle(`⛓️ ปล้นพลาด! โดนมือปราบมารรวบเข้าอัซคาบัน!`)
+            .setDescription(
+              `📋 **สรุปมินิเกม:**\n${session.logs.join("\n")}\n\n` +
+                `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${rollPct}%** *(ต้อง ≤ ${targetPct}% — ไม่ผ่าน!)*\n` +
+                `ก็อบลินล้อมจับส่งกระทรวงเวทมนตร์ทันที!\n\n` +
+                `💸 โดนปรับ: **-${fmt(fineRes.removed)} G** *(คงเหลือ **${fmt(fineRes.galleons)} G**)*\n` +
+                `⛓️ โทษจำคุก: **${formatMinutesLabel(heist.jailMinutes)}** *(ค่าประกันตัว **${fmt(heist.bailCost)} G**)*`
+            )
+            .setColor(0xe74c3c),
+        ],
+        components: [],
+      });
+
+      await sendToJail(interaction.client, userId, {
+        minutes: heist.jailMinutes,
+        bailCost: heist.bailCost,
+        reason: heist.reason,
+      });
+
+      await interaction.channel
+        ?.send(
+          `🚨⛓️ <@${userId}> บุก **${heist.title}** ไม่สำเร็จ *(สุ่มได้ ${rollPct}%/${targetPct}%)*! โดนปรับ **${fmt(fineRes.removed)} G** และโดนส่งเข้าคุกอัซคาบัน **${formatMinutesLabel(heist.jailMinutes)}**!`
+        )
+        .catch(() => {});
+      if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
+    }
+    return true;
+  }
+
   // ===== เปิดเมนูเลือกเหยื่อล้วงกระเป๋า =====
   if (action === "rob" && parts[2] === "menu") {
     const crimeStats = loadCrimeStats();
@@ -871,9 +1329,10 @@ async function handleHeistInteraction(interaction) {
         new EmbedBuilder()
           .setTitle("🥷 ล้วงกระเป๋าเพื่อน — เลือกเป้าหมาย")
           .setDescription(
-            "เลือกเพื่อนที่ต้องการแอบล้วงกระเป๋าด้านล่าง:\n" +
-              `• โอกาสสำเร็จ **50%**: ฉกเงิน **10–20%** *(สูงสุด **600 G**)*\n` +
-              `• พลาด **50%**: เสียค่าทำขวัญให้เหยื่อ **250 G** + เข้าคุกอัซคาบัน **1 ชั่วโมง**\n` +
+            "เลือกเพื่อนที่ต้องการแอบล้วงกระเป๋าด้านล่าง *(จากนั้นเข้าสู่มินิเกม 1 ด่าน!)*:\n" +
+              `• เลือกถูกในมินิเกม: โอกาส **65%** | เลือกผิด: โอกาส **25%**\n` +
+              `• สำเร็จ: ฉกเงิน **10–20%** *(สูงสุด **600 G**)*\n` +
+              `• พลาด: เสียค่าทำขวัญให้เหยื่อ **250 G** + เข้าคุกอัซคาบัน **1 ชั่วโมง**\n` +
               `• 🛡️ เป้าหมายต้องมีเงินอย่างน้อย **${fmt(ROB_MIN_TARGET_GOLD)} G** และไม่ได้ติดโล่คุ้มครอง`
           )
           .setColor(0xe67e22),
@@ -890,7 +1349,7 @@ async function handleHeistInteraction(interaction) {
     return true;
   }
 
-  // ===== ปล้นธนาคารเดี่ยว: กดแล้วสุ่ม % ลุยทันที! =====
+  // ===== ปล้นธนาคารเดี่ยว: quick (วัดดวงทันที ไม่ต้องเล่นเกม) หรือ shallow/goblin (เริ่มมินิเกม!) =====
   if (action === "solo" || action === "exec") {
     const modeKey = parts[2];
     const heist = SOLO_HEISTS[modeKey];
@@ -907,6 +1366,33 @@ async function handleHeistInteraction(interaction) {
       return true;
     }
 
+    // ถ้ามีมินิเกม (shallow 1 ด่าน / goblin 2 ด่าน) -> เด้งมินิเกมด่านแรกเลย!
+    if (!heist.noMinigame) {
+      const firstStage = heist.stages[0];
+      const scenario =
+        firstStage.scenarios[randInt(0, firstStage.scenarios.length - 1)];
+      const session = {
+        kind: "solo",
+        modeKey,
+        stageIndex: 0,
+        bonusPct: 0,
+        lootBonus: false,
+        logs: [],
+        scenario,
+        choices: scenario.choices
+          .map((c) => ({ ...c }))
+          .sort(() => Math.random() - 0.5),
+        createdAt: Date.now(),
+      };
+      soloHeistSessions.set(userId, session);
+      await interaction.reply({
+        ...buildSoloStagePayload(session),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    // โหมดฉกด่วน (quick): ไม่ต้องเล่นมินิเกม กดแล้วทอย % จบทันที!
     const plan = heist.plans[randInt(0, heist.plans.length - 1)];
     const targetPct = Math.round(heist.successChance * 100);
     const rollPct = randInt(1, 100);
@@ -932,7 +1418,7 @@ async function handleHeistInteraction(interaction) {
             .setTitle(`💰 ปล้นสำเร็จ!! ${heist.title}`)
             .setDescription(
               `🎲 **ผลสุ่ม:** ทอยได้ **${rollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*\n` +
-                `แผนที่ใช้: **${plan.label}** ทะลวงตู้เซฟกริงกอตส์สำเร็จ!\n\n` +
+                `แผนที่ใช้: **${plan.label}** ฉกเหรียญหนีออกมาไวมาก!\n\n` +
                 `💰 กวาดเหรียญมาได้: **+${fmt(loot)} G** *(ยอดรวม **${fmt(userEco.galleons)} G**)*\n` +
                 `⏱️ คูลดาวน์ปล้นธนาคาร: **10 นาที**`
             )
@@ -943,18 +1429,13 @@ async function handleHeistInteraction(interaction) {
 
       await interaction.channel
         ?.send(
-          `🚨💰 **ข่าวด่วนกริงกอตส์!** <@${userId}> บุก **${heist.title}** สำเร็จ *(สุ่มได้ ${rollPct}%/${targetPct}%)* กวาดทองหนีไป **+${fmt(loot)} G**!!`
+          `🚨💰 **ข่าวด่วนกริงกอตส์!** <@${userId}> บุก **${heist.title}** สำเร็จ *(สุ่มได้ ${rollPct}%/${targetPct}%)* ฉกเหรียญหนีไป **+${fmt(loot)} G**!!`
         )
         .catch(() => {});
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
     } else {
       saveCrimeStats(crimeStats);
       const fineRes = removeMoney(userId, heist.fine);
-      await sendToJail(interaction.client, userId, {
-        minutes: heist.jailMinutes,
-        bailCost: heist.bailCost,
-        reason: heist.reason,
-      });
 
       await interaction.reply({
         embeds: [
@@ -969,6 +1450,12 @@ async function handleHeistInteraction(interaction) {
             .setColor(0xe74c3c),
         ],
         flags: MessageFlags.Ephemeral,
+      });
+
+      await sendToJail(interaction.client, userId, {
+        minutes: heist.jailMinutes,
+        bailCost: heist.bailCost,
+        reason: heist.reason,
       });
 
       await interaction.channel
@@ -1277,6 +1764,7 @@ async function cleanupHeistOnShutdown() {
       .catch(() => {});
   }
   gangLobbies.clear();
+  soloHeistSessions.clear();
 }
 
 module.exports = {
