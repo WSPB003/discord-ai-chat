@@ -722,11 +722,58 @@ function buildMyBarnView(userId, displayName, selectedPetId = null, notice = "")
   );
   components.push(careRow);
 
+  const manageRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`pets:release_ask:${activePet.id}`)
+      .setLabel("ปล่อย / ลบสัตว์ตัวนี้")
+      .setEmoji("🗑️")
+      .setStyle(ButtonStyle.Danger)
+  );
+  components.push(manageRow);
+
   return {
     embeds: [embed],
     components,
     files: banner ? [banner.attachment] : [],
   };
+}
+
+function buildReleaseConfirmView(userId, displayName, petId) {
+  const pStats = loadPetStats();
+  const pUser = getPetUser(pStats, userId);
+  const pet = pUser.pets.find((p) => p.id === petId);
+  if (!pet) {
+    return buildMyBarnView(userId, displayName, null, "❌ ไม่พบสัตว์ตัวนี้ในคอกแล้ว");
+  }
+  const sp = PET_SPECIES[pet.species];
+  const stg = getPetStageInfo(pet.level);
+  const petName = getPetDisplayName(pet);
+
+  const embed = new EmbedBuilder()
+    .setTitle(`⚠️ ยืนยันการปล่อย / ลบสัตว์เลี้ยง — ${petName}`)
+    .setDescription(
+      `คุณแน่ใจหรือไม่ว่าจะปล่อย **${petName}** ออกจากคอก?\n\n` +
+        `• **สายพันธุ์:** ${sp?.rarityLabel || ""} ${sp?.name || pet.species}\n` +
+        `• **ระดับ:** ${stg.emoji} ${stg.label} **Lv.${pet.level}** *(พลังรบ ${getPetPower(pet)})*\n` +
+        `• **สถานะ:** ${pet.dead ? "💀 สิ้นใจแล้ว" : pUser.activeCompanionId === pet.id ? "🐾 กำลังพาออกศึก" : "🏡 อยู่ในคอก"}\n\n` +
+        `🚨 **คำเตือน:** เมื่อกดยืนยันแล้วสัตว์ตัวนี้จะ **หายถาวร กู้คืนไม่ได้ และไม่ได้รับเงินคืน** *(แต่จะเพิ่มช่องว่างในคอกคืนมา 1 ช่องทันที)*`
+    )
+    .setColor(0xe74c3c);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`pets:release_confirm:${pet.id}`)
+      .setLabel(`ยืนยันปล่อย ${pet.customName || sp?.name || "สัตว์"} ถาวร!`.slice(0, 80))
+      .setEmoji("🗑️")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`pets:back:${pet.id}`)
+      .setLabel("ยกเลิก กลับเข้าคอก")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row], files: [] };
 }
 
 function buildFeedView(userId, petId) {
@@ -1558,6 +1605,43 @@ async function handlePetInteraction(interaction) {
     }
     savePetStats(pStats);
     await respond(buildMyBarnView(userId, displayName, pet.id, notice));
+    return true;
+  }
+
+  // ปล่อย / ลบสัตว์เลี้ยงออกจากคอก (2 ขั้นตอนป้องกันกดพลาด!)
+  if (action === "release_ask") {
+    const petId = parts[2];
+    await respond(buildReleaseConfirmView(userId, displayName, petId));
+    return true;
+  }
+
+  if (action === "release_confirm") {
+    const petId = parts[2];
+    const pStats = loadPetStats();
+    const pUser = getPetUser(pStats, userId);
+    const idx = pUser.pets.findIndex((p) => p.id === petId);
+    if (idx === -1) {
+      await respond(buildMyBarnView(userId, displayName, null, "❌ ไม่พบสัตว์ตัวนี้ในคอกแล้ว"));
+      return true;
+    }
+    const [removed] = pUser.pets.splice(idx, 1);
+    const removedName = getPetDisplayName(removed);
+    if (pUser.activeCompanionId === petId) {
+      pUser.activeCompanionId = null;
+    }
+    if (pUser.showcasePetId === petId) {
+      pUser.showcasePetId = pUser.pets[0]?.id || null;
+    }
+    savePetStats(pStats);
+
+    await respond(
+      buildMyBarnView(
+        userId,
+        displayName,
+        pUser.showcasePetId,
+        `🌲 ปล่อย **${removedName}** ออกจากคอกเรียบร้อยแล้ว! *(ตอนนี้ใช้พื้นที่คอก **${pUser.pets.length}/${pUser.barnSlots} ช่อง**)*`
+      )
+    );
     return true;
   }
 
