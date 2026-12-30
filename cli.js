@@ -10,6 +10,8 @@ Usage (run inside the Railway Console / Shell where bot.js is running):
   node cli.js addbank <userId> <amount>          Add directly to Gringotts bank vault
   node cli.js remove <userId> <amount>           Remove wallet Galleons
   node cli.js set <userId> <amount>              Set exact wallet Galleons
+  node cli.js tobank <userId> <amount|all>       Move wallet cash into Gringotts bank vault
+  node cli.js towallet <userId> <amount|all>     Move Gringotts bank vault back to wallet cash
   node cli.js bal <userId>                       Check user's wallet, bank, debt, level & floor
   node cli.js setlv <userId> <level>             Set adventurer level (1-999)
   node cli.js addlv <userId> <amount>            Add adventurer levels
@@ -34,6 +36,8 @@ const validActions = new Set([
   "addbank",
   "remove",
   "set",
+  "tobank",
+  "towallet",
   "bal",
   "setlv",
   "addlv",
@@ -73,10 +77,16 @@ if (
     printUsage();
     process.exit(1);
   }
+  const normalizedAmount =
+    amountArg === undefined
+      ? undefined
+      : String(amountArg).trim().toLowerCase() === "all"
+        ? "all"
+        : Number(amountArg);
   reqPayload = {
     action,
     userId: String(userId).trim(),
-    amount: amountArg !== undefined ? Number(amountArg) : undefined,
+    amount: normalizedAmount,
   };
 }
 
@@ -153,6 +163,12 @@ const req = http.request(
               `   - User ${row.userId}: เปิด ${row.pulls} ครั้ง | คืนรวม +${fmt(row.refund)} G (ยอดใหม่ ${fmt(row.newWallet)} G)${barnNote} | ของ: ${row.itemNames.join(", ") || "-"}${row.petsRemoved.length ? ` | สัตว์: ${row.petsRemoved.join(", ")}` : ""}`
             );
           }
+        } else if (data.action === "tobank" || data.action === "towallet") {
+          const dir = data.action === "tobank" ? "Wallet → Bank" : "Bank → Wallet";
+          console.log(
+            `🏦 [${data.action.toUpperCase()}] User ${data.userId} ย้ายเงิน (${dir}) จำนวน ${fmt(data.moved)} G สำเร็จ!\n` +
+              `   Wallet: ${fmt(data.galleons)} G | Bank: ${fmt(data.bankBalance)} G`
+          );
         } else if (data.action === "setlv" || data.action === "addlv") {
           console.log(
             `⭐ [${data.action.toUpperCase()}] User ${data.userId} สำเร็จ!\n` +

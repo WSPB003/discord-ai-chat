@@ -403,6 +403,73 @@ function handleAdminAction(payload) {
     };
   }
 
+  if (action === "tobank") {
+    const isAll = String(payload?.amount || "").trim().toLowerCase() === "all";
+    const eco = loadEconomy();
+    const u = getEconomyUser(eco, userId);
+    const move = isAll ? u.galleons : amount;
+    if (!Number.isFinite(move) || move <= 0) {
+      return {
+        status: 400,
+        body: { ok: false, error: isAll ? "Wallet is already 0 G" : "amount must be a positive integer or 'all'" },
+      };
+    }
+    const actual = Math.min(u.galleons, move);
+    if (actual <= 0) {
+      return { status: 400, body: { ok: false, error: "Wallet is already 0 G" } };
+    }
+    u.galleons -= actual;
+    u.bankBalance += actual;
+    if (u.lastInterestAt <= 0) u.lastInterestAt = Date.now();
+    saveEconomy(eco);
+    flushAllCaches();
+    console.log(`[Admin CLI] tobank ${actual} G (${userId}) -> wallet=${u.galleons}, bank=${u.bankBalance}`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "tobank",
+        userId,
+        moved: actual,
+        galleons: u.galleons,
+        bankBalance: u.bankBalance,
+      },
+    };
+  }
+
+  if (action === "towallet") {
+    const isAll = String(payload?.amount || "").trim().toLowerCase() === "all";
+    const eco = loadEconomy();
+    const u = getEconomyUser(eco, userId);
+    const move = isAll ? u.bankBalance : amount;
+    if (!Number.isFinite(move) || move <= 0) {
+      return {
+        status: 400,
+        body: { ok: false, error: isAll ? "Bank balance is already 0 G" : "amount must be a positive integer or 'all'" },
+      };
+    }
+    const actual = Math.min(u.bankBalance, move);
+    if (actual <= 0) {
+      return { status: 400, body: { ok: false, error: "Bank balance is already 0 G" } };
+    }
+    u.bankBalance -= actual;
+    u.galleons += actual;
+    saveEconomy(eco);
+    flushAllCaches();
+    console.log(`[Admin CLI] towallet ${actual} G (${userId}) -> wallet=${u.galleons}, bank=${u.bankBalance}`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "towallet",
+        userId,
+        moved: actual,
+        galleons: u.galleons,
+        bankBalance: u.bankBalance,
+      },
+    };
+  }
+
   return { status: 400, body: { ok: false, error: `Unknown action: ${action}` } };
 }
 
