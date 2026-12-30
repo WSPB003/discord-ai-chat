@@ -118,7 +118,7 @@ const GACHA_BOXES = {
     key: "ssr_box",
     emoji: "👑",
     name: "หีบต้องห้าม SSR",
-    price: 2500,
+    price: 5000,
     usesPity: true,
     rates: [
       { rarity: "rare", weight: 25 },
@@ -228,7 +228,7 @@ function buildGachaMenuView(userId, notice = "") {
       `${header}💰 เงินสดของคุณ: **${fmt(user.galleons)} G** | 🎯 Pity หีบต้องห้าม: **${user.gachaPity}/${SSR_PITY_LIMIT}** *(เปิดไปแล้ว ${fmt(user.gachaPulls)} ครั้ง)*\n\n` +
         `• 📦 **กล่องนักเรียน (\`250 G\`):** ${GACHA_BOXES.student_box.desc}\n` +
         `• 🔮 **กล่องพ่อมดชั้นสูง (\`800 G\`):** ${GACHA_BOXES.wizard_box.desc}\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`2,500 G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
+        `• 👑 **หีบต้องห้าม SSR (\`5,000 G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
         `✨ **ของรางวัลลิมิเต็ดที่มีเอฟเฟกต์จริงทุกชิ้น:**\n` +
         `• 🛡️ **6 ชุดเกราะเวทมนตร์** *(+15 ถึง +80 Max HP & ลดดาเมจสูงสุด -15%!)*\n` +
         `• 🪄 **5 ไม้กายสิทธิ์ลิมิเต็ด** *(สูงสุด 💫 ไม้ดาราจักร ดาเมจ +20 คริ +15% • ตีบวก +10 ได้!)*\n` +
@@ -256,7 +256,7 @@ function buildGachaMenuView(userId, notice = "") {
       .setDisabled(user.galleons < GACHA_BOXES.wizard_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:ssr_box")
-      .setLabel("หีบต้องห้าม SSR (2,500 G)")
+      .setLabel("หีบต้องห้าม SSR (5,000 G)")
       .setEmoji("👑")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(user.galleons < GACHA_BOXES.ssr_box.price)
@@ -291,7 +291,7 @@ function buildGachaRatesView() {
     .setDescription(
       "• 📦 **กล่องนักเรียน (`250 G`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n" +
         "• 🔮 **กล่องพ่อมดชั้นสูง (`800 G`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n" +
-        "• 👑 **หีบต้องห้าม SSR (`2,500 G`):** 🔵 25% | 🟣 40% | 🌟 27% | 👑 8% *(การันตี 🌟/👑 ทุก 10 ครั้ง!)*"
+        "• 👑 **หีบต้องห้าม SSR (`5,000 G`):** 🔵 25% | 🟣 40% | 🌟 27% | 👑 8% *(การันตี 🌟/👑 ทุก 10 ครั้ง!)*"
     )
     .addFields(
       { name: "👑 MYTHIC", value: fmtPool("mythic") },
