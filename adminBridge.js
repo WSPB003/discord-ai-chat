@@ -1,0 +1,215 @@
+const fs = require("fs");
+const path = require("path");
+const http = require("http");
+const crypto = require("crypto");
+const {
+  DATA_DIR,
+  loadEconomy,
+  saveEconomy,
+  getEconomyUser,
+  flushAllCaches,
+} = require("./storage");
+const { addMoney, removeMoney, setMoney } = require("./bank");
+
+const BRIDGE_STATE_FILE = path.join(DATA_DIR, ".admin-cli.json");
+let bridgeServer = null;
+
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function handleAdminAction(payload) {
+  const action = String(payload?.action || "").toLowerCase();
+  const userId = String(payload?.userId || "").trim();
+  const amount = Math.floor(Number(payload?.amount));
+
+  if (!/^\d{15,22}$/.test(userId)) {
+    return { status: 400, body: { ok: false, error: "Invalid Discord userId (must be 15-22 digits)" } };
+  }
+
+  if (action === "bal") {
+    const eco = loadEconomy();
+    const u = getEconomyUser(eco, userId);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "bal",
+        userId,
+        galleons: u.galleons,
+        bankBalance: u.bankBalance,
+        debt: u.debt,
+        total: u.galleons + u.bankBalance,
+      },
+    };
+  }
+
+  if (action === "add") {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { status: 400, body: { ok: false, error: "amount must be a positive integer" } };
+    }
+    const newBal = addMoney(userId, amount);
+    flushAllCaches();
+    const u = getEconomyUser(loadEconomy(), userId);
+    console.log(`[Admin CLI] +${amount} G -> ${userId} (wallet: ${newBal} G)`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "add",
+        userId,
+        delta: amount,
+        galleons: u.galleons,
+        bankBalance: u.bankBalance,
+      },
+    };
+  }
+
+  if (action === "addbank") {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { status: 400, body: { ok: false, error: "amount must be a positive integer" } };
+    }
+    const eco = loadEconomy();
+    const u = getEconomyUser(eco, userId);
+    u.bankBalance += amount;
+    if (u.lastInterestAt <= 0) u.lastInterestAt = Date.now();
+    saveEconomy(eco);
+    flushAllCaches();
+    console.log(`[Admin CLI] +${amount} G (bank) -> ${userId} (bank: ${u.bankBalance} G)`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "addbank",
+        userId,
+        delta: amount,
+        galleons: u.galleons,
+        bankBalance: u.bankBalance,
+      },
+    };
+  }
+
+  if (action === "remove") {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { status: 400, body: { ok: false, error: "amount must be a positive integer" } };
+    }
+    const res = removeMoney(userId, amount);
+    flushAllCaches();
+    const u = getEconomyUser(loadEconomy(), userId);
+    console.log(`[Admin CLI] -${res.removed} G -> ${userId} (wallet: ${u.galleons} G)`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "remove",
+        userId,
+        removed: res.removed,
+        galleons: u.galleons,
+        bankBalance: u.bankBalance,
+      },
+    };
+  }
+
+  if (action === "set") {
+    if (!Number.isFinite(amount) || amount < 0) {
+      return { status: 400, body: { ok: false, error: "amount must be >= 0" } };
+    }
+    const newBal = setMoney(userId, amount);
+    flushAllCaches();
+    const u = getEconomyUser(loadEconomy(), userId);
+    console.log(`[Admin CLI] set ${newBal} G -> ${userId}`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "set",
+        userId,
+        galleons: u.galleons,
+        bankBalance: u.bankBalance,
+      },
+    };
+  }
+
+  return { status: 400, body: { ok: false, error: `Unknown action: ${action}` } };
+}
+
+function startAdminBridge() {
+  if (bridgeServer) return bridgeServer;
+  const token = crypto.randomBytes(32).toString("hex");
+
+  const server = http.createServer((req, res) => {
+    if (req.method !== "POST" || req.url !== "/admin") {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "Not found" }));
+      return;
+    }
+
+    const authHeader = req.headers.authorization || "";
+    const providedToken = authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    if (!safeEqual(providedToken, token)) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "Unauthorized" }));
+      return;
+    }
+
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+      if (raw.length > 16_384) req.destroy();
+    });
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(raw || "{}");
+        const result = handleAdminAction(parsed);
+        res.writeHead(result.status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result.body));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+  });
+
+  server.listen(0, "127.0.0.1", () => {
+    const addr = server.address();
+    if (!addr || typeof addr === "string") return;
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(
+        BRIDGE_STATE_FILE,
+        JSON.stringify({ port: addr.port, token, pid: process.pid }),
+        { mode: 0o600 }
+      );
+      console.log(`[Admin CLI] Localhost bridge พร้อมใช้งาน (127.0.0.1:${addr.port})`);
+    } catch (err) {
+      console.error("[Admin CLI] ไม่สามารถเขียนไฟล์ state:", err.message);
+    }
+  });
+
+  server.unref?.();
+  bridgeServer = server;
+  return server;
+}
+
+function stopAdminBridge() {
+  if (bridgeServer) {
+    try {
+      bridgeServer.close();
+    } catch {}
+    bridgeServer = null;
+  }
+  try {
+    if (fs.existsSync(BRIDGE_STATE_FILE)) fs.unlinkSync(BRIDGE_STATE_FILE);
+  } catch {}
+}
+
+module.exports = {
+  BRIDGE_STATE_FILE,
+  startAdminBridge,
+  stopAdminBridge,
+};

@@ -150,6 +150,7 @@ const {
   flushAllCaches,
   getCacheStats,
 } = require("./storage");
+const { startAdminBridge, stopAdminBridge } = require("./adminBridge");
 
 function isServerAdmin(message) {
   if (message.guild?.ownerId === message.author.id) return true;
@@ -2163,6 +2164,7 @@ async function shutdown(signal) {
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
+  stopAdminBridge();
   const flushed = flushAllCaches();
   if (flushed > 0) {
     console.log(`[Storage] บันทึกข้อมูล Cache ค้าง ${flushed} ไฟล์ลงดิสก์เรียบร้อยก่อนปิดบอท`);
@@ -2174,6 +2176,7 @@ async function shutdown(signal) {
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
+startAdminBridge();
 client.login(process.env.DISCORD_TOKEN).catch((err) => {
   console.error("[Discord Login Error]", err?.message || err);
   process.exit(1);
