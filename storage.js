@@ -153,6 +153,8 @@ function getEconomyUser(economy, userId) {
   if (!economy[userId] || typeof economy[userId] !== "object") {
     economy[userId] = {
       galleons: START_GALLEONS,
+      bankBalance: 0,
+      lastInterestAt: 0,
       debt: 0,
       lastDaily: 0,
       equippedWand: null,
@@ -166,6 +168,8 @@ function getEconomyUser(economy, userId) {
   }
   const u = economy[userId];
   if (typeof u.galleons !== "number") u.galleons = START_GALLEONS;
+  if (typeof u.bankBalance !== "number" || u.bankBalance < 0) u.bankBalance = 0;
+  if (typeof u.lastInterestAt !== "number") u.lastInterestAt = 0;
   if (typeof u.debt !== "number") u.debt = 0;
   if (typeof u.lastDaily !== "number") u.lastDaily = 0;
   if (u.equippedWand === undefined) u.equippedWand = null;

@@ -20,6 +20,9 @@ const {
 const MAX_LOAN = 1000;
 const DAILY_REWARD = 200;
 const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const INTEREST_RATE = 0.02; // ดอกเบี้ยเงินฝาก 2% ทุก 24 ชม.
+const INTEREST_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const MAX_INTEREST_PAYOUT = 2000; // เพดานดอกเบี้ยสูงสุดต่อรอบ
 
 const ADMIN_MONEY_COMMANDS = new Set([
   "!addmoney",
@@ -36,6 +39,14 @@ const BANK_COMMANDS = new Set([
   "!pay",
   "!loan",
   "!repay",
+  "!deposit",
+  "!dep",
+  "!ฝาก",
+  "!withdraw",
+  "!wd",
+  "!ถอน",
+  "!interest",
+  "!ดอกเบี้ย",
   ...ADMIN_MONEY_COMMANDS,
 ]);
 
@@ -75,9 +86,21 @@ function getBalance(userId) {
   saveEconomy(data);
   return {
     galleons: user.galleons,
+    bankBalance: user.bankBalance,
+    totalWealth: user.galleons + user.bankBalance,
     debt: user.debt,
     maxStamina: getMaxStamina(user.debt),
   };
+}
+
+function fmtG(n) {
+  return Math.floor(Number(n) || 0).toLocaleString();
+}
+
+function formatCooldownText(ms) {
+  const hours = Math.floor(ms / (60 * 60 * 1000));
+  const mins = Math.ceil((ms % (60 * 60 * 1000)) / (60 * 1000));
+  return hours > 0 ? `${hours} ชม. ${mins} นาที` : `${mins} นาที`;
 }
 
 function addMoney(userId, amount) {
@@ -116,24 +139,33 @@ function buildBankPanelPayload() {
   const embed = new EmbedBuilder()
     .setTitle("🏦 ธนาคารพ่อมดกริงกอตส์")
     .setDescription(
-      "จัดการเงิน หนี้สิน และการโอนเงินทั้งหมดผ่านปุ่มด้านล่างได้เลย!\n" +
-        `• เงินเริ่มต้น **${START_GALLEONS} G** | รับเงินรายวัน **+${DAILY_REWARD} G** ทุก 24 ชม.\n` +
-        `• วงเงินกู้สูงสุด **${MAX_LOAN} G** *(ยิ่งกู้เยอะ แรงเริ่มประลองในลานประลองยิ่งลด เต็ม 1,000 G เหลือ 50%)*\n\n` +
-        "*(ถ้าเมนูเลื่อนขึ้นไปไกล พิมพ์ `!menu` เพื่อเรียกแผงใหม่ด้านล่างได้)*"
+      "จัดการเงินสด ตู้นิรภัยฝากเงิน หนี้สิน และการโอนเงินทั้งหมดผ่านปุ่มด้านล่างได้เลย!\n" +
+        `• 👛 เงินเริ่มต้น **${fmtG(START_GALLEONS)} G** | 🎁 รับเงินรายวัน **+${DAILY_REWARD} G** ทุก 24 ชม.\n` +
+        `• 🔐 **ตู้นิรภัยฝากเงิน (ใหม่!):** ฝากเก็บเงินอย่างปลอดภัย — **กันโดนปล้น & กันคำสาปหมดตัวคาสิโน** + รับดอกเบี้ย **+${Math.round(INTEREST_RATE * 100)}%** ทุก 24 ชม. *(สูงสุด ${fmtG(MAX_INTEREST_PAYOUT)} G/รอบ)*\n` +
+        `• 🏦 วงเงินกู้สูงสุด **${fmtG(MAX_LOAN)} G** *(ยิ่งกู้เยอะ แรงเริ่มประลองในลานประลองยิ่งลด เต็ม 1,000 G เหลือ 50%)*\n\n` +
+        "💬 *คำสั่งด่วน:* `!ฝาก <จำนวน/all>` • `!ถอน <จำนวน/all>` • `!ดอกเบี้ย` • `!menu`"
     )
     .setColor(0xe67e22);
 
-  const row = new ActionRowBuilder().addComponents(
+  const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("bank:menu:bal")
-      .setLabel("เช็กเงิน & หนี้")
+      .setLabel("เช็กเงิน & ตู้นิรภัย")
       .setEmoji("💰")
       .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("bank:menu:vault_panel")
+      .setLabel("ฝาก / ถอนเงิน")
+      .setEmoji("🔐")
+      .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId("bank:menu:daily")
       .setLabel(`รับเงินรายวัน (+${DAILY_REWARD} G)`)
       .setEmoji("🎁")
-      .setStyle(ButtonStyle.Success),
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("bank:menu:loan_panel")
       .setLabel("กู้เงิน / คืนหนี้")
@@ -146,7 +178,119 @@ function buildBankPanelPayload() {
       .setStyle(ButtonStyle.Primary)
   );
 
-  return { embeds: [embed], components: [row] };
+  return { embeds: [embed], components: [row1, row2] };
+}
+
+// ===== มุมมองตู้นิรภัยฝาก/ถอนเงิน & ดอกเบี้ย (Ephemeral) =====
+function buildSavingsView(userId, notice = "") {
+  const data = loadEconomy();
+  const user = getEconomyUser(data, userId);
+  saveEconomy(data);
+
+  const now = Date.now();
+  const estInterest =
+    user.bankBalance > 0
+      ? Math.min(
+          MAX_INTEREST_PAYOUT,
+          Math.max(1, Math.floor(user.bankBalance * INTEREST_RATE))
+        )
+      : 0;
+  const elapsed = user.lastInterestAt > 0 ? now - user.lastInterestAt : 0;
+  const canClaimInterest =
+    user.bankBalance > 0 &&
+    user.lastInterestAt > 0 &&
+    elapsed >= INTEREST_COOLDOWN_MS;
+  const interestStatus =
+    user.bankBalance <= 0
+      ? "ฝากเงินก่อนเพื่อเริ่มนับรอบดอกเบี้ย 24 ชม."
+      : canClaimInterest
+      ? `✅ พร้อมรับดอกเบี้ย **+${fmtG(estInterest)} G** แล้ว!`
+      : `⏳ อีก **${formatCooldownText(
+          Math.max(1000, INTEREST_COOLDOWN_MS - elapsed)
+        )}** จะรับได้ **+${fmtG(estInterest)} G**`;
+
+  const header = notice ? `${notice}\n\n` : "";
+  const total = user.galleons + user.bankBalance;
+
+  const embed = new EmbedBuilder()
+    .setTitle("🔐 ตู้นิรภัยฝากเงินกริงกอตส์ (Gringotts Vault)")
+    .setDescription(
+      `${header}👛 **เงินสดในกระเป๋า:** **${fmtG(user.galleons)} G**\n` +
+        `🔐 **เงินฝากในตู้นิรภัย:** **${fmtG(user.bankBalance)} G**\n` +
+        `💎 **ทรัพย์สินรวมทั้งหมด:** **${fmtG(total)} G**\n\n` +
+        `📈 **ดอกเบี้ยเงินฝาก (+${Math.round(INTEREST_RATE * 100)}% / 24 ชม.):** ${interestStatus}\n` +
+        "🛡️ *เงินในตู้นิรภัยปลอดภัย 100% — ไม่โดนปล้นจาก `#ปล้น` และไม่โดนคำสาปหมดตัวใน `#คาสิโน`!*"
+    )
+    .setColor(0x2ecc71);
+
+  const depRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("bank:dep:200")
+      .setLabel("ฝาก 200 G")
+      .setEmoji("📥")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(user.galleons < 200),
+    new ButtonBuilder()
+      .setCustomId("bank:dep:500")
+      .setLabel("ฝาก 500 G")
+      .setEmoji("📥")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(user.galleons < 500),
+    new ButtonBuilder()
+      .setCustomId("bank:dep:all")
+      .setLabel(`ฝากทั้งหมด (${fmtG(user.galleons)} G)`)
+      .setEmoji("🏦")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(user.galleons <= 0),
+    new ButtonBuilder()
+      .setCustomId("bank:dep:modal")
+      .setLabel("ระบุยอดฝากเอง...")
+      .setEmoji("✏️")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(user.galleons <= 0)
+  );
+
+  const wdRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("bank:wd:200")
+      .setLabel("ถอน 200 G")
+      .setEmoji("📤")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.bankBalance < 200),
+    new ButtonBuilder()
+      .setCustomId("bank:wd:500")
+      .setLabel("ถอน 500 G")
+      .setEmoji("📤")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.bankBalance < 500),
+    new ButtonBuilder()
+      .setCustomId("bank:wd:all")
+      .setLabel(`ถอนทั้งหมด (${fmtG(user.bankBalance)} G)`)
+      .setEmoji("💸")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.bankBalance <= 0),
+    new ButtonBuilder()
+      .setCustomId("bank:wd:modal")
+      .setLabel("ระบุยอดถอนเอง...")
+      .setEmoji("✏️")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(user.bankBalance <= 0)
+  );
+
+  const interestRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("bank:interest:claim")
+      .setLabel(
+        canClaimInterest
+          ? `รับดอกเบี้ยเงินฝาก (+${fmtG(estInterest)} G)`
+          : "รับดอกเบี้ยเงินฝาก (ยังไม่ครบรอบ 24 ชม.)"
+      )
+      .setEmoji("✨")
+      .setStyle(canClaimInterest ? ButtonStyle.Success : ButtonStyle.Secondary)
+      .setDisabled(!canClaimInterest)
+  );
+
+  return { embeds: [embed], components: [depRow, wdRow, interestRow] };
 }
 
 // ===== มุมมองธนาคารกริงกอตส์ กู้/คืนหนี้ แบบปุ่มกด (Ephemeral) =====
@@ -369,6 +513,138 @@ function processTransfer(senderId, targetId, amount) {
   };
 }
 
+function processDeposit(userId, rawArg) {
+  const data = loadEconomy();
+  const user = getEconomyUser(data, userId);
+
+  if (user.galleons <= 0) {
+    return {
+      ok: false,
+      message: "❌ ไม่มีเงินสดในกระเป๋าให้ฝากเลยเพื่อน!",
+    };
+  }
+
+  const arg = String(rawArg || "").trim().toLowerCase();
+  const amount =
+    arg === "all" || arg === "ทั้งหมด" ? user.galleons : parseInt(arg, 10);
+
+  if (Number.isNaN(amount) || amount <= 0) {
+    return {
+      ok: false,
+      message: "❌ กรุณาระบุจำนวนเงินฝากเป็นตัวเลขมากกว่า 0 (หรือพิมพ์ `all`)",
+    };
+  }
+  if (amount > user.galleons) {
+    return {
+      ok: false,
+      message: `❌ เงินสดในกระเป๋าไม่พอฝากเพื่อน ตอนนี้มีเงินสด **${fmtG(user.galleons)} G**`,
+    };
+  }
+
+  const wasEmpty = user.bankBalance <= 0;
+  user.galleons -= amount;
+  user.bankBalance += amount;
+  if (wasEmpty || user.lastInterestAt <= 0) {
+    user.lastInterestAt = Date.now();
+  }
+  saveEconomy(data);
+
+  return {
+    ok: true,
+    amount,
+    user,
+    message: `📥 ฝากเงินเข้าตู้นิรภัย **+${fmtG(amount)} G** สำเร็จ! *(ในตู้นิรภัย: **${fmtG(user.bankBalance)} G** | เงินสด: **${fmtG(user.galleons)} G**)*`,
+  };
+}
+
+function processWithdraw(userId, rawArg) {
+  const data = loadEconomy();
+  const user = getEconomyUser(data, userId);
+
+  if (user.bankBalance <= 0) {
+    return {
+      ok: false,
+      message: "❌ ไม่มีเงินฝากอยู่ในตู้นิรภัยเลยเพื่อน!",
+    };
+  }
+
+  const arg = String(rawArg || "").trim().toLowerCase();
+  const amount =
+    arg === "all" || arg === "ทั้งหมด" ? user.bankBalance : parseInt(arg, 10);
+
+  if (Number.isNaN(amount) || amount <= 0) {
+    return {
+      ok: false,
+      message: "❌ กรุณาระบุจำนวนเงินถอนเป็นตัวเลขมากกว่า 0 (หรือพิมพ์ `all`)",
+    };
+  }
+  if (amount > user.bankBalance) {
+    return {
+      ok: false,
+      message: `❌ เงินในตู้นิรภัยไม่พอถอนเพื่อน ตอนนี้มีเงินฝาก **${fmtG(user.bankBalance)} G**`,
+    };
+  }
+
+  user.bankBalance -= amount;
+  user.galleons += amount;
+  if (user.bankBalance <= 0) {
+    user.lastInterestAt = 0;
+  }
+  saveEconomy(data);
+
+  return {
+    ok: true,
+    amount,
+    user,
+    message: `📤 ถอนเงินจากตู้นิรภัย **+${fmtG(amount)} G** เข้ากระเป๋าแล้ว! *(เงินสด: **${fmtG(user.galleons)} G** | ในตู้นิรภัย: **${fmtG(user.bankBalance)} G**)*`,
+  };
+}
+
+function processClaimInterest(userId) {
+  const data = loadEconomy();
+  const user = getEconomyUser(data, userId);
+
+  if (user.bankBalance <= 0) {
+    return {
+      ok: false,
+      message: "❌ ยังไม่มีเงินฝากในตู้นิรภัย ฝากเงินก่อนเพื่อรับดอกเบี้ย +2% ทุก 24 ชม. นะ!",
+    };
+  }
+
+  const now = Date.now();
+  if (user.lastInterestAt <= 0) {
+    user.lastInterestAt = now;
+    saveEconomy(data);
+    return {
+      ok: false,
+      message: "⏳ เริ่มนับรอบดอกเบี้ยแล้ว รอครบ **24 ชม.** ค่อยมากดรับนะ!",
+    };
+  }
+
+  const elapsed = now - user.lastInterestAt;
+  if (elapsed < INTEREST_COOLDOWN_MS) {
+    return {
+      ok: false,
+      message: `⏳ ยังไม่ครบรอบดอกเบี้ยเพื่อน รออีก **${formatCooldownText(INTEREST_COOLDOWN_MS - elapsed)}**`,
+    };
+  }
+
+  const payout = Math.min(
+    MAX_INTEREST_PAYOUT,
+    Math.max(1, Math.floor(user.bankBalance * INTEREST_RATE))
+  );
+  user.bankBalance += payout;
+  user.lastInterestAt = now;
+  saveEconomy(data);
+
+  return {
+    ok: true,
+    payout,
+    user,
+    message: `✨ รับดอกเบี้ยเงินฝาก (+${Math.round(INTEREST_RATE * 100)}%) สำเร็จ! ได้รับ **+${fmtG(payout)} G** ทบเข้าตู้นิรภัย *(ยอดฝากรวม **${fmtG(user.bankBalance)} G**)*`,
+  };
+}
+
 // ===== คำสั่งพิมพ์ด้านการเงิน & ธนาคาร =====
 async function handleBankCommand(message) {
   const content = message.content.trim();
@@ -383,9 +659,35 @@ async function handleBankCommand(message) {
     const target = message.mentions.users.first() || message.author;
     const bal = getBalance(target.id);
     return message.reply(
-      `💰 <@${target.id}> มีเงิน **${bal.galleons} G**\n` +
-        `🏦 หนี้กริงกอตส์: **${bal.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มประลอง: **${bal.maxStamina}/100**`
+      `👛 <@${target.id}> เงินสดในกระเป๋า: **${fmtG(bal.galleons)} G**\n` +
+        `🔐 เงินฝากในตู้นิรภัย: **${fmtG(bal.bankBalance)} G** *(รวมทั้งหมด **${fmtG(bal.totalWealth)} G**)*\n` +
+        `🏦 หนี้กริงกอตส์: **${fmtG(bal.debt)}/${fmtG(MAX_LOAN)} G** | 💧 แรงเริ่มประลอง: **${bal.maxStamina}/100**`
     );
+  }
+
+  if (cmd === "!deposit" || cmd === "!dep" || cmd === "!ฝาก") {
+    if (!args[1]) {
+      return message.reply(
+        "❓ วิธีใช้: `!ฝาก <จำนวนเงิน>` หรือ `!ฝาก all` *(หรือกดปุ่ม **🔐 ฝาก / ถอนเงิน** ที่แผงธนาคารได้เลย)*"
+      );
+    }
+    const res = processDeposit(message.author.id, args[1]);
+    return message.reply(res.message);
+  }
+
+  if (cmd === "!withdraw" || cmd === "!wd" || cmd === "!ถอน") {
+    if (!args[1]) {
+      return message.reply(
+        "❓ วิธีใช้: `!ถอน <จำนวนเงิน>` หรือ `!ถอน all` *(หรือกดปุ่ม **🔐 ฝาก / ถอนเงิน** ที่แผงธนาคารได้เลย)*"
+      );
+    }
+    const res = processWithdraw(message.author.id, args[1]);
+    return message.reply(res.message);
+  }
+
+  if (cmd === "!interest" || cmd === "!ดอกเบี้ย") {
+    const res = processClaimInterest(message.author.id);
+    return message.reply(res.message);
   }
 
   if (cmd === "!daily") {
@@ -512,10 +814,67 @@ async function handleBankInteraction(interaction) {
       const bal = getBalance(interaction.user.id);
       await interaction.reply({
         content:
-          `💰 เงินของคุณ: **${bal.galleons} G**\n` +
-          `🏦 หนี้กริงกอตส์: **${bal.debt}/${MAX_LOAN} G** | 💧 แรงเริ่มประลอง: **${bal.maxStamina}/100**`,
+          `👛 เงินสดในกระเป๋า: **${fmtG(bal.galleons)} G**\n` +
+          `🔐 เงินฝากในตู้นิรภัย: **${fmtG(bal.bankBalance)} G** *(ทรัพย์สินรวม **${fmtG(bal.totalWealth)} G**)*\n` +
+          `🏦 หนี้กริงกอตส์: **${fmtG(bal.debt)}/${fmtG(MAX_LOAN)} G** | 💧 แรงเริ่มประลอง: **${bal.maxStamina}/100**`,
         flags: MessageFlags.Ephemeral,
       });
+      return true;
+    }
+
+    if (id === "bank:menu:vault_panel") {
+      await interaction.reply({
+        ...buildSavingsView(interaction.user.id),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (id.startsWith("bank:dep:")) {
+      const action = id.split(":")[2];
+      if (action === "modal") {
+        const modal = new ModalBuilder()
+          .setCustomId("bank:modal:dep")
+          .setTitle("ฝากเงินเข้าตู้นิรภัยกริงกอตส์");
+        const input = new TextInputBuilder()
+          .setCustomId("amount")
+          .setLabel("จำนวนเงินที่ต้องการฝาก (G หรือ all)")
+          .setPlaceholder("เช่น 500 หรือ all")
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true);
+        modal.addComponents(new ActionRowBuilder().addComponents(input));
+        await interaction.showModal(modal);
+        return true;
+      }
+      const res = processDeposit(interaction.user.id, action);
+      await interaction.update(buildSavingsView(interaction.user.id, res.message));
+      return true;
+    }
+
+    if (id.startsWith("bank:wd:")) {
+      const action = id.split(":")[2];
+      if (action === "modal") {
+        const modal = new ModalBuilder()
+          .setCustomId("bank:modal:wd")
+          .setTitle("ถอนเงินจากตู้นิรภัยกริงกอตส์");
+        const input = new TextInputBuilder()
+          .setCustomId("amount")
+          .setLabel("จำนวนเงินที่ต้องการถอน (G หรือ all)")
+          .setPlaceholder("เช่น 500 หรือ all")
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true);
+        modal.addComponents(new ActionRowBuilder().addComponents(input));
+        await interaction.showModal(modal);
+        return true;
+      }
+      const res = processWithdraw(interaction.user.id, action);
+      await interaction.update(buildSavingsView(interaction.user.id, res.message));
+      return true;
+    }
+
+    if (id === "bank:interest:claim") {
+      const res = processClaimInterest(interaction.user.id);
+      await interaction.update(buildSavingsView(interaction.user.id, res.message));
       return true;
     }
 
@@ -633,6 +992,24 @@ async function handleBankInteraction(interaction) {
     const modalType = parts[2];
     const rawValue = interaction.fields.getTextInputValue("amount").trim();
 
+    if (modalType === "dep") {
+      const res = processDeposit(interaction.user.id, rawValue);
+      await interaction.reply({
+        ...buildSavingsView(interaction.user.id, res.message),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    if (modalType === "wd") {
+      const res = processWithdraw(interaction.user.id, rawValue);
+      await interaction.reply({
+        ...buildSavingsView(interaction.user.id, res.message),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
     if (modalType === "loan") {
       const res = processLoan(interaction.user.id, rawValue);
       await interaction.reply({
@@ -679,6 +1056,8 @@ module.exports = {
   START_GALLEONS,
   MAX_LOAN,
   DAILY_REWARD,
+  INTEREST_RATE,
+  MAX_INTEREST_PAYOUT,
   isBankCommand,
   isAdminMoneyCommand,
   getMaxStamina,
@@ -690,8 +1069,12 @@ module.exports = {
   processLoan,
   processRepay,
   processTransfer,
+  processDeposit,
+  processWithdraw,
+  processClaimInterest,
   buildBankPanelPayload,
   buildBankView,
+  buildSavingsView,
   handleBankCommand,
   handleBankInteraction,
 };
