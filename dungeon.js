@@ -249,10 +249,12 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     bonusCrit: 0.1 + wandInfo.bonusCrit,
     hp: maxHp,
     maxHp,
-    mp: 60,
+    mp: 100,
     maxMp: 100,
     shield: false,
     luckyCrit: false,
+    empowered: false, // บัฟเสริมพลังโจมตีรอบหน้า +35% จากคาถาผู้พิทักษ์
+    patronumCd: 0,
     buffUsed: hpBuff > 0,
   };
 }
@@ -575,6 +577,23 @@ function buildFloorPickerPayload(userId, mode, zoneIdx) {
   };
 }
 
+function formatBossDebuffs(battle) {
+  const tags = [];
+  if (battle.bossBurn > 0) tags.push(`🔥 เผา(${battle.bossBurn})`);
+  if (battle.bossBleed > 0) tags.push(`🩸 เลือดออก(${battle.bossBleed})`);
+  if (battle.bossStun > 0) tags.push(`🧊 แช่แข็ง`);
+  if (battle.bossWeaken > 0) tags.push(`⚡ อ่อนแรง(${battle.bossWeaken})`);
+  return tags.length > 0 ? ` • ${tags.join(" ")}` : "";
+}
+
+function formatFighterBuffs(f) {
+  const tags = [];
+  if (f.shield) tags.push("🛡️");
+  if (f.luckyCrit) tags.push("🍀");
+  if (f.empowered) tags.push("🦌+35%");
+  return tags.length > 0 ? ` ${tags.join("")}` : "";
+}
+
 // ===== คำนวณการออกท่าของผู้เล่น (ใช้ร่วมกันทั้ง Solo และ Party) =====
 function applyPlayerMove(fighter, battle, moveType) {
   const logs = [];
@@ -609,6 +628,29 @@ function applyPlayerMove(fighter, battle, moveType) {
     return { ok: true, freeAction: true, logs };
   }
 
+  // ลดคูลดาวน์คาถาผู้พิทักษ์ทุกครั้งที่ออกท่าจริง
+  const tickPatronumCd = () => {
+    if (fighter.patronumCd > 0) fighter.patronumCd -= 1;
+  };
+
+  // ตัวช่วยคำนวณดาเมจพร้อมคริ & บัฟเสริมพลังผู้พิทักษ์
+  const calcFinalDmg = (rawDmg) => {
+    let dmg = rawDmg;
+    const notes = [];
+    if (fighter.empowered) {
+      dmg = Math.round(dmg * 1.35);
+      fighter.empowered = false;
+      notes.push("🦌 เสริมพลัง +35%");
+    }
+    const isCrit = fighter.luckyCrit || Math.random() < fighter.bonusCrit;
+    if (isCrit) {
+      dmg = Math.round(dmg * 1.75);
+      fighter.luckyCrit = false;
+      notes.push("💥 คริติคอล!");
+    }
+    return { dmg, note: notes.length > 0 ? ` *(${notes.join(" • ")})*` : "" };
+  };
+
   if (moveType === "scroll") {
     const scroll = getBestScrollInInventory(fighter.id);
     if (!scroll) {
@@ -617,54 +659,124 @@ function applyPlayerMove(fighter, battle, moveType) {
     ecoUser.inventory[scroll.key] -= 1;
     if (ecoUser.inventory[scroll.key] <= 0) delete ecoUser.inventory[scroll.key];
     saveEconomy(eco);
+    tickPatronumCd();
 
-    let dmg = randInt(scroll.minDmg, scroll.maxDmg) + fighter.bonusDmg;
-    let critNote = "";
-    if (fighter.luckyCrit) {
-      dmg = Math.round(dmg * 1.8);
-      fighter.luckyCrit = false;
-      critNote = " 💥 **(คริติคอลนำโชค!)**";
-    }
+    const { dmg, note } = calcFinalDmg(
+      randInt(scroll.minDmg, scroll.maxDmg) + fighter.bonusDmg
+    );
     battle.bossHp = Math.max(0, battle.bossHp - dmg);
     logs.push(
-      `💀 **${fighter.name}** ฉีกม้วน **${scroll.name}** ซัดบอสไป **${fmt(dmg)} ดาเมจ**!${critNote}`
+      `💀 **${fighter.name}** ฉีกม้วน **${scroll.name}** ซัดบอสไป **${fmt(dmg)} ดาเมจ**!${note}`
     );
     return { ok: true, freeAction: false, logs };
   }
 
+  // สกิลโจมตี 2: เฉือนคมมีด (-15 MP) — ดาเมจแรง + ติดเลือดออก 2 เทิร์น
+  if (moveType === "slash") {
+    if (fighter.mp < 15) {
+      return { ok: false, error: "❌ มานาไม่พอร่าย **🗡️ เฉือนคมมีด** (ต้องใช้ 15 MP)" };
+    }
+    fighter.mp -= 15;
+    tickPatronumCd();
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(24, 34) + fighter.bonusDmg) * 1.25)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBleed = Math.max(battle.bossBleed || 0, 2);
+    logs.push(
+      `🗡️ **${fighter.name}** ร่าย **เฉือนคมมีด** ทำดาเมจ **${fmt(dmg)}** + บอสติดเลือดออก!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // สกิลโจมตี 3: เพลิงผลาญ (-20 MP) — ดาเมจแรง ×1.45 + ติดไฟไหม้ 2 เทิร์น
   if (moveType === "heavy") {
-    if (fighter.mp < 25) {
-      return { ok: false, error: "❌ มานาไม่พอร่ายคาถาเพลิงแรง (ต้องใช้ **25 MP**)" };
+    if (fighter.mp < 20) {
+      return { ok: false, error: "❌ มานาไม่พอร่าย **🔥 เพลิงผลาญ** (ต้องใช้ 20 MP)" };
     }
-    fighter.mp -= 25;
-    let dmg = Math.round((randInt(28, 40) + fighter.bonusDmg) * 1.45);
-    const isCrit = fighter.luckyCrit || Math.random() < fighter.bonusCrit;
-    let critNote = "";
-    if (isCrit) {
-      dmg = Math.round(dmg * 1.75);
-      fighter.luckyCrit = false;
-      critNote = " 💥 **(คริติคอล!)**";
-    }
+    fighter.mp -= 20;
+    tickPatronumCd();
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(28, 40) + fighter.bonusDmg) * 1.45)
+    );
     battle.bossHp = Math.max(0, battle.bossHp - dmg);
     battle.bossBurn = Math.max(battle.bossBurn || 0, 2);
     logs.push(
-      `🔥 **${fighter.name}** ร่ายคาถาเพลิงแรงใส่บอส **${fmt(dmg)} ดาเมจ** + ติดไฟไหม้!${critNote}`
+      `🔥 **${fighter.name}** ร่าย **เพลิงผลาญ** ใส่บอส **${fmt(dmg)} ดาเมจ** + ติดไฟไหม้!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // สกิลโจมตี 4: แช่แข็งตัว (-25 MP) — โจมตี + โอกาส 45% แช่แข็งบอสข้ามเทิร์น!
+  if (moveType === "freeze") {
+    if (fighter.mp < 25) {
+      return { ok: false, error: "❌ มานาไม่พอร่าย **🧊 แช่แข็ง** (ต้องใช้ 25 MP)" };
+    }
+    fighter.mp -= 25;
+    tickPatronumCd();
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(22, 32) + fighter.bonusDmg) * 1.15)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    const froze = Math.random() < 0.45;
+    if (froze) battle.bossStun = 1;
+    logs.push(
+      `🧊 **${fighter.name}** ร่าย **แช่แข็งตัว** ทำดาเมจ **${fmt(dmg)}**${froze ? " ❄️ **บอสโดนแช่แข็งข้ามเทิร์น!**" : ""}${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // สกิลโจมตี 5: ระเบิดกัมปนาท (-35 MP) — อัลติเมตดาเมจ ×2.15!
+  if (moveType === "bombarda") {
+    if (fighter.mp < 35) {
+      return { ok: false, error: "❌ มานาไม่พอร่าย **💣 ระเบิดกัมปนาท** (ต้องใช้ 35 MP)" };
+    }
+    fighter.mp -= 35;
+    tickPatronumCd();
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(34, 46) + fighter.bonusDmg) * 2.15)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `💣 **${fighter.name}** ระเบิดพลัง **ระเบิดกัมปนาท** ซัดบอส **${fmt(dmg)} ดาเมจ!!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // สกิลสนับสนุน: คาถาผู้พิทักษ์ (+25 MP, ฮีล +20% HP, เสริมพลังรอบหน้า +35%, คูลดาวน์ 3 เทิร์น)
+  if (moveType === "patronum") {
+    if (fighter.patronumCd > 0) {
+      return {
+        ok: false,
+        error: `⏳ **🦌 คาถาผู้พิทักษ์** ยังติดคูลดาวน์อีก **${fighter.patronumCd} เทิร์น**`,
+      };
+    }
+    fighter.patronumCd = 3;
+    fighter.mp = Math.min(fighter.maxMp, fighter.mp + 25);
+    const healAmt = Math.round(fighter.maxHp * 0.2);
+    const actual = Math.min(fighter.maxHp - fighter.hp, healAmt);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + healAmt);
+    fighter.empowered = true;
+    logs.push(
+      `🦌 **${fighter.name}** เสก **คาถาผู้พิทักษ์**! ฮีล **+${actual} HP** • ฟื้น **+25 MP** • โจมตีรอบหน้าแรงขึ้น **+35%**!`
     );
     return { ok: true, freeAction: false, logs };
   }
 
   if (moveType === "shield") {
+    tickPatronumCd();
     fighter.shield = true;
-    fighter.mp = Math.min(fighter.maxMp, fighter.mp + 25);
-    logs.push(`🛡️ **${fighter.name}** กางเกราะเวท *(ลดดาเมจบอส 55% รอบหน้า + ฟื้น MP +25)*`);
+    fighter.mp = Math.min(fighter.maxMp, fighter.mp + 35);
+    logs.push(`🛡️ **${fighter.name}** กางเกราะเวท *(ลดดาเมจบอส 55% รอบหน้า + ฟื้น MP +35)*`);
     return { ok: true, freeAction: false, logs };
   }
 
   if (moveType === "heal") {
-    if (fighter.mp < 20) {
-      return { ok: false, error: "❌ มานาไม่พอร่ายฟื้นฟู (ต้องใช้ **20 MP**)" };
+    if (fighter.mp < 15) {
+      return { ok: false, error: "❌ มานาไม่พอร่ายฟื้นฟู (ต้องใช้ **15 MP**)" };
     }
-    fighter.mp -= 20;
+    fighter.mp -= 15;
+    tickPatronumCd();
     const amount = Math.round(fighter.maxHp * 0.35);
     const actual = Math.min(fighter.maxHp - fighter.hp, amount);
     fighter.hp = Math.min(fighter.maxHp, fighter.hp + amount);
@@ -672,18 +784,15 @@ function applyPlayerMove(fighter, battle, moveType) {
     return { ok: true, freeAction: false, logs };
   }
 
-  // Default: basic attack (attack)
-  fighter.mp = Math.min(fighter.maxMp, fighter.mp + 15);
-  let dmg = randInt(18, 26) + fighter.bonusDmg;
-  const isCrit = fighter.luckyCrit || Math.random() < fighter.bonusCrit;
-  let critNote = "";
-  if (isCrit) {
-    dmg = Math.round(dmg * 1.75);
-    fighter.luckyCrit = false;
-    critNote = " 💥 **(คริติคอล!)**";
-  }
+  // สกิลโจมตี 1 (Default): ปลดอาวุธ (+20 MP) — ตีฟรี + ลดดาเมจบอส 30% รอบหน้า
+  tickPatronumCd();
+  fighter.mp = Math.min(fighter.maxMp, fighter.mp + 20);
+  const { dmg, note } = calcFinalDmg(randInt(18, 26) + fighter.bonusDmg);
   battle.bossHp = Math.max(0, battle.bossHp - dmg);
-  logs.push(`⚡ **${fighter.name}** ยิงคาถาใส่บอส **${fmt(dmg)} ดาเมจ**${critNote}`);
+  battle.bossWeaken = Math.max(battle.bossWeaken || 0, 1);
+  logs.push(
+    `⚡ **${fighter.name}** ร่าย **ปลดอาวุธ** ทำดาเมจ **${fmt(dmg)}** *(บอสอ่อนแรง -30% + ฟื้น MP +20)*${note}`
+  );
   return { ok: true, freeAction: false, logs };
 }
 
@@ -693,11 +802,27 @@ function applyBossTurn(battle, targets) {
 
   // ดาเมจไฟไหม้บอส
   if (battle.bossBurn > 0) {
-    const burnDmg = Math.max(10, Math.round(battle.bossMaxHp * 0.04));
+    const burnDmg = Math.max(12, Math.round(battle.bossMaxHp * 0.045));
     battle.bossHp = Math.max(0, battle.bossHp - burnDmg);
     battle.bossBurn -= 1;
     logs.push(`🔥 บอสโดนไฟไหม้เสียเลือด **-${burnDmg} HP**`);
     if (battle.bossHp <= 0) return logs;
+  }
+
+  // ดาเมจเลือดออกบอส
+  if (battle.bossBleed > 0) {
+    const bleedDmg = Math.max(10, Math.round(battle.bossMaxHp * 0.035));
+    battle.bossHp = Math.max(0, battle.bossHp - bleedDmg);
+    battle.bossBleed -= 1;
+    logs.push(`🩸 บอสเลือดไหลเสียเลือด **-${bleedDmg} HP**`);
+    if (battle.bossHp <= 0) return logs;
+  }
+
+  // ถ้าบอสติดแช่แข็ง -> ข้ามเทิร์นโจมตีไม่ได้!
+  if (battle.bossStun > 0) {
+    battle.bossStun -= 1;
+    logs.push(`🧊 **${battle.spec.enemyName}** ถูกแช่แข็งขยับตัวไม่ได้ ข้ามเทิร์นนี้ฟรี!`);
+    return logs;
   }
 
   const alive = targets.filter((t) => t.hp > 0);
@@ -708,19 +833,25 @@ function applyBossTurn(battle, targets) {
   let dmg = randInt(battle.spec.minDmg, battle.spec.maxDmg);
   if (isSpecial) dmg = Math.round(dmg * 1.35);
 
-  let shieldNote = "";
+  const debuffNotes = [];
+  if (battle.bossWeaken > 0) {
+    dmg = Math.max(1, Math.round(dmg * 0.7));
+    battle.bossWeaken -= 1;
+    debuffNotes.push("อ่อนแรง -30%");
+  }
   if (target.shield) {
     dmg = Math.max(1, Math.round(dmg * 0.45));
     target.shield = false;
-    shieldNote = " *(ติดเกราะ ลด 55%!)*";
+    debuffNotes.push("เกราะ -55%");
   }
+  const modNote = debuffNotes.length > 0 ? ` *(${debuffNotes.join(", ")})*` : "";
 
   target.hp = Math.max(0, target.hp - dmg);
   const moveDesc = isSpecial
     ? `💢 **${battle.spec.enemyName}** ใช้ท่าไม้ตาย **${battle.spec.bossSkill}** ใส่ **${target.name}**`
     : `👹 **${battle.spec.enemyName}** โจมตีใส่ **${target.name}**`;
   logs.push(
-    `${moveDesc} ทำดาเมจ **${dmg}**${shieldNote}${target.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
+    `${moveDesc} ทำดาเมจ **${dmg}**${modNote}${target.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
   );
   return logs;
 }
@@ -733,32 +864,71 @@ function buildCombatButtons(fighter, prefix, suffix = "") {
   const bestScroll = getBestScrollInInventory(fighter.id);
   const tail = suffix ? `:${suffix}` : "";
 
+  // แถว 1: สกิลโจมตี 5 ท่าเต็มแถว!
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`${prefix}:attack${tail}`)
-      .setLabel("ยิงคาถา (+15 MP)")
+      .setLabel("ปลดอาวุธ (+20)")
       .setEmoji("⚡")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
+      .setCustomId(`${prefix}:slash${tail}`)
+      .setLabel("เฉือนคม (-15)")
+      .setEmoji("🗡️")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(fighter.mp < 15),
+    new ButtonBuilder()
       .setCustomId(`${prefix}:heavy${tail}`)
-      .setLabel("เพลิงแรง (-25 MP)")
+      .setLabel("เพลิงผลาญ (-20)")
       .setEmoji("🔥")
       .setStyle(ButtonStyle.Danger)
+      .setDisabled(fighter.mp < 20),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:freeze${tail}`)
+      .setLabel("แช่แข็ง (-25)")
+      .setEmoji("🧊")
+      .setStyle(ButtonStyle.Primary)
       .setDisabled(fighter.mp < 25),
     new ButtonBuilder()
+      .setCustomId(`${prefix}:bombarda${tail}`)
+      .setLabel("ระเบิดใหญ่ (-35)")
+      .setEmoji("💣")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(fighter.mp < 35)
+  );
+
+  // แถว 2: ป้องกัน / ฟื้นฟู / ผู้พิทักษ์ / ถอยหนี
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
       .setCustomId(`${prefix}:shield${tail}`)
-      .setLabel("เกราะเวท (+25 MP)")
+      .setLabel("เกราะเวท (+35)")
       .setEmoji("🛡️")
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId(`${prefix}:heal${tail}`)
-      .setLabel("ฟื้นฟู (-20 MP)")
+      .setLabel("ฟื้นฟู (-15)")
       .setEmoji("💚")
       .setStyle(ButtonStyle.Success)
-      .setDisabled(fighter.mp < 20)
+      .setDisabled(fighter.mp < 15),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:patronum${tail}`)
+      .setLabel(
+        fighter.patronumCd > 0
+          ? `ผู้พิทักษ์ (รอ ${fighter.patronumCd})`
+          : "ผู้พิทักษ์ (+25)"
+      )
+      .setEmoji("🦌")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(fighter.patronumCd > 0),
+    new ButtonBuilder()
+      .setCustomId(`${prefix}:flee${tail}`)
+      .setLabel("ถอยหนี")
+      .setEmoji("🏃")
+      .setStyle(ButtonStyle.Secondary)
   );
 
-  const row2 = new ActionRowBuilder().addComponents(
+  // แถว 3: ไอเทมจากคลังเก็บของ
+  const row3 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`${prefix}:potion_heal${tail}`)
       .setLabel(`น้ำยาฟื้นฟู [${healPotQty}]`)
@@ -778,15 +948,10 @@ function buildCombatButtons(fighter, prefix, suffix = "") {
       )
       .setEmoji("💀")
       .setStyle(ButtonStyle.Danger)
-      .setDisabled(!bestScroll),
-    new ButtonBuilder()
-      .setCustomId(`${prefix}:flee${tail}`)
-      .setLabel("ถอยหนี")
-      .setEmoji("🏃")
-      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(!bestScroll)
   );
 
-  return [row1, row2];
+  return [row1, row2, row3];
 }
 
 // =========================================================
@@ -803,9 +968,9 @@ function buildSoloBattlePayload(run, logText = "") {
     )
     .setDescription(
       `${headerLog}` +
-        `**${spec.enemyName}**${run.bossBurn > 0 ? ` 🔥(${run.bossBurn})` : ""}\n` +
+        `**${spec.enemyName}**${formatBossDebuffs(run)}\n` +
         `❤️ **${fmt(run.bossHp)}/${fmt(run.bossMaxHp)}** ${makeHpBar(run.bossHp, run.bossMaxHp, 8, "🟥")}\n\n` +
-        `🧙 **${f.name}** *(Lv.${f.level} • ${f.wandName})*${f.shield ? " 🛡️" : ""}${f.luckyCrit ? " 🍀" : ""}\n` +
+        `🧙 **${f.name}** *(Lv.${f.level} • ${f.wandName})*${formatFighterBuffs(f)}\n` +
         `❤️ **${f.hp}/${f.maxHp}** ${makeHpBar(f.hp, f.maxHp, 7, "🟩")}  |  💧 **${f.mp}/${f.maxMp} MP**`
     )
     .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6);
@@ -857,6 +1022,9 @@ async function startSoloDungeon(interaction, floor, { isUpdate = false } = {}) {
     bossHp: spec.baseHp,
     bossMaxHp: spec.baseHp,
     bossBurn: 0,
+    bossBleed: 0,
+    bossStun: 0,
+    bossWeaken: 0,
     turn: 1,
     createdAt: Date.now(),
   };
@@ -934,7 +1102,7 @@ function buildPartyBattlePayload(party, logText = "") {
     const ptr = idx === party.turnIndex && !dead ? "▶ " : "";
     const statusTag = dead
       ? "💀 *(หมดสติ)*"
-      : `${f.shield ? "🛡️" : ""}${f.luckyCrit ? "🍀" : ""} ❤️ **${f.hp}/${f.maxHp}** | 💧 **${f.mp} MP**`;
+      : `${formatFighterBuffs(f)} ❤️ **${f.hp}/${f.maxHp}** | 💧 **${f.mp} MP**`;
     return `${ptr}<@${f.id}> *(Lv.${f.level})* — ${statusTag}`;
   });
 
@@ -944,7 +1112,7 @@ function buildPartyBattlePayload(party, logText = "") {
     )
     .setDescription(
       `${headerLog}` +
-        `**${spec.enemyName}**${party.bossBurn > 0 ? ` 🔥(${party.bossBurn})` : ""}\n` +
+        `**${spec.enemyName}**${formatBossDebuffs(party)}\n` +
         `❤️ **${fmt(party.bossHp)}/${fmt(party.bossMaxHp)}** ${makeHpBar(party.bossHp, party.bossMaxHp, 8, "🟥")}\n\n` +
         `👉 **คิวตอนนี้:** <@${cur.id}> *(มีเวลาเลือก **15 วิ** หมดเวลายิงคาถาให้อัตโนมัติ)*\n` +
         `${memberLines.join("\n")}`
@@ -1153,6 +1321,9 @@ async function createPartyDungeonLobby(interaction, floor) {
     bossHp: spec.baseHp,
     bossMaxHp: spec.baseHp,
     bossBurn: 0,
+    bossBleed: 0,
+    bossStun: 0,
+    bossWeaken: 0,
     turn: 1,
     turnIndex: 0,
     channelId: interaction.channelId,
