@@ -28,8 +28,9 @@ const {
   buildLowEnergyReply,
 } = require("./stamina");
 
-const WORK_COOLDOWN_MS = 10 * 60 * 1000; // คูลดาวน์งานทั่วไป 10 นาที (แยกแต่ละงาน)
+const WORK_COOLDOWN_MS = 10 * 60 * 1000; // คูลดาวน์งานหลัก 10 นาที (แยกแต่ละงาน)
 const FOREST_COOLDOWN_MS = 60 * 60 * 1000; // คูลดาวน์ล่าสมบัติป่าต้องห้าม 1 ชั่วโมง
+const QUICK_JOB_COOLDOWN_MS = 6 * 1000; // คูลดาวน์ 6 งานด่วนใหม่ 6 วินาที!
 const SESSION_TTL_MS = 2 * 60 * 1000; // มินิเกมหมดอายุใน 2 นาทีถ้าไม่กด
 
 const ASSETS_DIR = path.join(__dirname, "assets");
@@ -385,6 +386,305 @@ const JOBS = {
       },
     ],
   },
+
+  // ===== ⚡ 6 งานด่วนฮอกวอตส์ (คูลดาวน์ 6 วิ • สเตมิน่า ⚡2 • XP น้อยลง) =====
+  library: {
+    key: "library",
+    label: "จัดห้องสมุด",
+    shortTitle: "📚 จัดหนังสือห้องสมุด",
+    emoji: "📚",
+    style: ButtonStyle.Secondary,
+    quickJob: true,
+    cooldownMs: QUICK_JOB_COOLDOWN_MS,
+    cooldownLabel: "6 วินาที",
+    staminaCost: 2,
+    minPay: 20,
+    maxPay: 35,
+    failMinPay: 10,
+    failMaxPay: 15,
+    failPenaltyMin: 0,
+    failPenaltyMax: 0,
+    xpSuccess: 6,
+    xpFail: 2,
+    dropChance: 0.06,
+    dropPool: [
+      { kind: "shop", key: "pepperup", weight: 60 },
+      { kind: "custom", name: "ตราห้องสมุดฮอกวอตส์", weight: 40, rare: true },
+    ],
+    scenarios: [
+      {
+        prompt:
+          "หนังสือปีศาจ (Monster Book of Monsters) พยายามจะงับนิ้วคุณตอนจัดชั้น! มาดามพินซ์สอนว่าต้องทำยังไงให้มันสงบ?",
+        choices: [
+          { label: "✋ ลูบสันปกหนังสือเบาๆ", correct: true },
+          { label: "🔨 เอาค้อนทุบปกมัน", correct: false },
+          { label: "💦 ราดน้ำเย็นใส่มัน", correct: false },
+        ],
+        successText: "หนังสือปีศาจยอมนอนนิ่งเหมือนลูกแมว จัดขึ้นชั้นเสร็จอย่างไว!",
+        failText: "โดนงับแขนเสื้อขาดไปนิดหน่อย แต่ยังเก็บเข้าชั้นได้ค่าแรงพื้นฐาน",
+      },
+      {
+        prompt:
+          "เจอตำราศาสตร์มืดเล่มหนึ่งตกอยู่นอกเขตหวงห้ามพร้อมเสียงกระซิบแปลกๆ คุณควรทำยังไง?",
+        choices: [
+          { label: "🔒 ใช้ผ้าจับแล้วส่งคืนเขตหวงห้ามให้มาดามพินซ์", correct: true },
+          { label: "📖 เปิดอ่านออกเสียงกลางห้องสมุด", correct: false },
+          { label: "🎒 แอบยัดใส่กระเป๋าเพื่อน", correct: false },
+        ],
+        successText: "มาดามพินซ์ชมว่ามีวินัยยอดเยี่ยม จ่ายค่าแรงให้ทันที!",
+        failText: "โดนหนังสือกรีดร้องลั่นห้องจนโดนดุ แต่ยังได้ค่าเหนื่อยติดมือ",
+      },
+    ],
+  },
+
+  broom: {
+    key: "broom",
+    label: "ขัดไม้กวาด",
+    shortTitle: "🧹 ขัดไม้กวาดควิดดิช",
+    emoji: "🧹",
+    style: ButtonStyle.Secondary,
+    quickJob: true,
+    cooldownMs: QUICK_JOB_COOLDOWN_MS,
+    cooldownLabel: "6 วินาที",
+    staminaCost: 2,
+    minPay: 22,
+    maxPay: 40,
+    failMinPay: 12,
+    failMaxPay: 18,
+    failPenaltyMin: 0,
+    failPenaltyMax: 0,
+    xpSuccess: 7,
+    xpFail: 2,
+    dropChance: 0.07,
+    dropPool: [
+      { kind: "shop", key: "pepperup", weight: 55 },
+      { kind: "custom", name: "ขี้ผึ้งขัดไม้กวาดทองคำ", weight: 45, rare: true },
+    ],
+    scenarios: [
+      {
+        prompt:
+          "ไม้กวาดนิมบัสของทีมควิดดิชปลายกิ่งแตกและด้ามเปื้อนโคลนเต็มไปหมด ต้องดูแลแบบไหนให้บินนิ่งที่สุด?",
+        choices: [
+          { label: "✂️ เล็มปลายกิ่งให้เสมอกันแล้วลงขี้ผึ้งขัดด้าม", correct: true },
+          { label: "🧼 แช่น้ำสบู่ทิ้งไว้ทั้งคืน", correct: false },
+          { label: "🔥 ลนไฟให้โคลนแห้งร่วงเอง", correct: false },
+        ],
+        successText: "ไม้กวาดเงาวับเหมือนใหม่ กัปตันทีมควิดดิชถูกใจจ่ายค่าแรงทันที!",
+        failText: "ขัดเบี้ยวไปนิดจนไม้กวาดบินเอียงซ้าย แต่ก็ยังได้ค่าแรงขั้นต่ำ",
+      },
+      {
+        prompt:
+          "ลูกบลัดเจอร์หลุดจากลังพุ่งเข้ามาในโรงเก็บไม้กวาด! คุณจะจัดการยังไง?",
+        choices: [
+          { label: "🏏 ใช้ไม้ตีปัดลงลังแล้วล็อกสลักทันที", correct: true },
+          { label: "🤲 ยื่นมือเปล่าไปรับตรงๆ", correct: false },
+          { label: "🙈 หลับตานับหนึ่งถึงสิบ", correct: false },
+        ],
+        successText: "เก็บลูกบลัดเจอร์เข้าลังอย่างมือโปร โรงเก็บปลอดภัยไร้รอยขีดข่วน!",
+        failText: "เกือบโดนชนจนล้มกลิ้ง แต่ยังช่วยเก็บของเสร็จได้ค่าเหนื่อย",
+      },
+    ],
+  },
+
+  kitchen: {
+    key: "kitchen",
+    label: "ช่วยครัวเอลฟ์",
+    shortTitle: "🍳 ช่วยครัวเอลฟ์ประจำบ้าน",
+    emoji: "🍳",
+    style: ButtonStyle.Secondary,
+    quickJob: true,
+    cooldownMs: QUICK_JOB_COOLDOWN_MS,
+    cooldownLabel: "6 วินาที",
+    staminaCost: 2,
+    minPay: 25,
+    maxPay: 42,
+    failMinPay: 12,
+    failMaxPay: 18,
+    failPenaltyMin: 0,
+    failPenaltyMax: 0,
+    tipChance: 0.25,
+    tipMin: 10,
+    tipMax: 20,
+    xpSuccess: 7,
+    xpFail: 2,
+    dropChance: 0.08,
+    dropPool: [
+      { kind: "shop", key: "episkey_kit", weight: 55 },
+      { kind: "custom", name: "พายฟักทองวิเศษ", weight: 45, rare: true },
+    ],
+    scenarios: [
+      {
+        prompt:
+          "จะเข้าประตูห้องครัวฮอกวอตส์ตรงรูปภาพชามผลไม้ ต้องทำยังไงประตูถึงจะเปิด?",
+        choices: [
+          { label: "🍐 จั๊กจี้ลูกแพร์ในรูปภาพ", correct: true },
+          { label: "🥊 เคาะประตูแรงๆ สามที", correct: false },
+          { label: "🔑 ยัดกุญแจลงไปในรูป", correct: false },
+        ],
+        successText: "ลูกแพร์หัวเราะคิกคักแล้วเปิดประตูให้ เอลฟ์ดีใจมากรีบแบ่งงานและจ่ายค่าแรงให้!",
+        failText: "ยืนงงหน้าภาพอยู่ตั้งนานกว่าจะมีคนเปิดให้ ทำเสร็จช้าหน่อยแต่ก็ได้ค่าเหนื่อย",
+      },
+      {
+        prompt:
+          "เตาอบพายฟักทองสำหรับงานเลี้ยงกำลังสุกพอดี เอลฟ์ขอให้ช่วยส่งขึ้นโต๊ะห้องโถงใหญ่ ต้องทำยังไง?",
+        choices: [
+          { label: "🍽️ วางบนโต๊ะทองจำลองใต้โถงเพื่อเสกส่งขึ้นไป", correct: true },
+          { label: "🏃 แบกถาดร้อนๆ วิ่งขึ้นบันไดเองทีละจาน", correct: false },
+          { label: "🌪️ โยนขึ้นปล่องไฟไปเลย", correct: false },
+        ],
+        successText: "พายฟักทองร้อนๆ วาร์ปขึ้นโต๊ะห้องโถงตรงเป๊ะ เอลฟ์ปรบมือให้รัวๆ!",
+        failText: "พายเอียงหกไปสองชิ้น แต่ยังช่วยเคลียร์ครัวเสร็จได้ค่าแรงพื้นฐาน",
+      },
+    ],
+  },
+
+  candles: {
+    key: "candles",
+    label: "จุดเทียนโถง",
+    shortTitle: "🕯️ จุดเทียนห้องโถงใหญ่",
+    emoji: "🕯️",
+    style: ButtonStyle.Secondary,
+    quickJob: true,
+    cooldownMs: QUICK_JOB_COOLDOWN_MS,
+    cooldownLabel: "6 วินาที",
+    staminaCost: 2,
+    minPay: 25,
+    maxPay: 45,
+    failMinPay: 12,
+    failMaxPay: 20,
+    failPenaltyMin: 0,
+    failPenaltyMax: 0,
+    xpSuccess: 8,
+    xpFail: 3,
+    dropChance: 0.07,
+    dropPool: [
+      { kind: "shop", key: "pepperup", weight: 55 },
+      { kind: "custom", name: "เทียนลอยฟ้าฮอกวอตส์", weight: 45, rare: true },
+    ],
+    scenarios: [
+      {
+        prompt:
+          "เทียนลอยฟ้าบนเพดานห้องโถงใหญ่ดับไปครึ่งห้องก่อนมื้อค่ำ! จะใช้คาถาไหนเสกลอยและจุดไฟให้เรียบร้อย?",
+        choices: [
+          { label: "✨ วิงการ์เดียม เลวิโอซ่า + อินเซนดิโอเบาๆ", correct: true },
+          { label: "💣 บอมบาร์ด้า แม็กซิม่าใส่โคมไฟ", correct: false },
+          { label: "❄️ กลาเซียสแช่แข็งเพดาน", correct: false },
+        ],
+        successText: "เทียนนับร้อยลอยสว่างไสวทั่วเพดานห้องโถง บรรยากาศสุดขลัง!",
+        failText: "น้ำตาเทียนหยดลงโต๊ะไปหน่อย แต่ยังจุดทันมื้อค่ำได้ค่าแรงพื้นฐาน",
+      },
+      {
+        prompt:
+          "พีฟส์ผีจอมป่วนกำลังจะเป่าเทียนห้องโถงดับอีกรอบ! คุณจะรับมือยังไง?",
+        choices: [
+          { label: "👻 อ้างชื่อบารอนเลือดให้พีฟส์รีบบินหนี", correct: true },
+          { label: "🗣️ ด่าท้าทายให้มันมาเป่าใกล้ๆ", correct: false },
+          { label: "🪑 ปาเก้าอี้ใส่มัน", correct: false },
+        ],
+        successText: "พีฟส์ได้ยินชื่อบารอนเลือดก็เผ่นแน่บ! งานจุดเทียนเสร็จสมบูรณ์!",
+        failText: "โดนพีฟส์แกล้งเอาชอล์กปาหัวก่อนหนีไป แต่ก็ยังได้ค่าแรงปลอบใจ",
+      },
+    ],
+  },
+
+  astronomy: {
+    key: "astronomy",
+    label: "ส่องดาว",
+    shortTitle: "🔭 ส่องดาวหอดูดาว",
+    emoji: "🔭",
+    style: ButtonStyle.Secondary,
+    quickJob: true,
+    cooldownMs: QUICK_JOB_COOLDOWN_MS,
+    cooldownLabel: "6 วินาที",
+    staminaCost: 2,
+    minPay: 30,
+    maxPay: 50,
+    failMinPay: 15,
+    failMaxPay: 22,
+    failPenaltyMin: 0,
+    failPenaltyMax: 0,
+    xpSuccess: 9,
+    xpFail: 3,
+    dropChance: 0.08,
+    dropPool: [
+      { kind: "shop", key: "episkey_kit", weight: 55 },
+      { kind: "custom", name: "แผนที่ดวงดาวโบราณ", weight: 45, rare: true },
+    ],
+    scenarios: [
+      {
+        prompt:
+          "ศาสตราจารย์ซินิสตราให้บันทึกตำแหน่งดวงจันทร์บริวารของดาวพฤหัส แต่เลนส์กล้องโทรทรรศน์เป็นฝ้า ต้องทำยังไง?",
+        choices: [
+          { label: "🧻 เช็ดเลนส์ด้วยผ้าเช็ดเลนส์เวทมนตร์แล้วปรับโฟกัส", correct: true },
+          { label: "💦 เอาน้ำล้างแล้วปล่อยเปียกไว้", correct: false },
+          { label: "✏️ เดาตำแหน่งดาวแล้ววาดมั่วๆ ลงแผนที่", correct: false },
+        ],
+        successText: "เห็นดวงจันทร์ยูโรปากับไอโอชัดแจ๋ว แผนที่ดวงดาวแม่นเป๊ะ!",
+        failText: "ภาพเบลอไปนิดจนวาดคลาดเคลื่อน แต่ยังช่วยเก็บกล้องเสร็จได้ค่าแรงขั้นต่ำ",
+      },
+      {
+        prompt:
+          "คืนนี้ลมบนหอดูดาวแรงมากจนแผนที่ดาวกระดาษหนังกำลังจะปลิวตกหอคอย! ทำไงดี?",
+        choices: [
+          { label: "🪄 ร่ายคาถาตรึงกระดาษกับโต๊ะแล้วรีบจดข้อมูล", correct: true },
+          { label: "🏃 วิ่งไล่จับกระดาษริมระเบียง", correct: false },
+          { label: "🪨 เอาหมึกหกทับไว้ให้หนัก", correct: false },
+        ],
+        successText: "แผนที่ดาวอยู่ครบทุกแผ่น บันทึกดาราศาสตร์เสร็จไวกว่ากำหนด!",
+        failText: "กระดาษปลิวไปแผ่นนึงต้องเขียนใหม่ แต่ยังได้ค่าเหนื่อยติดกระเป๋า",
+      },
+    ],
+  },
+
+  patrol: {
+    key: "patrol",
+    label: "เฝ้ายามปราสาท",
+    shortTitle: "🛡️ เฝ้ายามทางเดินปราสาท",
+    emoji: "🛡️",
+    style: ButtonStyle.Primary,
+    quickJob: true,
+    cooldownMs: QUICK_JOB_COOLDOWN_MS,
+    cooldownLabel: "6 วินาที",
+    staminaCost: 2,
+    minPay: 35,
+    maxPay: 60,
+    failMinPay: 0,
+    failMaxPay: 0,
+    failPenaltyMin: 15,
+    failPenaltyMax: 15,
+    xpSuccess: 10,
+    xpFail: 3,
+    dropChance: 0.1,
+    dropPool: [
+      { kind: "shop", key: "pepperup", weight: 40 },
+      { kind: "shop", key: "episkey_kit", weight: 35 },
+      { kind: "custom", name: "แผนที่ตัวกวนจำลอง", weight: 25, rare: true },
+    ],
+    scenarios: [
+      {
+        prompt:
+          "เดินตรวจเวรตอนดึกแล้วได้ยินเสียงฝีเท้าล่องหนใกล้ห้องถ้วยรางวัล! คุณจะเช็กยังไง?",
+        choices: [
+          { label: "✨ ร่ายคาถาโฮเมนัม เรเวลิโอ (ตรวจจับคน) + ส่องลูมอส", correct: true },
+          { label: "😴 เดินหันหลังกลับไปนอนต่อ", correct: false },
+          { label: "💥 ยิงคาถาใส่มั่วๆ ไปทั่วทางเดิน", correct: false },
+        ],
+        successText: "จับนักเรียนแอบหนีเที่ยวหลังเคอร์ฟิวได้คาหนังคาเขา! รับเบี้ยเลี้ยงเวรดึกเต็มๆ!",
+        failText: "เผลอทำชุดเกราะอัศวินล้มเสียงดังสนั่น โดนฟิลช์หักค่าปรับไป 15 G!",
+      },
+      {
+        prompt:
+          "บันไดหินเวทมนตร์กำลังจะหมุนเปลี่ยนทางตอนคุณกำลังเดินตรวจชั้น 4! ต้องทำยังไง?",
+        choices: [
+          { label: "🛑 หยุดรอตรงชานพักจนบันไดล็อกสนิทแล้วค่อยก้าว", correct: true },
+          { label: "🤸 กระโดดข้ามช่องว่างระหว่างบันได", correct: false },
+          { label: "🛷 ไถลราวบันไดลงไปเลย", correct: false },
+        ],
+        successText: "ตรวจครบทุกชั้นอย่างปลอดภัยไร้เหตุร้าย รายงานเวรเสร็จสมบูรณ์!",
+        failText: "ก้าวพลาดลื่นล้มทำโคมไฟแตก เสียค่าซ่อมโคมไฟไป 15 G!",
+      },
+    ],
+  },
 };
 
 function isWorkCommand(content = "") {
@@ -445,15 +745,19 @@ function buildWorkPanelPayload() {
   const banner = buildImageAttachment("board");
 
   const embed = new EmbedBuilder()
-    .setTitle("🌿 ศูนย์จัดหางานฮอกวอตส์ | Hogwarts Job Center")
+    .setTitle("🌿 ศูนย์จัดหางานฮอกวอตส์ (10 อาชีพ) | Hogwarts Job Center")
     .setDescription(
       "เลือกงานที่ต้องการทำเพื่อรับเหรียญ **Galleons** และลุ้นรับไอเทมเข้า **📦 คลังเก็บของ**!\n\n" +
-        `• 🌿 **ดูแลเรือนกระจก** (\`60–100 G\` • การันตี 100% • \`⚡10\` • คูลดาวน์ \`10 นาที\`)\n` +
-        `• 🦉 **ส่งจดหมายนกฮูก** (\`100–160 G\` • มีลุ้นทิป • \`⚡10\` • คูลดาวน์ \`10 นาที\`)\n` +
-        `• 🧪 **ปรุงยาให้ศาสตราจารย์** (\`160–250 G\` • พลาดเสีย \`40 G\` • \`⚡15\` • คูลดาวน์ \`10 นาที\`)\n` +
-        `• 🐉 **ล่าสมบัติป่าต้องห้าม** (\`500–1,000 G\` • ลุ้นของแรร์ / เสี่ยงเสีย \`200–500 G\` • \`⚡25\` • คูลดาวน์ \`1 ชม.\`)\n\n` +
-        `⚡ *สเตมิน่าเต็ม 100 ฟื้นอัตโนมัติ **+${REGEN_AMOUNT} ⚡/นาที** (หรือดื่ม **🧪 น้ำยาชูกำลัง** ฟื้น **+${PEPPERUP_RESTORE} ⚡** ทันที!)*\n` +
-        "⏱️ *คูลดาวน์แยกแต่ละงาน กดทำได้ครบทุกงาน! • ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
+        "**🏆 4 งานหลัก (รางวัลใหญ่ • XP สูง):**\n" +
+        "• 🌿 **ดูแลเรือนกระจก** (`60–100 G` • การันตี • `⚡10` • CD `10 นาที`)\n" +
+        "• 🦉 **ส่งจดหมายนกฮูก** (`100–160 G` • มีลุ้นทิป • `⚡10` • CD `10 นาที`)\n" +
+        "• 🧪 **ปรุงยาให้ศาสตราจารย์** (`160–250 G` • พลาด `-40 G` • `⚡15` • CD `10 นาที`)\n" +
+        "• 🐉 **ล่าสมบัติป่าต้องห้าม** (`500–1,000 G` • เสี่ยง `-200–500 G` • `⚡25` • CD `1 ชม.`)\n\n" +
+        "**⚡ 6 งานด่วนใหม่ (คูลดาวน์ `6 วิ` • สเตมิน่า `⚡2` • XP น้อยลง):**\n" +
+        "• 📚 **จัดห้องสมุด** (`20–35 G`) • 🧹 **ขัดไม้กวาด** (`22–40 G`) • 🍳 **ช่วยครัวเอลฟ์** (`25–42 G` + ทิป)\n" +
+        "• 🕯️ **จุดเทียนโถง** (`25–45 G`) • 🔭 **ส่องดาว** (`30–50 G`) • 🛡️ **เฝ้ายามปราสาท** (`35–60 G` • พลาด `-15 G`)\n\n" +
+        `⚡ *สเตมิน่าเต็ม 100 ฟื้นอัตโนมัติ **+${REGEN_AMOUNT} ⚡/นาที** (หรือดื่ม **🧪 น้ำยาชูกำลัง** ฟื้น **+${PEPPERUP_RESTORE} ⚡**)*\n` +
+        "⏱️ *คูลดาวน์แยกแต่ละงาน กดทำสลับกันได้ครบทุกงาน! • ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
     )
     .setColor(0x8e44ad);
 
@@ -464,37 +768,83 @@ function buildWorkPanelPayload() {
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("work:start:greenhouse")
-      .setLabel("ถอนแมนเดรก (Greenhouse)")
+      .setLabel("ถอนแมนเดรก")
       .setEmoji("🌿")
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId("work:start:owlpost")
-      .setLabel("ส่งนกฮูก (Owl Post)")
+      .setLabel("ส่งนกฮูก")
       .setEmoji("🦉")
-      .setStyle(ButtonStyle.Primary)
-  );
-
-  const row2 = new ActionRowBuilder().addComponents(
+      .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("work:start:potions")
-      .setLabel("ปรุงยา (Potions)")
+      .setLabel("ปรุงยา")
       .setEmoji("🧪")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("work:start:forest")
-      .setLabel("ป่าต้องห้าม (Forest)")
+      .setLabel("ป่าต้องห้าม")
       .setEmoji("🐉")
-      .setStyle(ButtonStyle.Danger),
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("work:start:library")
+      .setLabel("จัดห้องสมุด (6วิ)")
+      .setEmoji("📚")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("work:start:broom")
+      .setLabel("ขัดไม้กวาด (6วิ)")
+      .setEmoji("🧹")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("work:start:kitchen")
+      .setLabel("ช่วยครัวเอลฟ์ (6วิ)")
+      .setEmoji("🍳")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  const row3 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("work:start:candles")
+      .setLabel("จุดเทียนโถง (6วิ)")
+      .setEmoji("🕯️")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("work:start:astronomy")
+      .setLabel("ส่องดาว (6วิ)")
+      .setEmoji("🔭")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("work:start:patrol")
+      .setLabel("เฝ้ายามปราสาท (6วิ)")
+      .setEmoji("🛡️")
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  const row4 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("work:profile")
-      .setLabel("โปรไฟล์งาน")
+      .setLabel("โปรไฟล์งาน & คูลดาวน์")
       .setEmoji("⭐")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("vault:menu:open")
+      .setLabel("เปิดคลังเก็บของ")
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("bank:menu:bal")
+      .setLabel("เช็กบัญชีธนาคาร")
+      .setEmoji("🏦")
       .setStyle(ButtonStyle.Secondary)
   );
 
   return {
     embeds: [embed],
-    components: [row1, row2],
+    components: [row1, row2, row3, row4],
     files: banner ? [banner.attachment] : [],
   };
 }
@@ -827,6 +1177,11 @@ async function handleWorkInteraction(interaction) {
 
     const shortcutRow = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
+        .setCustomId(`work:start:${job.key}`)
+        .setLabel(`ทำซ้ำ (${job.cooldownLabel})`)
+        .setEmoji("🔄")
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
         .setCustomId("vault:menu:open")
         .setLabel("เปิดคลังเก็บของ")
         .setEmoji("📦")
@@ -835,7 +1190,7 @@ async function handleWorkInteraction(interaction) {
         .setCustomId("bank:menu:bal")
         .setLabel("เช็กบัญชีธนาคาร")
         .setEmoji("🏦")
-        .setStyle(ButtonStyle.Success),
+        .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId("work:profile")
         .setLabel("โปรไฟล์งาน")
@@ -878,6 +1233,7 @@ async function handleWorkInteraction(interaction) {
 module.exports = {
   WORK_COOLDOWN_MS,
   FOREST_COOLDOWN_MS,
+  QUICK_JOB_COOLDOWN_MS,
   JOBS,
   isWorkCommand,
   buildWorkPanelPayload,
