@@ -184,20 +184,25 @@ function getFloorSpec(floor) {
   const f = Math.max(1, Math.min(MAX_FLOOR, Math.floor(floor)));
   const zone = getZoneForFloor(f);
   const isBoss = f % 5 === 0;
+  const isNightmare = f >= 20; // ชั้น 20–30: โหมดนรก ยากขึ้นเท่าตัว (×2) + สกิลบอสหลากหลาย + รางวัลจัดเต็ม!
+  const diffMult = isNightmare ? 2.0 : 1.0;
+  const rewardGoldMult = isNightmare ? 2.0 : 1.0;
+  const rewardXpMult = isNightmare ? 1.8 : 1.0;
+
   const enemyName = isBoss
     ? zone.bossName
     : `${zone.emoji} ${zone.mobs[(f - 1) % zone.mobs.length]}`;
 
   const baseHp = Math.round(
-    (95 + f * 38 + Math.pow(f, 1.55) * 3.8) * (isBoss ? 1.38 : 1.0)
+    (95 + f * 38 + Math.pow(f, 1.55) * 3.8) * (isBoss ? 1.38 : 1.0) * diffMult
   );
-  const minDmg = Math.round((8 + f * 1.45) * (isBoss ? 1.15 : 1.0));
-  const maxDmg = Math.round((13 + f * 2.05) * (isBoss ? 1.2 : 1.0));
+  const minDmg = Math.round((8 + f * 1.45) * (isBoss ? 1.15 : 1.0) * diffMult);
+  const maxDmg = Math.round((13 + f * 2.05) * (isBoss ? 1.2 : 1.0) * diffMult);
 
   const staminaCost = f <= 10 ? 15 : f <= 20 ? 20 : 25;
-  const goldMin = Math.round((55 + f * 36) * (isBoss ? 1.55 : 1.0));
-  const goldMax = Math.round((90 + f * 52) * (isBoss ? 1.65 : 1.0));
-  const xpReward = Math.round((30 + f * 11) * (isBoss ? 1.55 : 1.0));
+  const goldMin = Math.round((55 + f * 36) * (isBoss ? 1.55 : 1.0) * rewardGoldMult);
+  const goldMax = Math.round((90 + f * 52) * (isBoss ? 1.65 : 1.0) * rewardGoldMult);
+  const xpReward = Math.round((30 + f * 11) * (isBoss ? 1.55 : 1.0) * rewardXpMult);
 
   const hospitalMinutes = f <= 10 ? 3 : f <= 20 ? 5 : 8;
   const hospitalCost = Math.min(350, 40 + f * 10);
@@ -206,6 +211,8 @@ function getFloorSpec(floor) {
     floor: f,
     zone,
     isBoss,
+    isNightmare,
+    diffMult,
     enemyName,
     bossSkill: zone.bossSkill,
     baseHp,
@@ -274,31 +281,43 @@ function grantDungeonVictoryRewards(userId, spec) {
 
   const drops = [];
 
-  // 1) ดรอปอัญมณี (45% ชั้นทั่วไป / 100% ชั้นบอส!)
-  if (spec.isBoss || Math.random() < 0.45) {
+  // 1) ดรอปอัญมณี (ชั้น 1-19: 45% ทั่วไป / 100% บอส | ชั้น 20+: 80% ทั่วไปได้ 1-2 เม็ด / 100% บอสได้ 3 เม็ด!)
+  const gemChance = spec.isBoss ? 1.0 : spec.isNightmare ? 0.8 : 0.45;
+  if (Math.random() < gemChance) {
     const gKey = spec.zone.gems[randInt(0, spec.zone.gems.length - 1)];
-    const qty = spec.isBoss && spec.floor >= 20 ? 2 : 1;
+    const qty = spec.isNightmare
+      ? spec.isBoss
+        ? 3
+        : randInt(1, 2)
+      : 1;
     ecoUser.gems[gKey] = (ecoUser.gems[gKey] || 0) + qty;
     drops.push(`${GEMS[gKey].emoji} **${GEMS[gKey].name}** ×${qty}`);
   }
 
-  // 2) ดรอปน้ำยา / ม้วนคาถาต้องห้าม
-  const itemChance = spec.isBoss ? 0.65 : 0.22;
+  // 2) ดรอปน้ำยา / ม้วนคาถาต้องห้าม (ชั้น 20+ ดรอปถี่ขึ้น และบอสชั้น 20+ การันตี 100%!)
+  const itemChance = spec.isNightmare
+    ? spec.isBoss
+      ? 1.0
+      : 0.45
+    : spec.isBoss
+    ? 0.65
+    : 0.22;
   if (Math.random() < itemChance) {
     const pool = ["pepperup", "episkey_kit"];
     if (spec.floor >= 8) pool.push("felix_felicis");
     if (spec.floor >= 11) pool.push("sectum_scroll");
     if (spec.floor >= 16) pool.push("crucio_scroll");
-    if (spec.floor >= 21) pool.push("imperio_scroll");
-    if (spec.isBoss && spec.floor >= 25) pool.push("avada_scroll");
+    if (spec.floor >= 20) pool.push("imperio_scroll");
+    if (spec.isBoss && spec.floor >= 20) pool.push("avada_scroll");
 
     const pickedKey = pool[randInt(0, pool.length - 1)];
     ecoUser.inventory[pickedKey] = (ecoUser.inventory[pickedKey] || 0) + 1;
     drops.push(`📦 **${SHOP_ITEMS[pickedKey]?.name || pickedKey}** ×1`);
   }
 
-  // 3) ถ้วยรางวัลของสะสมตำนานจากบอสทุก 5 ชั้น (โอกาส 40% หรือ 100% ชั้น 30!)
-  if (spec.isBoss && (spec.floor === 30 || Math.random() < 0.4)) {
+  // 3) ถ้วยรางวัลของสะสมตำนานจากบอสทุก 5 ชั้น (ชั้น 20+ โอกาส 65% หรือ 100% ชั้น 30!)
+  const trophyChance = spec.floor === 30 ? 1.0 : spec.isNightmare ? 0.65 : 0.4;
+  if (spec.isBoss && Math.random() < trophyChance) {
     const trophy = spec.zone.bossTrophy;
     ecoUser.customItems[trophy] = (ecoUser.customItems[trophy] || 0) + 1;
     drops.push(`🏆 **${trophy}** ×1`);
@@ -390,6 +409,7 @@ function buildDungeonPanelPayload() {
         "• 🐍 **ชั้น 11–15:** ห้องแห่งความลับ *(บอส: 🐍 บาซิลิสก์)* | 👻 **ชั้น 16–20:** อัซคาบันร้าง *(บอส: 👻 ผู้คุมวิญญาณ)*\n" +
         "• 🐉 **ชั้น 21–25:** รังมังกร *(บอส: 🐉 มังกรฮังการี)* | 💀 **ชั้น 26–30:** วิหารศาสตร์มืด *(บอส: 💀 โวลเดอมอร์)*\n\n" +
         "⚡ **ใช้สเตมิน่า:** ชั้น 1–10 (`15 ⚡`) • ชั้น 11–20 (`20 ⚡`) • ชั้น 21–30 (`25 ⚡`)\n" +
+        "💀 **โหมดนรก (ตั้งแต่ชั้น 20 ขึ้นไป):** เลือด & ดาเมจมอนสเตอร์/บอส **ยากขึ้น ×2 เท่าตัว** + ปลดล็อก **สกิลบอส 4 ท่า** *(AoE กวาดตี้ / ดูดเลือด / สูบ MP / คลั่งเมื่อเลือด <50%)* — แลกกับ **เงินรางวัล ×2 • EXP ×1.8 • อัญมณี & ม้วนคาถาดรอปจัดเต็ม!**\n" +
         "⭐ **อัปเลเวล:** ทุก 1 เลเวลได้ **+10 Max HP** & **+2 ดาเมจ** + ฟื้นสเตมิน่าเต็ม 100% ทันที! *(ใช้พลังไม้ตีบวก + น้ำยา/ม้วนคาถาได้จริง!)*"
     )
     .setColor(0x8e44ad);
@@ -555,11 +575,12 @@ function buildFloorPickerPayload(userId, mode, zoneIdx) {
   const options = [];
   for (let f = zone.start; f <= Math.min(zone.end, rUser.maxFloor); f++) {
     const spec = getFloorSpec(f);
+    const nmTag = spec.isNightmare ? " [×2💀]" : "";
     options.push({
-      label: `ชั้น ${f}${spec.isBoss ? " [BOSS 🔥]" : ""} — ${spec.enemyName.replace(/^[^\s]+\s/, "")}`,
-      description: `HP ${fmt(spec.baseHp)} • ใช้ ⚡${spec.staminaCost} • รางวัล ${fmt(spec.goldMin)}-${fmt(spec.goldMax)} G / +${spec.xpReward} XP`,
+      label: `ชั้น ${f}${spec.isBoss ? " [BOSS 🔥]" : ""}${nmTag} — ${spec.enemyName.replace(/^[^\s]+\s/, "")}`.slice(0, 100),
+      description: `HP ${fmt(spec.baseHp)} • ATK ${spec.minDmg}-${spec.maxDmg} • รางวัล ${fmt(spec.goldMin)}-${fmt(spec.goldMax)}G / +${spec.xpReward}XP`.slice(0, 100),
       value: String(f),
-      emoji: spec.isBoss ? "💀" : zone.emoji,
+      emoji: spec.isBoss ? "💀" : spec.isNightmare ? "🔥" : zone.emoji,
     });
   }
 
@@ -587,6 +608,7 @@ function buildFloorPickerPayload(userId, mode, zoneIdx) {
 
 function formatBossDebuffs(battle) {
   const tags = [];
+  if (battle.bossEnraged) tags.push(`😡 คลั่ง+20%`);
   if (battle.bossBurn > 0) tags.push(`🔥 เผา(${battle.bossBurn})`);
   if (battle.bossBleed > 0) tags.push(`🩸 เลือดออก(${battle.bossBleed})`);
   if (battle.bossPoison > 0) tags.push(`🐍 พิษ(${battle.bossPoison})`);
@@ -1069,31 +1091,122 @@ function applyBossTurn(battle, targets) {
   const alive = targets.filter((t) => t.hp > 0);
   if (alive.length === 0) return logs;
 
-  const isSpecial = battle.turn % 3 === 0;
-  const target = alive[randInt(0, alive.length - 1)];
-  let dmg = randInt(battle.spec.minDmg, battle.spec.maxDmg);
-  if (isSpecial) dmg = Math.round(dmg * 1.35);
+  const isNightmare = Boolean(battle.spec.isNightmare);
 
-  const debuffNotes = [];
-  if (battle.bossWeaken > 0) {
-    dmg = Math.max(1, Math.round(dmg * 0.7));
+  // โหมดนรก (ชั้น 20+): บอส/มอนสเตอร์เลือดต่ำกว่า 50% เข้าโหมดคลั่งถาวร (+20% ATK)!
+  if (
+    isNightmare &&
+    !battle.bossEnraged &&
+    battle.bossHp <= Math.floor(battle.bossMaxHp * 0.5)
+  ) {
+    battle.bossEnraged = true;
+    logs.push(
+      `😡 **${battle.spec.enemyName}** เข้าสู่ **โหมดคลั่งนรก!!** *(พลังโจมตีเพิ่มขึ้นถาวร +20%)*`
+    );
+  }
+
+  const enrageMult = battle.bossEnraged ? 1.2 : 1.0;
+  const weakenActive = battle.bossWeaken > 0;
+  if (weakenActive) {
     battle.bossWeaken -= 1;
-    debuffNotes.push("อ่อนแรง -30%");
   }
-  if (target.shield) {
-    dmg = Math.max(1, Math.round(dmg * 0.45));
-    target.shield = false;
-    debuffNotes.push("เกราะ -55%");
-  }
-  const modNote = debuffNotes.length > 0 ? ` *(${debuffNotes.join(", ")})*` : "";
 
-  target.hp = Math.max(0, target.hp - dmg);
+  const applyHitToTarget = (target, rawDmg, { pierceShield = false } = {}) => {
+    let dmg = Math.round(rawDmg * enrageMult);
+    const notes = [];
+    if (weakenActive) {
+      dmg = Math.max(1, Math.round(dmg * 0.7));
+      notes.push("อ่อนแรง -30%");
+    }
+    if (target.shield) {
+      if (pierceShield) {
+        dmg = Math.max(1, Math.round(dmg * 0.75));
+        notes.push("เจาะเกราะ ลดแค่ 25%");
+      } else {
+        dmg = Math.max(1, Math.round(dmg * 0.45));
+        notes.push("เกราะ -55%");
+      }
+      target.shield = false;
+    }
+    target.hp = Math.max(0, target.hp - dmg);
+    return {
+      dmg,
+      modNote: notes.length > 0 ? ` *(${notes.join(", ")})*` : "",
+      ko: target.hp <= 0 ? " 💀 *(หมดสติ!)*" : "",
+    };
+  };
+
+  // โหมดนรก (ชั้น 20+) ใช้สกิลบอสหลากหลายทุก 2 เทิร์น (ชั้น 1-19 ใช้ท่าไม้ตายทุก 3 เทิร์นเหมือนเดิม)
+  const isSpecial = isNightmare
+    ? battle.turn % 2 === 0
+    : battle.turn % 3 === 0;
+  const baseRoll = randInt(battle.spec.minDmg, battle.spec.maxDmg);
+
+  if (isNightmare && isSpecial) {
+    const skillPool = ["signature", "aoe_storm", "dark_drain", "mana_shatter"];
+    const picked = skillPool[randInt(0, skillPool.length - 1)];
+
+    if (picked === "aoe_storm") {
+      if (alive.length > 1) {
+        const hitSummaries = [];
+        for (const t of alive) {
+          const res = applyHitToTarget(t, Math.round(baseRoll * 0.75));
+          hitSummaries.push(`**${t.name}** -${res.dmg}${res.ko}`);
+        }
+        logs.push(
+          `🌊 **${battle.spec.enemyName}** ร่าย **พายุศาสตร์มืด (AoE)** กวาดทั้งตี้! → ${hitSummaries.join(" | ")}`
+        );
+      } else {
+        const t = alive[0];
+        const res = applyHitToTarget(t, Math.round(baseRoll * 1.2));
+        t.mp = Math.max(0, t.mp - 15);
+        logs.push(
+          `🌊 **${battle.spec.enemyName}** ร่าย **พายุศาสตร์มืด** ถล่ม **${t.name}** ทำดาเมจ **${res.dmg}**${res.modNote} + สูบ **-15 MP**${res.ko}`
+        );
+      }
+      return logs;
+    }
+
+    if (picked === "dark_drain") {
+      const target = alive[randInt(0, alive.length - 1)];
+      const res = applyHitToTarget(target, Math.round(baseRoll * 1.1));
+      const healBoss = Math.max(25, Math.round(res.dmg * 0.8));
+      battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healBoss);
+      logs.push(
+        `🩸 **${battle.spec.enemyName}** ใช้ **คำสาปสูบวิญญาณ** ใส่ **${target.name}** ทำดาเมจ **${res.dmg}**${res.modNote} + ดูดเลือดฟื้นตัวเอง **+${healBoss} HP**!${res.ko}`
+      );
+      return logs;
+    }
+
+    if (picked === "mana_shatter") {
+      const target = alive[randInt(0, alive.length - 1)];
+      const res = applyHitToTarget(target, Math.round(baseRoll * 1.05));
+      target.mp = Math.max(0, target.mp - 25);
+      target.empowered = false;
+      logs.push(
+        `⚡ **${battle.spec.enemyName}** ใช้ **คลื่นสลายเวท** ใส่ **${target.name}** ทำดาเมจ **${res.dmg}**${res.modNote} + ดูด **-25 MP**!${res.ko}`
+      );
+      return logs;
+    }
+
+    // signature (ท่าไม้ตายประจำโซนแบบโหมดนรก: แรง ×1.45 + เจาะเกราะบางส่วน!)
+    const target = alive[randInt(0, alive.length - 1)];
+    const res = applyHitToTarget(target, Math.round(baseRoll * 1.45), {
+      pierceShield: true,
+    });
+    logs.push(
+      `💢 **${battle.spec.enemyName}** ปลดปล่อยท่าไม้ตาย **${battle.spec.bossSkill}** ใส่ **${target.name}** ทำดาเมจ **${res.dmg}**${res.modNote}${res.ko}`
+    );
+    return logs;
+  }
+
+  const target = alive[randInt(0, alive.length - 1)];
+  const rawDmg = isSpecial ? Math.round(baseRoll * 1.35) : baseRoll;
+  const res = applyHitToTarget(target, rawDmg);
   const moveDesc = isSpecial
     ? `💢 **${battle.spec.enemyName}** ใช้ท่าไม้ตาย **${battle.spec.bossSkill}** ใส่ **${target.name}**`
     : `👹 **${battle.spec.enemyName}** โจมตีใส่ **${target.name}**`;
-  logs.push(
-    `${moveDesc} ทำดาเมจ **${dmg}**${modNote}${target.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
-  );
+  logs.push(`${moveDesc} ทำดาเมจ **${res.dmg}**${res.modNote}${res.ko}`);
   return logs;
 }
 
@@ -1181,7 +1294,7 @@ function buildSoloBattlePayload(run, logText = "") {
 
   const embed = new EmbedBuilder()
     .setTitle(
-      `🏰 หอคอยชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""} — เทิร์นที่ ${run.turn}`
+      `🏰 หอคอยชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""} — เทิร์นที่ ${run.turn}`
     )
     .setDescription(
       `${headerLog}` +
@@ -1271,10 +1384,10 @@ function buildPartyLobbyPayload(party) {
 
   const embed = new EmbedBuilder()
     .setTitle(
-      `👥 เปิดตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""} (${party.members.length}/${PARTY_MAX_PLAYERS} คน)`
+      `👥 เปิดตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""} (${party.members.length}/${PARTY_MAX_PLAYERS} คน)`
     )
     .setDescription(
-      `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}**)*\n` +
+      `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isNightmare ? "\n💀 **โหมดนรกชั้น 20+:** เลือด & ดาเมจ ×2 • สกิลบอส 4 ท่า + คลั่ง • รางวัลเงิน ×2 / EXP ×1.8!" : ""}\n` +
         `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**\n\n` +
         `⚔️ **สมาชิกในตี้:**\n${lines.join("\n")}\n\n` +
         "⏱️ *รอเพื่อนเข้าร่วมแล้วให้หัวตี้กด **🚀 บุกดันเจี้ยน!** (หมดอายุใน 2 นาที)*"
@@ -1325,7 +1438,7 @@ function buildPartyBattlePayload(party, logText = "") {
 
   const embed = new EmbedBuilder()
     .setTitle(
-      `👥 ตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""} — เทิร์นที่ ${party.turn}`
+      `👥 ตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""} — เทิร์นที่ ${party.turn}`
     )
     .setDescription(
       `${headerLog}` +
