@@ -471,8 +471,8 @@ function buildSkillPanelPayload() {
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("skill:shop")
-      .setLabel("เรียนรู้ / ซื้อตำราคาถา")
-      .setEmoji("🛒")
+      .setLabel("เรียนรู้คาถา")
+      .setEmoji("🎓")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("skill:equip_dungeon")
@@ -543,8 +543,8 @@ function buildMySpellbookView(userId, displayName, notice = "") {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("skill:shop")
-      .setLabel("ซื้อตำราคาถาเพิ่ม")
-      .setEmoji("🛒")
+      .setLabel("เรียนรู้คาถาเพิ่ม")
+      .setEmoji("🎓")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("skill:equip_dungeon")
@@ -614,7 +614,7 @@ function buildSkillShopView(userId, notice = "") {
 
   const header = notice ? `${notice}\n\n` : "";
   const embed = new EmbedBuilder()
-    .setTitle("🛒 ร้านตำราคาถาฮอกวอตส์ (20 ตำรา • เรียนถาวร!)")
+    .setTitle("🎓 ศูนย์เรียนรู้คาถาฮอกวอตส์ (20 คาถา • เรียนถาวร!)")
     .setDescription(
       `${header}⭐ เลเวลของคุณ: **Lv.${setup.level}** | 💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 เรียนแล้ว **${setup.learned.length}/${SKILL_ORDER.length}** สกิล`
     )
@@ -627,7 +627,7 @@ function buildSkillShopView(userId, notice = "") {
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("skill:buy_select")
-          .setPlaceholder("เลือกตำราคาถาที่ต้องการซื้อเรียนถาวร...")
+          .setPlaceholder("เลือกคาถาที่ต้องการลงทะเบียนเรียนรู้ถาวร...")
           .addOptions(buyOptions.slice(0, 25))
       )
     );
@@ -804,7 +804,7 @@ async function handleSkillInteraction(interaction) {
         await interaction.update(
           buildSkillShopView(
             userId,
-            `❌ เงินไม่พอซื้อตำรา **${skill.name}** *(ต้องการ **${fmt(skill.price)} G** มี **${fmt(ecoUser.galleons)} G**)*`
+            `❌ เงินไม่พอจ่ายค่าเรียน **${skill.name}** *(ต้องการ **${fmt(skill.price)} G** มี **${fmt(ecoUser.galleons)} G**)*`
           )
         );
         return true;
