@@ -24,7 +24,7 @@ const POTIONS_BANNER_NAME = "potions-banner.png";
 const BREW_COST = 150; // ค่าวัตถุดิบปรุงยา 1 รอบ (Galleons)
 const BREW_STAMINA = 10; // สเตมิน่าต่อการปรุงยา 1 รอบ
 const BREW_YIELD = 3; // ปรุงสำเร็จได้ยา 3 ขวด!
-const BREW_COOLDOWN_MS = 45 * 1000; // คูลดาวน์ 45 วินาทีต่อรอบ
+const BREW_COOLDOWN_MS = 5 * 60 * 1000; // คูลดาวน์ 5 นาทีต่อรอบ
 const STAGE_TIMEOUT_MS = 15 * 1000; // เวลาตัดสินใจ 15 วินาทีต่อด่าน
 const TOTAL_STAGES = 3;
 
@@ -442,7 +442,7 @@ function buildPotionsPanelPayload() {
         `สุ่มปรุงยาเหมือนในร้านค้าตรอกไดแอกอนผ่าน **มินิเกมคุมหม้อ 3 ด่าน** — **ปรุงสำเร็จรับทันที ×${BREW_YIELD} ขวด!!**\n\n` +
         `⚗️ **รายการยาที่สุ่มปรุงได้ (เหมือนในร้านค้าครบ 5 ชนิด):**\n` +
         `${potionLines}\n\n` +
-        `💰 **ค่าวัตถุดิบ:** \`${fmt(BREW_COST)} G\` + **⚡ ${BREW_STAMINA} สเตมิน่า** *(คูลดาวน์ ${Math.round(BREW_COOLDOWN_MS / 1000)} วิ)*\n` +
+        `💰 **ค่าวัตถุดิบ:** \`${fmt(BREW_COST)} G\` + **⚡ ${BREW_STAMINA} สเตมิน่า** *(คูลดาวน์ ${Math.round(BREW_COOLDOWN_MS / 60000)} นาที)*\n` +
         `🎯 **กติกามินิเกม (3 ด่าน • ด่านละ ${Math.round(STAGE_TIMEOUT_MS / 1000)} วิ):**\n` +
         `• ผ่าน **3/3 ด่าน:** การันตีสำเร็จ **100%** รับ **×${BREW_YIELD} ขวด!**\n` +
         `• ผ่าน **2/3 ด่าน:** โอกาสสำเร็จ **70%** รับ **×${BREW_YIELD} ขวด!**\n` +
@@ -693,7 +693,7 @@ async function finalizeBrewSession(session, interaction, { timedOut = false } = 
     )
     .setColor(color)
     .setFooter({
-      text: `คูลดาวน์รอบถัดไป ${Math.round(BREW_COOLDOWN_MS / 1000)} วินาที • เงินคงเหลือ ${fmt(ecoUser.galleons)} G`,
+      text: `คูลดาวน์รอบถัดไป ${Math.round(BREW_COOLDOWN_MS / 60000)} นาที • เงินคงเหลือ ${fmt(ecoUser.galleons)} G`,
     });
 
   const actionRow = new ActionRowBuilder().addComponents(
