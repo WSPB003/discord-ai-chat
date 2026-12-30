@@ -262,6 +262,36 @@ const CATEGORIES = {
       return `<@${r.uid}> — **${fmt(r.gemsFound)} ชิ้น**`;
     },
   },
+
+  hospital: {
+    key: "hospital",
+    emoji: "🏥",
+    name: "ขาประจำห้องพยาบาล",
+    short: "ขาประจำห้องพยาบาล",
+    color: 0xe84393,
+    getRows() {
+      const data = loadRpgStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          visits: Number(u.hospitalVisits) || 0,
+          paid: Number(u.hospitalPaid) || 0,
+        }))
+        .filter((r) => r.visits > 0)
+        .sort((a, b) => {
+          if (b.visits !== a.visits) return b.visits - a.visits;
+          return b.paid - a.paid;
+        });
+    },
+    formatRow(r) {
+      const paidNote = r.paid > 0 ? ` *(จ่ายค่ารักษาแล้ว ${fmt(r.paid)} G)*` : "";
+      return `โดนหามเข้า **${fmt(r.visits)} ครั้ง**${paidNote}`;
+    },
+    formatTop1(r) {
+      return `<@${r.uid}> — **เข้า ${fmt(r.visits)} ครั้ง**`;
+    },
+  },
 };
 
 const CATEGORY_ORDER = [
@@ -272,6 +302,7 @@ const CATEGORY_ORDER = [
   "heist",
   "work",
   "mine",
+  "hospital",
 ];
 
 function buildCategorySelectRow(selectedKey = null) {
@@ -332,7 +363,7 @@ function buildLeaderboardPanelPayload() {
     .setTitle("🏆 หอเกียรติยศฮอกวอตส์ | Hogwarts Hall of Fame Dashboard")
     .setDescription(
       "กระดานจัดอันดับสดของพ่อมดแม่มดทั่วเซิร์ฟเวอร์ — เลือกหมวดจากเมนูด้านล่างเพื่อดู **Top 10** หรือกด **`🔍 อันดับของฉัน`** เพื่อเช็กอันดับตัวเองครบทุกสาย!\n\n" +
-        "**👑 ทำเนียบแชมป์อันดับ 1 ประจำเซิร์ฟเวอร์ (7 สาย):**\n" +
+        "**👑 ทำเนียบแชมป์อันดับ 1 ประจำเซิร์ฟเวอร์ (8 สาย):**\n" +
         champLines.join("\n")
     )
     .addFields(
@@ -529,6 +560,12 @@ const CAT_ALIASES = {
   mining: "mine",
   เหมือง: "mine",
   ขุดแร่: "mine",
+  hospital: "hospital",
+  hosp: "hospital",
+  heal: "hospital",
+  พยาบาล: "hospital",
+  ห้องพยาบาล: "hospital",
+  เจ็บ: "hospital",
 };
 
 async function handleLeaderboardCommand(message) {

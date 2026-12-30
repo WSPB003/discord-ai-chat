@@ -230,6 +230,7 @@ async function sendToHospital(
     u.injurySeverity = tier.key;
     u.injuryReason = reason;
     u.healCost = finalHealCost;
+    u.hospitalVisits = (u.hospitalVisits || 0) + 1;
     u.visitedBy = {};
   }
   saveRpgStats(stats);
@@ -573,6 +574,7 @@ async function processHealPayment(interaction, payerId, targetId) {
   targetRpg.injuredUntil = 0;
   targetRpg.injurySeverity = null;
   targetRpg.healCost = 0;
+  targetRpg.hospitalPaid = (targetRpg.hospitalPaid || 0) + st.healCost;
   targetRpg.injuryReason = "";
   targetRpg.visitedBy = {};
   saveRpgStats(stats);
