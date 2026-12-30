@@ -14,6 +14,8 @@ Usage (run inside the Railway Console / Shell where bot.js is running):
   node cli.js rollbackgacha [--dry-run] [rate]   Reclaim ALL Gacha items/eggs/rare pets & refund (default 2500 G/pull)
   node cli.js gachaclose                         Lock/close Mystery Box system
   node cli.js gachaopen                          Unlock/open Mystery Box system
+  node cli.js petsclose                          Lock/close Magical Creatures Pet system
+  node cli.js petsopen                           Unlock/open Magical Creatures Pet system
 
 Examples:
   node cli.js add 534383658908385281 10000
@@ -33,6 +35,8 @@ const validActions = new Set([
   "rollbackgacha",
   "gachaclose",
   "gachaopen",
+  "petsclose",
+  "petsopen",
 ]);
 
 if (!action || !validActions.has(action)) {
@@ -41,7 +45,12 @@ if (!action || !validActions.has(action)) {
 }
 
 let reqPayload;
-if (action === "gachaclose" || action === "gachaopen") {
+if (
+  action === "gachaclose" ||
+  action === "gachaopen" ||
+  action === "petsclose" ||
+  action === "petsopen"
+) {
   reqPayload = { action };
 } else if (action === "rollbackgacha") {
   const dryRun = args.includes("--dry-run") || args.includes("--preview");
@@ -112,6 +121,12 @@ const req = http.request(
             data.locked
               ? "🔒 ปิดระบบกล่องสุ่มเวทมนตร์ชั่วคราวเรียบร้อยแล้ว!"
               : "🔓 เปิดระบบกล่องสุ่มเวทมนตร์ให้ผู้เล่นเปิดได้ตามปกติแล้ว!"
+          );
+        } else if (data.action === "petsclose" || data.action === "petsopen") {
+          console.log(
+            data.locked
+              ? "🔒 ปิดระบบสัตว์เลี้ยงวิเศษชั่วคราวเรียบร้อยแล้ว!"
+              : "🔓 เปิดระบบสัตว์เลี้ยงวิเศษให้ผู้เล่นใช้งานได้ตามปกติแล้ว!"
           );
         } else if (data.action === "rollbackgacha") {
           const modeLabel = data.dryRun ? "🔍 [DRY-RUN PREVIEW — ยังไม่ได้ลบจริง]" : "🧹 [ROLLBACK GACHA + คอกสัตว์ สำเร็จ!!]";

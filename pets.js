@@ -8,6 +8,7 @@ const {
   EmbedBuilder,
   MessageFlags,
   ModalBuilder,
+  PermissionFlagsBits,
   StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -20,6 +21,8 @@ const {
   loadPetStats,
   savePetStats,
   getPetUser,
+  loadPanels,
+  savePanels,
 } = require("./storage");
 const { SHOP_ITEMS } = require("./shop");
 const { restoreEnergy } = require("./stamina");
@@ -48,6 +51,30 @@ let onPetPublicEvent = null;
 function setOnPetPublicEvent(cb) {
   onPetPublicEvent = typeof cb === "function" ? cb : null;
 }
+
+function isPetsLocked() {
+  return Boolean(loadPanels()?._petsLocked);
+}
+
+function setPetsLocked(locked) {
+  const panels = loadPanels();
+  panels._petsLocked = Boolean(locked);
+  savePanels(panels);
+  return panels._petsLocked;
+}
+
+function isPetsAdmin(message) {
+  if (message.guild?.ownerId === message.author.id) return true;
+  if (message.member?.permissions?.has(PermissionFlagsBits.Administrator)) return true;
+  const extraAdmins = (process.env.ADMIN_USER_IDS || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return extraAdmins.includes(message.author.id);
+}
+
+const PETS_LOCKED_NOTICE =
+  "🔒 **ระบบสัตว์เลี้ยงวิเศษปิดปรับปรุงชั่วคราว!** รอแอดมินประกาศเปิดอีกครั้งเร็วๆ นี้นะเพื่อน";
 
 // ===== 11 สัตว์วิเศษ 3 ระดับ (4 ธรรมดาซื้อตรอกไดแอกอน • 4 หายากจากกล่องสุ่ม • 3 ตำนานจาก SSR/บอสดันเจี้ยน) =====
 const PET_SPECIES = {
@@ -384,7 +411,16 @@ function buildBannerAttachment(fileName) {
 
 function isPetCommand(content = "") {
   const cmd = content.trim().split(/\s+/)[0]?.toLowerCase();
-  return cmd === "!pet" || cmd === "!pets" || cmd === "!สัตว์" || cmd === "!สัตว์เลี้ยง";
+  return (
+    cmd === "!pet" ||
+    cmd === "!pets" ||
+    cmd === "!สัตว์" ||
+    cmd === "!สัตว์เลี้ยง" ||
+    cmd === "!ปิดสัตว์เลี้ยง" ||
+    cmd === "!เปิดสัตว์เลี้ยง" ||
+    cmd === "!ปิดสัตว์" ||
+    cmd === "!เปิดสัตว์"
+  );
 }
 
 // ===== แผงหลักห้อง #สัตว์เลี้ยง (PET_CHANNEL_ID) =====
@@ -875,6 +911,7 @@ function harvestAllBarnPets(userId) {
 
 // ===== 🐾 Hook ช่วยสู้ในดันเจี้ยน (เรียกจาก dungeon.js!) =====
 function getActiveCompanionPet(userId) {
+  if (isPetsLocked()) return null;
   const pStats = loadPetStats();
   const pUser = getPetUser(pStats, userId);
   syncAllUserPets(pUser);
@@ -1023,6 +1060,49 @@ function simulatePetArena(petA, ownerA, petB, ownerB) {
 }
 
 async function handlePetCommand(message) {
+  const parts = message.content.trim().toLowerCase().split(/\s+/);
+  const cmd = parts[0];
+  const sub = parts[1] || "";
+
+  if (
+    cmd === "!ปิดสัตว์เลี้ยง" ||
+    cmd === "!ปิดสัตว์" ||
+    ((cmd === "!pet" || cmd === "!pets" || cmd === "!สัตว์" || cmd === "!สัตว์เลี้ยง") &&
+      (sub === "close" || sub === "lock" || sub === "off" || sub === "ปิด"))
+  ) {
+    if (!isPetsAdmin(message)) {
+      await message.reply("❌ เฉพาะแอดมินเท่านั้นที่ปิด/เปิดระบบสัตว์เลี้ยงได้นะเพื่อน");
+      return;
+    }
+    setPetsLocked(true);
+    await message.reply(
+      "🔒 **ปิดระบบสัตว์เลี้ยงวิเศษชั่วคราวเรียบร้อยแล้ว!** *(ผู้เล่นจะเข้าคอก ซื้อสัตว์/อาหาร ขยายคอก ฟักไข่ หรือชนสัตว์ไม่ได้จนกว่าจะพิมพ์ `!เปิดสัตว์เลี้ยง` หรือ `!pet open`)*"
+    );
+    return;
+  }
+
+  if (
+    cmd === "!เปิดสัตว์เลี้ยง" ||
+    cmd === "!เปิดสัตว์" ||
+    ((cmd === "!pet" || cmd === "!pets" || cmd === "!สัตว์" || cmd === "!สัตว์เลี้ยง") &&
+      (sub === "open" || sub === "unlock" || sub === "on" || sub === "เปิด"))
+  ) {
+    if (!isPetsAdmin(message)) {
+      await message.reply("❌ เฉพาะแอดมินเท่านั้นที่ปิด/เปิดระบบสัตว์เลี้ยงได้นะเพื่อน");
+      return;
+    }
+    setPetsLocked(false);
+    await message.reply(
+      "🔓 **เปิดระบบสัตว์เลี้ยงวิเศษเรียบร้อยแล้ว!** ผู้เล่นสามารถใช้งานระบบสัตว์เลี้ยงได้ตามปกติเลย!"
+    );
+    return;
+  }
+
+  if (isPetsLocked()) {
+    await message.reply(PETS_LOCKED_NOTICE);
+    return;
+  }
+
   const displayName =
     message.member?.displayName ||
     message.author.displayName ||
@@ -1033,6 +1113,10 @@ async function handlePetCommand(message) {
 async function handlePetInteraction(interaction) {
   // ===== Modal Submit: ตั้งชื่อสัตว์ =====
   if (interaction.isModalSubmit() && interaction.customId.startsWith("pets:rename_modal:")) {
+    if (isPetsLocked()) {
+      await interaction.reply({ content: PETS_LOCKED_NOTICE, flags: MessageFlags.Ephemeral });
+      return true;
+    }
     const petId = interaction.customId.split(":")[2];
     const userId = interaction.user.id;
     const displayName =
@@ -1073,12 +1157,28 @@ async function handlePetInteraction(interaction) {
   }
   if (!interaction.customId.startsWith("pets:")) return false;
 
+  const isFromEphemeral = interaction.message?.flags?.has(MessageFlags.Ephemeral);
+
+  if (isPetsLocked()) {
+    if (isFromEphemeral) {
+      await interaction.update({
+        content: PETS_LOCKED_NOTICE,
+        embeds: [],
+        components: [],
+        files: [],
+        attachments: [],
+      });
+    } else {
+      await interaction.reply({ content: PETS_LOCKED_NOTICE, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
   const userId = interaction.user.id;
   const displayName =
     interaction.member?.displayName ||
     interaction.user.displayName ||
     interaction.user.username;
-  const isFromEphemeral = interaction.message?.flags?.has(MessageFlags.Ephemeral);
 
   const respond = async (payload) => {
     if (isFromEphemeral) {
@@ -1743,6 +1843,8 @@ module.exports = {
   getActiveCompanionPet,
   triggerCompanionSkillInDungeon,
   grantCompanionDungeonXp,
+  isPetsLocked,
+  setPetsLocked,
   isPetCommand,
   buildPetsPanelPayload,
   buildPetShopView,

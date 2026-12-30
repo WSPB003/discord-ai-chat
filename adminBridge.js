@@ -15,7 +15,7 @@ const {
 const { addMoney, removeMoney, setMoney } = require("./bank");
 const { LOOT_POOLS, setGachaLocked } = require("./gacha");
 const { SHOP_ITEMS } = require("./shop");
-const { PET_SPECIES, BARN_UPGRADE_COSTS } = require("./pets");
+const { PET_SPECIES, BARN_UPGRADE_COSTS, setPetsLocked } = require("./pets");
 
 const GACHA_ITEM_KEYS = new Set(Object.values(LOOT_POOLS).flat());
 const GACHA_WAND_KEYS = new Set(
@@ -180,14 +180,30 @@ function handleAdminAction(payload) {
 
   if (action === "gachaclose") {
     setGachaLocked(true);
+    flushAllCaches();
     console.log("[Admin CLI] LOCKED Gacha system");
     return { status: 200, body: { ok: true, action: "gachaclose", locked: true } };
   }
 
   if (action === "gachaopen") {
     setGachaLocked(false);
+    flushAllCaches();
     console.log("[Admin CLI] UNLOCKED Gacha system");
     return { status: 200, body: { ok: true, action: "gachaopen", locked: false } };
+  }
+
+  if (action === "petsclose") {
+    setPetsLocked(true);
+    flushAllCaches();
+    console.log("[Admin CLI] LOCKED Pets system");
+    return { status: 200, body: { ok: true, action: "petsclose", locked: true } };
+  }
+
+  if (action === "petsopen") {
+    setPetsLocked(false);
+    flushAllCaches();
+    console.log("[Admin CLI] UNLOCKED Pets system");
+    return { status: 200, body: { ok: true, action: "petsopen", locked: false } };
   }
 
   if (action === "rollbackgacha") {
