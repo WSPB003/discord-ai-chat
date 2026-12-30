@@ -6,28 +6,50 @@ const { BRIDGE_STATE_FILE } = require("./adminBridge");
 function printUsage() {
   console.log(`
 Usage (run inside the Railway Console / Shell where bot.js is running):
-  node cli.js add <userId> <amount>       Add wallet Galleons
-  node cli.js addbank <userId> <amount>   Add directly to Gringotts bank vault
-  node cli.js remove <userId> <amount>    Remove wallet Galleons
-  node cli.js set <userId> <amount>       Set exact wallet Galleons
-  node cli.js bal <userId>                Check user's wallet, bank & debt
+  node cli.js add <userId> <amount>              Add wallet Galleons
+  node cli.js addbank <userId> <amount>          Add directly to Gringotts bank vault
+  node cli.js remove <userId> <amount>           Remove wallet Galleons
+  node cli.js set <userId> <amount>              Set exact wallet Galleons
+  node cli.js bal <userId>                       Check user's wallet, bank & debt
+  node cli.js rollbackgacha [--dry-run] [rate]   Reclaim ALL Gacha items/eggs/rare pets & refund (default 2500 G/pull)
 
-Example:
+Examples:
   node cli.js add 534383658908385281 10000
+  node cli.js rollbackgacha --dry-run
+  node cli.js rollbackgacha 2500
 `);
 }
 
-const [, , action, userId, amountArg] = process.argv;
-const validActions = new Set(["add", "addbank", "remove", "set", "bal"]);
+const args = process.argv.slice(2);
+const action = (args[0] || "").toLowerCase();
+const validActions = new Set(["add", "addbank", "remove", "set", "bal", "rollbackgacha"]);
 
-if (!action || !validActions.has(action.toLowerCase()) || !userId) {
+if (!action || !validActions.has(action)) {
   printUsage();
   process.exit(1);
 }
 
-if (action.toLowerCase() !== "bal" && amountArg === undefined) {
-  printUsage();
-  process.exit(1);
+let reqPayload;
+if (action === "rollbackgacha") {
+  const dryRun = args.includes("--dry-run") || args.includes("--preview");
+  const numArg = args.slice(1).find((a) => /^\d+$/.test(a));
+  reqPayload = {
+    action: "rollbackgacha",
+    dryRun,
+    refundPerPull: numArg !== undefined ? Number(numArg) : 2500,
+  };
+} else {
+  const userId = args[1];
+  const amountArg = args[2];
+  if (!userId || (action !== "bal" && amountArg === undefined)) {
+    printUsage();
+    process.exit(1);
+  }
+  reqPayload = {
+    action,
+    userId: String(userId).trim(),
+    amount: amountArg !== undefined ? Number(amountArg) : undefined,
+  };
 }
 
 if (!fs.existsSync(BRIDGE_STATE_FILE)) {
@@ -46,11 +68,7 @@ try {
   process.exit(1);
 }
 
-const body = JSON.stringify({
-  action: action.toLowerCase(),
-  userId: String(userId).trim(),
-  amount: amountArg !== undefined ? Number(amountArg) : undefined,
-});
+const body = JSON.stringify(reqPayload);
 
 const req = http.request(
   {
@@ -76,7 +94,21 @@ const req = http.request(
           process.exit(1);
         }
         const fmt = (n) => Math.floor(Number(n) || 0).toLocaleString();
-        if (data.action === "bal") {
+        if (data.action === "rollbackgacha") {
+          const modeLabel = data.dryRun ? "🔍 [DRY-RUN PREVIEW — ยังไม่ได้ลบจริง]" : "🧹 [ROLLBACK GACHA สำเร็จ!!]";
+          console.log(
+            `${modeLabel}\n` +
+              `   ผู้เล่นที่ได้รับผลกระทบ: ${data.usersCount} คน\n` +
+              `   ไอเทมกล่องสุ่มที่ดึงคืน: ${data.totalItemsRemoved} ชิ้น\n` +
+              `   สัตว์หายาก/ตำนานที่ดึงคืน: ${data.totalPetsRemoved} ตัว\n` +
+              `   ยอดเงินคืนรวม (เรต ${fmt(data.refundPerPull)} G/ครั้ง): +${fmt(data.totalRefunded)} G`
+          );
+          for (const row of data.affected || []) {
+            console.log(
+              `   - User ${row.userId}: เปิด ${row.pulls} ครั้ง | คืน +${fmt(row.refund)} G (ยอดใหม่ ${fmt(row.newWallet)} G) | ของ: ${row.itemNames.join(", ") || "-"}${row.petsRemoved.length ? ` | สัตว์: ${row.petsRemoved.join(", ")}` : ""}`
+            );
+          }
+        } else if (data.action === "bal") {
           console.log(
             `💰 User ${data.userId}:\n` +
               `   Wallet: ${fmt(data.galleons)} G\n` +

@@ -7,9 +7,142 @@ const {
   loadEconomy,
   saveEconomy,
   getEconomyUser,
+  loadPetStats,
+  savePetStats,
+  getPetUser,
   flushAllCaches,
 } = require("./storage");
 const { addMoney, removeMoney, setMoney } = require("./bank");
+const { LOOT_POOLS } = require("./gacha");
+const { SHOP_ITEMS } = require("./shop");
+const { PET_SPECIES } = require("./pets");
+
+const GACHA_ITEM_KEYS = new Set(Object.values(LOOT_POOLS).flat());
+const GACHA_WAND_KEYS = new Set(
+  [...GACHA_ITEM_KEYS].filter((k) => SHOP_ITEMS[k]?.type === "wand")
+);
+
+function executeGachaRollback({ refundPerPull = 2500, dryRun = false } = {}) {
+  const rate = Math.max(0, Math.floor(Number(refundPerPull) || 0));
+  const eco = loadEconomy();
+  const petStats = loadPetStats();
+
+  const allUserIds = new Set([
+    ...Object.keys(eco || {}),
+    ...Object.keys(petStats || {}),
+  ]);
+
+  const affected = [];
+  let totalRefunded = 0;
+  let totalItemsRemoved = 0;
+  let totalPetsRemoved = 0;
+
+  for (const uid of allUserIds) {
+    const u = eco[uid];
+    const pUser = petStats[uid];
+    if (!u && !pUser) continue;
+
+    const pulls = Number(u?.gachaPulls) || 0;
+    const removedItems = [];
+    if (u?.inventory && typeof u.inventory === "object") {
+      for (const [k, qty] of Object.entries(u.inventory)) {
+        if (GACHA_ITEM_KEYS.has(k) && qty > 0) {
+          removedItems.push({ key: k, name: SHOP_ITEMS[k]?.name || k, qty });
+        }
+      }
+    }
+
+    const hadArmor = Boolean(u?.equippedArmor);
+    const hadGachaWand = Boolean(u?.equippedWand && GACHA_WAND_KEYS.has(u.equippedWand));
+    const hadBuffs = Boolean(u?.buffs && Object.keys(u.buffs).length > 0);
+
+    const removedPets = [];
+    if (pUser && Array.isArray(pUser.pets)) {
+      for (const pet of pUser.pets) {
+        const sp = PET_SPECIES[pet.species];
+        if (sp && sp.rarity !== "common") {
+          removedPets.push({ id: pet.id, species: pet.species, name: pet.customName || sp.name });
+        }
+      }
+    }
+
+    if (
+      pulls === 0 &&
+      removedItems.length === 0 &&
+      !hadArmor &&
+      !hadGachaWand &&
+      !hadBuffs &&
+      removedPets.length === 0
+    ) {
+      continue;
+    }
+
+    const refund = pulls * rate;
+    totalRefunded += refund;
+    const itemCount = removedItems.reduce((s, it) => s + it.qty, 0);
+    totalItemsRemoved += itemCount;
+    totalPetsRemoved += removedPets.length;
+
+    if (!dryRun) {
+      if (u) {
+        for (const it of removedItems) {
+          delete u.inventory[it.key];
+        }
+        if (hadArmor) u.equippedArmor = null;
+        if (hadGachaWand) u.equippedWand = null;
+        if (u.wandUpgrades && typeof u.wandUpgrades === "object") {
+          for (const wk of GACHA_WAND_KEYS) {
+            delete u.wandUpgrades[wk];
+          }
+        }
+        u.buffs = {};
+        u.gachaPity = 0;
+        u.gachaPulls = 0;
+        u.galleons = (Number(u.galleons) || 0) + refund;
+      }
+
+      if (pUser && Array.isArray(pUser.pets) && removedPets.length > 0) {
+        const rmIds = new Set(removedPets.map((p) => p.id));
+        pUser.pets = pUser.pets.filter((p) => !rmIds.has(p.id));
+        if (rmIds.has(pUser.activeCompanionId)) pUser.activeCompanionId = null;
+        if (rmIds.has(pUser.showcasePetId)) {
+          pUser.showcasePetId = pUser.pets[0]?.id || null;
+        }
+      }
+    }
+
+    affected.push({
+      userId: uid,
+      pulls,
+      refund,
+      itemsRemoved: itemCount,
+      itemNames: removedItems.map((it) => `${it.name}×${it.qty}`),
+      petsRemoved: removedPets.map((p) => p.name),
+      newWallet: u ? (dryRun ? (Number(u.galleons) || 0) + refund : u.galleons) : 0,
+    });
+  }
+
+  if (!dryRun) {
+    saveEconomy(eco);
+    savePetStats(petStats);
+    flushAllCaches();
+    console.log(
+      `[Admin CLI] ROLLBACK GACHA: ${affected.length} users, -${totalItemsRemoved} items, -${totalPetsRemoved} pets, +${totalRefunded} G refunded`
+    );
+  }
+
+  return {
+    ok: true,
+    action: "rollbackgacha",
+    dryRun,
+    refundPerPull: rate,
+    usersCount: affected.length,
+    totalItemsRemoved,
+    totalPetsRemoved,
+    totalRefunded,
+    affected,
+  };
+}
 
 const BRIDGE_STATE_FILE = path.join(DATA_DIR, ".admin-cli.json");
 let bridgeServer = null;
@@ -23,6 +156,15 @@ function safeEqual(a, b) {
 
 function handleAdminAction(payload) {
   const action = String(payload?.action || "").toLowerCase();
+
+  if (action === "rollbackgacha") {
+    const res = executeGachaRollback({
+      refundPerPull: payload?.refundPerPull ?? 2500,
+      dryRun: Boolean(payload?.dryRun),
+    });
+    return { status: 200, body: res };
+  }
+
   const userId = String(payload?.userId || "").trim();
   const amount = Math.floor(Number(payload?.amount));
 
