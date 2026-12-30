@@ -802,6 +802,10 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
   let upgradeDetails = "";
   let canUpgrade = false;
 
+  const stone100Qty = ecoUser.inventory?.upgrade_stone_100 || 0;
+  const hasStone100 = Boolean(ecoUser.buffs?.upgradeStone100);
+  let canUpgrade100 = false;
+
   if (!nextCfg) {
     upgradeDetails =
       `🏆 **ไม้นี้ตีบวกเต็มระดับสูงสุด (+${MAX_WAND_UPGRADE} MAX) แล้ว!**\n` +
@@ -813,17 +817,17 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
   } else {
     const enoughGold = ecoUser.galleons >= nextCfg.goldCost;
     const enoughGems = hasEnoughGems(ecoUser.gems, nextCfg.gems);
-    canUpgrade = enoughGold && enoughGems;
+    canUpgrade = hasStone100 ? enoughGold : enoughGold && enoughGems;
+    canUpgrade100 = stone100Qty > 0 && enoughGold;
 
     const nextTotalDmg = info.baseDmg + nextCfg.bonusDmg;
     const stNote =
       nextCfg.bonusStamina > 0 ? ` + **แรงเริ่ม +${nextCfg.bonusStamina}**` : "";
 
-    const hasStone100 = Boolean(ecoUser.buffs?.upgradeStone100);
     const fw = nextCfg.failWeights;
     const riskNote =
       hasStone100
-        ? "🔮 **บัฟหินตีบวกติด 100% พร้อมทำงาน! การันตีติดแน่นอนไม่แตก!**"
+        ? "💎 **บัฟอัญมณีตีบวกติด 100% พร้อมทำงาน! การันตีติดแน่นอน ไม่ต้องใช้แร่เหมือง!**"
         : nextCfg.chance >= 1
           ? "การันตีติด 100%!"
           : `⚠️ ถ้าพลาดสุ่ม: 🛡️ คงเดิม **${fw.stay}%** • 📉 ลด -1 **${fw.drop}%** • 💥 แตกกลับ \`+0\` **${fw.reset}%** *(ไม้ไม่หาย!)*`;
@@ -831,9 +835,10 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
       `🔮 **ตีบวกขึ้นระดับ \`+${nextLvl}\`** *(โอกาสสำเร็จ **${hasStone100 ? 100 : Math.round(nextCfg.chance * 100)}%**)*\n` +
       `${riskNote}\n` +
       `📈 พลังที่จะได้: ดาเมจ **+${info.totalDmg} ➜ +${nextTotalDmg}**${stNote}\n\n` +
-      `📦 **วัตถุดิบที่ต้องใช้:**\n` +
+      `📦 **วัตถุดิบที่ต้องใช้ (ตีบวกปกติ):**\n` +
       `${formatGemRequirements(nextCfg.gems, ecoUser.gems)}\n` +
-      `${enoughGold ? "✅" : "❌"} 💰 ค่าช่างตีบวก: **${fmt(nextCfg.goldCost)} G** *(มี ${fmt(ecoUser.galleons)} G)*`;
+      `${enoughGold ? "✅" : "❌"} 💰 ค่าช่างตีบวก: **${fmt(nextCfg.goldCost)} G** *(มี ${fmt(ecoUser.galleons)} G)*\n` +
+      `${stone100Qty > 0 || hasStone100 ? "✅" : "ℹ️"} 💎 **อัญมณีตีบวกติด 100%:** มี **×${stone100Qty}** เม็ด *(กดปุ่มเขียวด้านล่างเพื่อตีบวกติด 100% ทันทีโดยไม่ต้องใช้แร่เหมือง!)*`;
   }
 
   const embed = new EmbedBuilder()
@@ -860,14 +865,14 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
           .setCustomId("mine:upgrade_select")
           .setPlaceholder("เลือกไม้กายสิทธิ์ที่จะตีบวก...")
           .addOptions(
-            ownedWands.map((w) => {
+            ownedWands.slice(0, 25).map((w) => {
               const wInfo = getWandEffectiveInfo(
                 ecoUser,
                 w.key === TRAINING_WAND_KEY ? null : w.key
               );
               return {
-                label: `${wInfo.displayName}${w.equipped ? " (กำลังถือ)" : ""}`,
-                description: `ดาเมจรวม +${wInfo.totalDmg}${wInfo.upgradeLevel >= MAX_WAND_UPGRADE ? " • MAX" : ` • ตีบวกได้อีกถึง +${MAX_WAND_UPGRADE}`}`,
+                label: `${wInfo.displayName}${w.equipped ? " (กำลังถือ)" : ""}`.slice(0, 100),
+                description: `ดาเมจรวม +${wInfo.totalDmg}${wInfo.upgradeLevel >= MAX_WAND_UPGRADE ? " • MAX" : ` • ตีบวกได้อีกถึง +${MAX_WAND_UPGRADE}`}`.slice(0, 100),
                 value: w.key,
                 default: w.key === targetKey,
                 emoji: "🪄",
@@ -878,25 +883,38 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
     );
   }
 
-  components.push(
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`mine:do_upgrade:${targetKey}`)
-        .setLabel(
-          nextCfg
-            ? `ตีบวกขึ้น +${nextLvl} (${Math.round(nextCfg.chance * 100)}%)`
-            : "ตีบวกเต็ม MAX แล้ว"
-        )
-        .setEmoji("✨")
-        .setStyle(ButtonStyle.Danger)
-        .setDisabled(!canUpgrade),
-      new ButtonBuilder()
-        .setCustomId("mine:bag")
-        .setLabel("กระเป๋าอัญมณี")
-        .setEmoji("💎")
-        .setStyle(ButtonStyle.Secondary)
-    )
+  const actionRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`mine:do_upgrade:${targetKey}`)
+      .setLabel(
+        nextCfg
+          ? `ตีบวกขึ้น +${nextLvl} (${hasStone100 ? 100 : Math.round(nextCfg.chance * 100)}%)`
+          : "ตีบวกเต็ม MAX แล้ว"
+      )
+      .setEmoji(hasStone100 ? "💎" : "✨")
+      .setStyle(hasStone100 ? ButtonStyle.Success : ButtonStyle.Danger)
+      .setDisabled(!canUpgrade)
   );
+
+  if (nextCfg && !hasStone100) {
+    actionRow.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`mine:do_upgrade_100:${targetKey}`)
+        .setLabel(`ใช้ 💎 ตีบวก 100% [×${stone100Qty}]`)
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(!canUpgrade100)
+    );
+  }
+
+  actionRow.addComponents(
+    new ButtonBuilder()
+      .setCustomId("mine:bag")
+      .setLabel("กระเป๋าอัญมณี")
+      .setEmoji("💎")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  components.push(actionRow);
 
   return { embeds: [embed], components };
 }
@@ -1223,9 +1241,10 @@ async function handleMineInteraction(interaction) {
     return true;
   }
 
-  // ===== กดตีบวกไม้กายสิทธิ์ =====
-  if (action === "do_upgrade") {
+  // ===== กดตีบวกไม้กายสิทธิ์ (ปกติ หรือ ใช้ 💎 อัญมณีตีบวกติด 100% โดยตรง!) =====
+  if (action === "do_upgrade" || action === "do_upgrade_100") {
     const targetKey = parts[2];
+    const directStone100 = action === "do_upgrade_100";
     const eco = loadEconomy();
     const ecoUser = getEconomyUser(eco, userId);
     const ownedWands = getUserOwnedWands(ecoUser);
@@ -1252,7 +1271,21 @@ async function handleMineInteraction(interaction) {
       return true;
     }
 
-    if (ecoUser.galleons < cfg.goldCost || !hasEnoughGems(ecoUser.gems, cfg.gems)) {
+    const hasBuff100 = Boolean(ecoUser.buffs?.upgradeStone100);
+    const using100 = directStone100 || hasBuff100;
+
+    if (directStone100 && !hasBuff100 && !(ecoUser.inventory?.upgrade_stone_100 > 0)) {
+      await interaction.update(
+        buildUpgradeWandView(
+          userId,
+          targetKey,
+          "❌ ไม่มี **💎 อัญมณีตีบวกติด 100%** ในคลังเลยเพื่อน! *(เปิดหาได้จาก 🎁 กล่องสุ่มทั้ง 3 ระดับ)*"
+        )
+      );
+      return true;
+    }
+
+    if (ecoUser.galleons < cfg.goldCost || (!using100 && !hasEnoughGems(ecoUser.gems, cfg.gems))) {
       await interaction.update(
         buildUpgradeWandView(
           userId,
@@ -1263,20 +1296,26 @@ async function handleMineInteraction(interaction) {
       return true;
     }
 
-    // หักวัตถุดิบและค่าช่าง
+    // หักค่าช่าง + วัตถุดิบ (ถ้าใช้อัญมณี 100% ไม่ต้องเสียแร่เหมือง!)
     ecoUser.galleons -= cfg.goldCost;
-    for (const [gKey, need] of Object.entries(cfg.gems)) {
-      ecoUser.gems[gKey] = Math.max(0, (ecoUser.gems[gKey] || 0) - need);
+    if (hasBuff100) {
+      delete ecoUser.buffs.upgradeStone100;
+    } else if (directStone100) {
+      ecoUser.inventory.upgrade_stone_100 -= 1;
+      if (ecoUser.inventory.upgrade_stone_100 <= 0) {
+        delete ecoUser.inventory.upgrade_stone_100;
+      }
+    } else {
+      for (const [gKey, need] of Object.entries(cfg.gems)) {
+        ecoUser.gems[gKey] = Math.max(0, (ecoUser.gems[gKey] || 0) - need);
+      }
     }
 
     const mStats = loadMiningStats();
     const mUser = getMiningUser(mStats, userId);
     mUser.upgradesAttempted += 1;
 
-    const usedStone100 = Boolean(ecoUser.buffs?.upgradeStone100);
-    if (usedStone100) {
-      delete ecoUser.buffs.upgradeStone100;
-    }
+    const usedStone100 = using100;
 
     const succeeded = usedStone100 || Math.random() <= cfg.chance;
     let failOutcome = null; // "stay" | "drop" | "reset"
@@ -1306,7 +1345,8 @@ async function handleMineInteraction(interaction) {
     let notice = "";
     if (succeeded) {
       const maxBadge = nextLvl >= MAX_WAND_UPGRADE ? " 👑 **MAX!!**" : "";
-      notice = `🎉 **ตีบวกสำเร็จ!!** **${updatedInfo.displayName}**${maxBadge} เปล่งประกายพลังเวท! *(ดาเมจรวม **+${updatedInfo.totalDmg}**${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม **+${updatedInfo.bonusStamina}**` : ""})*`;
+      const stoneBadge = usedStone100 ? " *(ใช้ 💎 อัญมณีตีบวกติด 100%!)*" : "";
+      notice = `🎉 **ตีบวกสำเร็จ!!** **${updatedInfo.displayName}**${maxBadge}${stoneBadge} เปล่งประกายพลังเวท! *(ดาเมจรวม **+${updatedInfo.totalDmg}**${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม **+${updatedInfo.bonusStamina}**` : ""})*`;
     } else if (failOutcome === "stay") {
       notice = `🛡️ **ตีบวกขึ้น +${nextLvl} พลาด — แต่รอดหวุดหวิด!** อัญมณีสลายไป แต่ **${updatedInfo.displayName}** **ยังคงอยู่ที่ระดับ \`+${curLvl}\` เหมือนเดิม!**`;
     } else if (failOutcome === "drop") {
