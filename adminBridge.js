@@ -18,7 +18,14 @@ const {
 const { addMoney, removeMoney, setMoney } = require("./bank");
 const { LOOT_POOLS, setGachaLocked } = require("./gacha");
 const { SHOP_ITEMS } = require("./shop");
-const { PET_SPECIES, BARN_UPGRADE_COSTS, setPetsLocked } = require("./pets");
+const {
+  PET_SPECIES,
+  BARN_UPGRADE_COSTS,
+  getPetDisplayName,
+  getPetPower,
+  syncAllUserPets,
+  setPetsLocked,
+} = require("./pets");
 
 const GACHA_ITEM_KEYS = new Set(Object.values(LOOT_POOLS).flat());
 const GACHA_WAND_KEYS = new Set(
@@ -207,6 +214,61 @@ function handleAdminAction(payload) {
     flushAllCaches();
     console.log("[Admin CLI] UNLOCKED Pets system");
     return { status: 200, body: { ok: true, action: "petsopen", locked: false } };
+  }
+
+  if (action === "pets") {
+    const petStats = loadPetStats();
+    const targetId = String(payload?.userId || "").trim();
+
+    const formatUserPets = (uid, pUser) => {
+      syncAllUserPets(pUser);
+      const pets = (pUser.pets || []).map((p) => {
+        const sp = PET_SPECIES[p.species];
+        const mode = p.dead
+          ? "dead"
+          : pUser.activeCompanionId === p.id
+            ? "companion"
+            : "barn";
+        return {
+          id: p.id,
+          name: getPetDisplayName(p),
+          species: sp?.name || p.species,
+          rarity: sp?.rarityLabel || sp?.rarity || "common",
+          level: p.level || 1,
+          power: getPetPower(p),
+          hunger: Math.round(p.hunger ?? 100),
+          mode,
+        };
+      });
+      return {
+        userId: uid,
+        barnSlots: pUser.barnSlots || 3,
+        count: pets.length,
+        pets,
+      };
+    };
+
+    if (targetId) {
+      if (!/^\d{15,22}$/.test(targetId)) {
+        return { status: 400, body: { ok: false, error: "Invalid Discord userId (must be 15-22 digits)" } };
+      }
+      const pUser = getPetUser(petStats, targetId);
+      return {
+        status: 200,
+        body: { ok: true, action: "pets", single: true, users: [formatUserPets(targetId, pUser)] },
+      };
+    }
+
+    const users = [];
+    for (const [uid, pUser] of Object.entries(petStats || {})) {
+      if (!pUser || typeof pUser !== "object") continue;
+      if ((pUser.pets?.length || 0) === 0 && (pUser.barnSlots || 3) <= 3) continue;
+      users.push(formatUserPets(uid, pUser));
+    }
+    return {
+      status: 200,
+      body: { ok: true, action: "pets", single: false, users },
+    };
   }
 
   if (action === "rollbackgacha") {

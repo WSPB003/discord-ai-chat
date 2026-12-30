@@ -16,6 +16,7 @@ Usage (run inside the Railway Console / Shell where bot.js is running):
   node cli.js setlv <userId> <level>             Set adventurer level (1-999)
   node cli.js addlv <userId> <amount>            Add adventurer levels
   node cli.js setfloor <userId> <1-30>           Unlock dungeon floor (1-30)
+  node cli.js pets [userId]                      Inspect all pets (or a specific user's pets)
   node cli.js rollbackgacha [--dry-run] [rate]   Reclaim ALL Gacha items/eggs/rare pets & refund (default 2500 G/pull)
   node cli.js gachaclose                         Lock/close Mystery Box system
   node cli.js gachaopen                          Unlock/open Mystery Box system
@@ -42,6 +43,7 @@ const validActions = new Set([
   "setlv",
   "addlv",
   "setfloor",
+  "pets",
   "rollbackgacha",
   "gachaclose",
   "gachaopen",
@@ -62,6 +64,11 @@ if (
   action === "petsopen"
 ) {
   reqPayload = { action };
+} else if (action === "pets") {
+  reqPayload = {
+    action: "pets",
+    userId: args[1] ? String(args[1]).trim() : "",
+  };
 } else if (action === "rollbackgacha") {
   const dryRun = args.includes("--dry-run") || args.includes("--preview");
   const numArg = args.slice(1).find((a) => /^\d+$/.test(a));
@@ -144,6 +151,27 @@ const req = http.request(
               ? "🔒 ปิดระบบสัตว์เลี้ยงวิเศษชั่วคราวเรียบร้อยแล้ว!"
               : "🔓 เปิดระบบสัตว์เลี้ยงวิเศษให้ผู้เล่นใช้งานได้ตามปกติแล้ว!"
           );
+        } else if (data.action === "pets") {
+          const list = data.users || [];
+          if (list.length === 0) {
+            console.log("🐾 ยังไม่มีผู้เล่นคนไหนมีสัตว์เลี้ยงในคอกเลย");
+          } else {
+            const totalPets = list.reduce((s, u) => s + (u.count || 0), 0);
+            console.log(`🐾 รายการสัตว์เลี้ยง (${list.length} คน • รวม ${totalPets} ตัว):`);
+            for (const u of list) {
+              console.log(`   - User ${u.userId} (คอก ${u.count}/${u.barnSlots} ช่อง):`);
+              if (!u.pets.length) {
+                console.log("       (ยังไม่มีสัตว์ในคอก)");
+              }
+              for (const p of u.pets) {
+                const modeTag =
+                  p.mode === "dead" ? "💀ตาย" : p.mode === "companion" ? "🐾พาออกศึก" : "🏡อยู่คอก";
+                console.log(
+                  `       • ${p.name} [${p.rarity}] Lv.${p.level} | พลัง ${p.power} | อิ่ม ${p.hunger}% | ${modeTag}`
+                );
+              }
+            }
+          }
         } else if (data.action === "rollbackgacha") {
           const modeLabel = data.dryRun ? "🔍 [DRY-RUN PREVIEW — ยังไม่ได้ลบจริง]" : "🧹 [ROLLBACK GACHA + คอกสัตว์ สำเร็จ!!]";
           console.log(
