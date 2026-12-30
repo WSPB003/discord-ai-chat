@@ -411,7 +411,7 @@ function buildDungeonPanelPayload() {
         "• 🐍 **ชั้น 11–15:** ห้องแห่งความลับ *(บอส: 🐍 บาซิลิสก์)* | 👻 **ชั้น 16–20:** อัซคาบันร้าง *(บอส: 👻 ผู้คุมวิญญาณ)*\n" +
         "• 🐉 **ชั้น 21–25:** รังมังกร *(บอส: 🐉 มังกรฮังการี)* | 💀 **ชั้น 26–30:** วิหารศาสตร์มืด *(บอส: 💀 โวลเดอมอร์)*\n\n" +
         "⚡ **ใช้สเตมิน่า:** ชั้น 1–10 (`15 ⚡`) • ชั้น 11–20 (`20 ⚡`) • ชั้น 21–30 (`25 ⚡`)\n" +
-        "💀 **โหมดนรก (ตั้งแต่ชั้น 20 ขึ้นไป):** เลือด & ดาเมจมอนสเตอร์/บอส **ยากขึ้น ×2 เท่าตัว** + ปลดล็อก **สกิลตีหมู่ AoE 4 ท่า** *(พายุศาสตร์มืด / คลื่นเพลิงนรกเจาะเกราะ / ดูดวิญญาณหมู่ / คลื่นเยือกแข็งสูบ MP)* + โหมดคลั่ง (<50% HP) — แลกกับ **เงินรางวัล ×2 • EXP ×1.8 • อัญมณี & ม้วนคาถาดรอปจัดเต็ม!**\n" +
+        "💀 **โหมดนรก (ตั้งแต่ชั้น 20 ขึ้นไป):** เลือด & ดาเมจมอนสเตอร์/บอส **ยากขึ้น ×2 เท่าตัว** + ปลดล็อก **สกิลตีหมู่ AoE 4 ท่า + บอสฮีลฟื้นเลือดได้ + โหมดคลั่ง (<50% HP)** — แลกกับ **เงินรางวัล ×2 • EXP ×1.8 • อัญมณี & ม้วนคาถาดรอปจัดเต็ม!**\n" +
         "⭐ **อัปเลเวล:** ทุก 1 เลเวลได้ **+10 Max HP** & **+2 ดาเมจ** + ฟื้นสเตมิน่าเต็ม 100% ทันที! *(ใช้พลังไม้ตีบวก + น้ำยา/ม้วนคาถาได้จริง!)*"
     )
     .setColor(0x8e44ad);
@@ -1152,7 +1152,29 @@ function applyBossTurn(battle, targets) {
       "aoe_frostwave",
       "signature",
     ];
+    // โหมดนรกชั้น 20+: ถ้าเลือดบอสลดต่ำกว่า 85% มีโอกาสใช้สกิลฮีลฟื้นเลือดตัวเอง (สูงสุด 3 ครั้ง/รอบ)
+    if (
+      battle.bossHp < Math.floor(battle.bossMaxHp * 0.85) &&
+      (battle.bossHealCount || 0) < 3
+    ) {
+      skillPool.push("boss_heal");
+    }
     const picked = skillPool[randInt(0, skillPool.length - 1)];
+
+    // 0) ฟื้นฟูศาสตร์มืด (บอสฮีลเลือดตัวเอง +14% Max HP + ล้างดีบัฟลด 1 เทิร์น!)
+    if (picked === "boss_heal") {
+      battle.bossHealCount = (battle.bossHealCount || 0) + 1;
+      const healAmt = Math.max(80, Math.round(battle.bossMaxHp * 0.14));
+      const actualHeal = Math.min(battle.bossMaxHp - battle.bossHp, healAmt);
+      battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healAmt);
+      if (battle.bossBurn > 0) battle.bossBurn -= 1;
+      if (battle.bossBleed > 0) battle.bossBleed -= 1;
+      if (battle.bossPoison > 0) battle.bossPoison -= 1;
+      logs.push(
+        `💚 **${battle.spec.enemyName}** ร่าย **ฟื้นฟูศาสตร์มืด!** เพิ่มเลือดตัวเอง **+${fmt(actualHeal)} HP** *(และลดดีบัฟเผา/พิษลง 1 เทิร์น!)*`
+      );
+      return logs;
+    }
 
     // 1) พายุศาสตร์มืด (AoE กวาดทั้งตี้ + สูบ MP ทุกคน)
     if (picked === "aoe_storm") {
@@ -1261,6 +1283,25 @@ function applyBossTurn(battle, targets) {
     });
     logs.push(
       `💢 **${battle.spec.enemyName}** ปลดปล่อยท่าไม้ตาย **${battle.spec.bossSkill}** ใส่ **${target.name}** ทำดาเมจ **${res.dmg}**${res.modNote}${res.ko}`
+    );
+    return logs;
+  }
+
+  // บอสใหญ่ชั้น 5, 10, 15: เมื่อเลือดต่ำกว่า 60% ในรอบสกิล มีโอกาส 35% ฮีลฟื้นเลือด +12% Max HP (สูงสุด 2 ครั้ง/รอบ)
+  if (
+    !isNightmare &&
+    battle.spec.isBoss &&
+    isSpecial &&
+    battle.bossHp < Math.floor(battle.bossMaxHp * 0.6) &&
+    (battle.bossHealCount || 0) < 2 &&
+    Math.random() < 0.35
+  ) {
+    battle.bossHealCount = (battle.bossHealCount || 0) + 1;
+    const healAmt = Math.max(50, Math.round(battle.bossMaxHp * 0.12));
+    const actualHeal = Math.min(battle.bossMaxHp - battle.bossHp, healAmt);
+    battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healAmt);
+    logs.push(
+      `💚 **${battle.spec.enemyName}** เร่งพลังบอสฟื้นฟูบาดแผล เพิ่มเลือดตัวเอง **+${fmt(actualHeal)} HP**!`
     );
     return logs;
   }
