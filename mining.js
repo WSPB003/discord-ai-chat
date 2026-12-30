@@ -18,6 +18,7 @@ const {
   getMiningUser,
 } = require("./storage");
 const { SHOP_ITEMS } = require("./shop");
+const { consumeEnergy, buildLowEnergyReply } = require("./stamina");
 
 const MINE_COOLDOWN_MS = 10 * 1000; // คูลดาวน์ขุดแร่ 10 วินาที
 const TRAINING_WAND_KEY = "wand_training";
@@ -98,7 +99,7 @@ const GEMS = {
 
 const GEM_ORDER = ["quartz", "emerald", "sapphire", "amethyst", "ruby"];
 
-// ===== ที่ขุดแร่ (Pickaxes — ต้องซื้อก่อนถึงจะขุดแร่ได้!) =====
+// ===== ที่ขุดแร่ (Pickaxes — ต้องซื้อก่อนถึงจะขุดแร่ได้! ยิ่งอัปสูงยิ่งประหยัดสเตมิน่า) =====
 const PICKAXES = {
   wood: {
     key: "wood",
@@ -106,10 +107,11 @@ const PICKAXES = {
     emoji: "🪵",
     name: "อีเต้อไม้เวทมนตร์",
     price: 200,
+    staminaCost: 8,
     minDrops: 1,
     maxDrops: 2,
     rareBoost: 1.0,
-    desc: "ขุดได้ 1–2 ชิ้น/รอบ • ระดับเริ่มต้นสำหรับเข้าเหมือง",
+    desc: "ขุดได้ 1–2 ชิ้น/รอบ • ใช้ ⚡8/ครั้ง • ระดับเริ่มต้นสำหรับเข้าเหมือง",
   },
   iron: {
     key: "iron",
@@ -117,10 +119,11 @@ const PICKAXES = {
     emoji: "⛏️",
     name: "อีเต้อเหล็กกล้า",
     price: 600,
+    staminaCost: 6,
     minDrops: 2,
     maxDrops: 2,
     rareBoost: 1.2,
-    desc: "ขุดได้ 2 ชิ้น/รอบ • เพิ่มโอกาสแร่หายาก +20%",
+    desc: "ขุดได้ 2 ชิ้น/รอบ • ใช้ ⚡6/ครั้ง • เพิ่มโอกาสแร่หายาก +20%",
   },
   silver: {
     key: "silver",
@@ -128,10 +131,11 @@ const PICKAXES = {
     emoji: "🥈",
     name: "อีเต้อเงินเวทมนตร์",
     price: 1500,
+    staminaCost: 4,
     minDrops: 2,
     maxDrops: 3,
     rareBoost: 1.45,
-    desc: "ขุดได้ 2–3 ชิ้น/รอบ • เพิ่มโอกาสแร่หายาก +45%",
+    desc: "ขุดได้ 2–3 ชิ้น/รอบ • ใช้ ⚡4/ครั้ง • เพิ่มโอกาสแร่หายาก +45%",
   },
   goblin: {
     key: "goblin",
@@ -139,10 +143,11 @@ const PICKAXES = {
     emoji: "👑",
     name: "อีเต้อก็อบลินกริงกอตส์",
     price: 3500,
+    staminaCost: 2,
     minDrops: 3,
     maxDrops: 3,
     rareBoost: 1.85,
-    desc: "ขุดได้ 3 ชิ้น/รอบ • เพิ่มโอกาสแร่หายาก +85%",
+    desc: "ขุดได้ 3 ชิ้น/รอบ • ใช้ ⚡2/ครั้ง (ประหยัดสุด!) • เพิ่มโอกาสแร่หายาก +85%",
   },
 };
 
@@ -352,8 +357,9 @@ function buildMinePanelPayload() {
     .setDescription(
       `ขุดหาอัญมณีเวทมนตร์เพื่อนำไป **💰 ขายแลกเหรียญ Galleons** หรือเอาไปตีบวกไม้กายสิทธิ์ที่${upgradeWhere}!\n\n` +
         `⚠️ **เงื่อนไขเข้าเหมือง:** ต้องซื้อ **ที่ขุดแร่ (อีเต้อ)** ก่อนเริ่มขุด *(เริ่มต้น \`200 G\` ซื้อได้ที่${upgradeWhere})*\n` +
-        "• 🪨 ควอตซ์ (`25 G`) • 🟢 มรกต (`60 G`) • 🔵 ไพลิน (`140 G`) • 🟣 อเมทิสต์ (`320 G`) • 🔴 ทับทิม (`800 G`)\n\n" +
-        "⏱️ *คูลดาวน์ขุดแร่ **10 วินาที/รอบ** • อีเต้อยิ่งดี ยิ่งขุดได้เยอะและมีโอกาสเจอแร่ตำนานสูงขึ้น!*"
+        "• 🪨 ควอตซ์ (`25 G`) • 🟢 มรกต (`60 G`) • 🔵 ไพลิน (`140 G`) • 🟣 อเมทิสต์ (`320 G`) • 🔴 ทับทิม (`800 G`)\n" +
+        "⚡ **สเตมิน่าขุดแร่ตามระดับอีเต้อ:** 🪵 ไม้ (`⚡8`) → ⛏️ เหล็ก (`⚡6`) → 🥈 เงิน (`⚡4`) → 👑 ก็อบลิน (`⚡2`)\n\n" +
+        "⏱️ *คูลดาวน์ขุดแร่ **10 วินาที/รอบ** • อีเต้อยิ่งดี ยิ่งประหยัดสเตมิน่า ขุดได้เยอะ และเจอแร่ตำนานบ่อยขึ้น!*"
     )
     .setColor(0x1abc9c);
 
@@ -429,8 +435,8 @@ function buildUpgradeShopPanelPayload() {
         "• `+3` (70%): 🔵 ไพลิน×3 + `400 G` ➜ ดาเมจ **+6**\n" +
         "• `+4` (50%): 🟣 อเมทิสต์×2 + 🔵 ไพลิน×2 + `700 G` ➜ ดาเมจ **+9**\n" +
         "• `+5` (35% MAX): 🔴 ทับทิม×2 + 🟣 อเมทิสต์×2 + `1,200 G` ➜ ดาเมจ **+12** + แรงเริ่ม **+5**\n\n" +
-        "**🛠️ ซื้อ & อัปเกรดที่ขุดแร่ (4 ระดับ):**\n" +
-        "• 🪵 ไม้ (`200 G`) → ⛏️ เหล็ก (`600 G`) → 🥈 เงิน (`1,500 G`) → 👑 ก็อบลิน (`3,500 G`)"
+        "**🛠️ ซื้อ & อัปเกรดที่ขุดแร่ (4 ระดับ — ยิ่งสูงยิ่งประหยัดสเตมิน่า!):**\n" +
+        "• 🪵 ไม้ (`200 G` • `⚡8`) → ⛏️ เหล็ก (`600 G` • `⚡6`) → 🥈 เงิน (`1,500 G` • `⚡4`) → 👑 ก็อบลิน (`3,500 G` • `⚡2`)"
     )
     .setColor(0x9b59b6);
 
@@ -996,6 +1002,13 @@ async function handleMineInteraction(interaction) {
       return true;
     }
 
+    // เช็กและหักสเตมิน่าตามระดับที่ขุดแร่ (ไม้ 8 / เหล็ก 6 / เงิน 4 / ก็อบลิน 2)
+    const energyRes = consumeEnergy(userId, currentPick.staminaCost);
+    if (!energyRes.ok) {
+      await interaction.reply(buildLowEnergyReply(energyRes));
+      return true;
+    }
+
     const dropCount = randInt(currentPick.minDrops, currentPick.maxDrops);
     const foundMap = {};
     const foundRare = [];
@@ -1036,6 +1049,7 @@ async function handleMineInteraction(interaction) {
         `คุณเหวี่ยงอีเต้อลงไปในเหมืองคริสตัลต้องห้ามและขุดได้:\n\n` +
           `${foundLines.join("\n")}\n\n` +
           `💵 มูลค่ารวมรอบนี้: **~${fmt(estVal)} G** *(เก็บเข้ากระเป๋าอัญมณีแล้ว!)*\n` +
+          `⚡ สเตมิน่าคงเหลือ: **${energyRes.stamina}/${energyRes.maxStamina}** ${energyRes.bar} *(ใช้ไป -${currentPick.staminaCost} ⚡)*\n` +
           `⏱️ คูลดาวน์ขุดรอบถัดไป: **10 วินาที**`
       )
       .setColor(foundRare.length > 0 ? 0xe74c3c : 0x2ecc71);
