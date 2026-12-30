@@ -25,9 +25,86 @@ const LB_BANNER_NAME = "leaderboard-banner.png";
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000; // รีเฟรชกระดานอัตโนมัติทุก 5 นาที
 const MANUAL_REFRESH_COOLDOWN_MS = 10 * 1000; // กันกดปุ่มรีเฟรชถี่เกิน 10 วิ
+const GUILD_FETCH_TTL_MS = 2 * 60 * 1000;
+const USER_NAME_TTL_MS = 10 * 60 * 1000;
 
 let autoRefreshTimer = null;
 let lastManualRefreshAt = 0;
+const guildFetchedAt = new Map(); // guildId -> timestamp
+const resolvedNames = new Map(); // userId -> { name, updatedAt }
+
+function escapeMd(text = "") {
+  return String(text).replace(/([*_`~|\\])/g, "\\$1").trim();
+}
+
+function getTargetGuild(guild, client) {
+  if (guild) return guild;
+  return client?.guilds?.cache?.first() || null;
+}
+
+async function warmUserNames(userIds, { guild = null, client = null } = {}) {
+  const uniqueIds = [...new Set((userIds || []).filter(Boolean))];
+  if (uniqueIds.length === 0) return;
+
+  const targetGuild = getTargetGuild(guild, client);
+  const now = Date.now();
+
+  if (targetGuild) {
+    const lastFetch = guildFetchedAt.get(targetGuild.id) || 0;
+    const anyMissing = uniqueIds.some((id) => !targetGuild.members.cache.has(id));
+    if (anyMissing && now - lastFetch > GUILD_FETCH_TTL_MS) {
+      guildFetchedAt.set(targetGuild.id, now);
+      await targetGuild.members.fetch({ time: 6000 }).catch(() => {});
+    }
+    for (const id of uniqueIds) {
+      const m = targetGuild.members.cache.get(id);
+      if (m) {
+        resolvedNames.set(id, {
+          name: m.displayName || m.user?.globalName || m.user?.username || "",
+          updatedAt: now,
+        });
+      }
+    }
+  }
+
+  // Fallback สำหรับคนที่ไม่เจอในแคชสมาชิก (เช่น เคยเล่นแล้วออกเซิร์ฟไป หรือแคชยังไม่มา)
+  if (client?.users) {
+    let fetched = 0;
+    for (const id of uniqueIds) {
+      const cached = resolvedNames.get(id);
+      if (cached && cached.name && now - cached.updatedAt < USER_NAME_TTL_MS) {
+        continue;
+      }
+      if (fetched >= 15) break;
+      fetched += 1;
+      const u =
+        client.users.cache.get(id) ||
+        (await client.users.fetch(id).catch(() => null));
+      if (u) {
+        resolvedNames.set(id, {
+          name: u.globalName || u.username || "",
+          updatedAt: now,
+        });
+      }
+    }
+  }
+}
+
+function formatUserLabel(uid, { guild = null, client = null } = {}) {
+  const targetGuild = getTargetGuild(guild, client);
+  const member = targetGuild?.members?.cache?.get(uid);
+  const rawName =
+    member?.displayName ||
+    resolvedNames.get(uid)?.name ||
+    client?.users?.cache?.get(uid)?.globalName ||
+    client?.users?.cache?.get(uid)?.username ||
+    "";
+
+  if (rawName) {
+    return `**${escapeMd(rawName).slice(0, 32)}**`;
+  }
+  return `<@${uid}>`;
+}
 
 function fmt(n) {
   return Math.floor(Number(n) || 0).toLocaleString();
@@ -73,8 +150,8 @@ const CATEGORIES = {
       const vaultTag = r.vault > 0 ? ` *(สด ${fmt(r.cash)} • ฝาก ${fmt(r.vault)})*` : "";
       return `**${fmt(r.score)} G**${vaultTag}`;
     },
-    formatTop1(r) {
-      return `<@${r.uid}> — **${fmt(r.score)} G**`;
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **${fmt(r.score)} G**`;
     },
   },
 
@@ -105,8 +182,8 @@ const CATEGORIES = {
     formatRow(r) {
       return `**ชั้น ${r.highest}/30** • **Lv.${r.level}** *(บอส ${r.bosses} ตัว)*`;
     },
-    formatTop1(r) {
-      return `<@${r.uid}> — **ชั้น ${r.highest}/30 • Lv.${r.level}**`;
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **ชั้น ${r.highest}/30 • Lv.${r.level}**`;
     },
   },
 
@@ -139,8 +216,8 @@ const CATEGORIES = {
       const wr = total > 0 ? Math.round((r.wins / total) * 100) : 0;
       return `ชนะ **${r.wins}** / แพ้ ${r.losses} *(WR ${wr}% • 🔥 Best ${r.bestStreak})*`;
     },
-    formatTop1(r) {
-      return `<@${r.uid}> — **ชนะ ${r.wins} ครั้ง** *(🔥 ${r.bestStreak})*`;
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **ชนะ ${r.wins} ครั้ง** *(🔥 ${r.bestStreak})*`;
     },
   },
 
@@ -170,8 +247,8 @@ const CATEGORIES = {
     formatRow(r) {
       return `กำไรสุทธิ **${fmtSigned(r.netProfit)} G** *(เล่น ${r.games} ตา • แจ็กพอต ${r.jackpots})*`;
     },
-    formatTop1(r) {
-      return `<@${r.uid}> — **${fmtSigned(r.netProfit)} G**`;
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **${fmtSigned(r.netProfit)} G**`;
     },
   },
 
@@ -198,8 +275,8 @@ const CATEGORIES = {
     formatRow(r) {
       return `ปล้นรวม **${fmt(r.totalStolen)} G** *(สำเร็จ ${r.heistsWon + r.robsWon} • ติดคุก ${r.timesJailed})*`;
     },
-    formatTop1(r) {
-      return `<@${r.uid}> — **${fmt(r.totalStolen)} G**`;
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **${fmt(r.totalStolen)} G**`;
     },
   },
 
@@ -229,8 +306,8 @@ const CATEGORIES = {
     formatRow(r) {
       return `**Lv.${r.level}** • **${fmt(r.xp)} XP** *(ทำงาน ${r.totalWorks} ครั้ง)*`;
     },
-    formatTop1(r) {
-      return `<@${r.uid}> — **Lv.${r.level} (${fmt(r.xp)} XP)**`;
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **Lv.${r.level} (${fmt(r.xp)} XP)**`;
     },
   },
 
@@ -258,8 +335,8 @@ const CATEGORIES = {
     formatRow(r) {
       return `ขุดเจอ **${fmt(r.gemsFound)} ชิ้น** *(ลงเหมือง ${fmt(r.totalMines)} รอบ)*`;
     },
-    formatTop1(r) {
-      return `<@${r.uid}> — **${fmt(r.gemsFound)} ชิ้น**`;
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **${fmt(r.gemsFound)} ชิ้น**`;
     },
   },
 
@@ -288,8 +365,8 @@ const CATEGORIES = {
       const paidNote = r.paid > 0 ? ` *(จ่ายค่ารักษาแล้ว ${fmt(r.paid)} G)*` : "";
       return `โดนหามเข้า **${fmt(r.visits)} ครั้ง**${paidNote}`;
     },
-    formatTop1(r) {
-      return `<@${r.uid}> — **เข้า ${fmt(r.visits)} ครั้ง**`;
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **เข้า ${fmt(r.visits)} ครั้ง**`;
     },
   },
 };
@@ -326,15 +403,15 @@ function buildCategorySelectRow(selectedKey = null) {
 }
 
 // ===== แผง Dashboard หลักห้อง #หอเกียรติยศ =====
-function buildLeaderboardPanelPayload() {
+function buildLeaderboardPanelPayload(ctx = {}) {
   const banner = buildLeaderboardBannerAttachment();
   const medals = ["🥇", "🥈", "🥉", "`#4`", "`#5`"];
 
-  // 1) แชมป์อันดับ 1 ของทุกหมวด (7 สาย)
+  // 1) แชมป์อันดับ 1 ของทุกหมวด (8 สาย)
   const champLines = CATEGORY_ORDER.map((key) => {
     const c = CATEGORIES[key];
     const rows = c.getRows();
-    const top1 = rows[0] ? c.formatTop1(rows[0]) : "*ยังไม่มีผู้ครองตำแหน่ง*";
+    const top1 = rows[0] ? c.formatTop1(rows[0], ctx) : "*ยังไม่มีผู้ครองตำแหน่ง*";
     return `${c.emoji} **${c.short}:** ${top1}`;
   });
 
@@ -343,7 +420,10 @@ function buildLeaderboardPanelPayload() {
   const wealthText =
     wealthRows.length > 0
       ? wealthRows
-          .map((r, i) => `${medals[i]} <@${r.uid}> — **${fmt(r.score)} G**`)
+          .map(
+            (r, i) =>
+              `${medals[i]} ${formatUserLabel(r.uid, ctx)} — **${fmt(r.score)} G**`
+          )
           .join("\n")
       : "*ยังไม่มีข้อมูล*";
 
@@ -354,7 +434,7 @@ function buildLeaderboardPanelPayload() {
       ? dungeonRows
           .map(
             (r, i) =>
-              `${medals[i]} <@${r.uid}> — **ชั้น ${r.highest}** (Lv.${r.level})`
+              `${medals[i]} ${formatUserLabel(r.uid, ctx)} — **ชั้น ${r.highest}** (Lv.${r.level})`
           )
           .join("\n")
       : "*ยังไม่มีข้อมูล*";
@@ -422,8 +502,20 @@ function buildLeaderboardPanelPayload() {
   return { embeds: [embed], components: [row1, row2], files };
 }
 
+async function buildLeaderboardPanelPayloadResolved(ctx = {}) {
+  const idsToWarm = [];
+  for (const key of CATEGORY_ORDER) {
+    const top1 = CATEGORIES[key].getRows()[0];
+    if (top1) idsToWarm.push(top1.uid);
+  }
+  for (const r of CATEGORIES.wealth.getRows().slice(0, 5)) idsToWarm.push(r.uid);
+  for (const r of CATEGORIES.dungeon.getRows().slice(0, 5)) idsToWarm.push(r.uid);
+  await warmUserNames(idsToWarm, ctx);
+  return buildLeaderboardPanelPayload(ctx);
+}
+
 // ===== มุมมอง Top 10 แยกตามหมวด (Ephemeral หรือตอบคำสั่ง) =====
-function buildCategoryLeaderboardPayload(catKey, viewerId = null) {
+function buildCategoryLeaderboardPayload(catKey, viewerId = null, ctx = {}) {
   const cat = CATEGORIES[catKey] || CATEGORIES.wealth;
   const rows = cat.getRows();
   const medals = ["🥇", "🥈", "🥉"];
@@ -437,7 +529,7 @@ function buildCategoryLeaderboardPayload(catKey, viewerId = null) {
       .map((r, idx) => {
         const icon = medals[idx] || `\`#${idx + 1}\``;
         const me = viewerId && r.uid === viewerId ? " ⬅️ *(คุณ)*" : "";
-        return `${icon} <@${r.uid}> — ${cat.formatRow(r)}${me}`;
+        return `${icon} ${formatUserLabel(r.uid, ctx)} — ${cat.formatRow(r)}${me}`;
       })
       .join("\n");
 
@@ -468,6 +560,21 @@ function buildCategoryLeaderboardPayload(catKey, viewerId = null) {
   );
 
   return { embeds: [embed], components: [row1, row2] };
+}
+
+async function buildCategoryLeaderboardPayloadResolved(
+  catKey,
+  viewerId = null,
+  ctx = {}
+) {
+  const cat = CATEGORIES[catKey] || CATEGORIES.wealth;
+  const ids = cat
+    .getRows()
+    .slice(0, 10)
+    .map((r) => r.uid);
+  if (viewerId) ids.push(viewerId);
+  await warmUserNames(ids, ctx);
+  return buildCategoryLeaderboardPayload(catKey, viewerId, ctx);
 }
 
 // ===== มุมมอง "อันดับของฉัน" ครบทั้ง 7 หมวดในหน้าเดียว! =====
@@ -572,6 +679,7 @@ async function handleLeaderboardCommand(message) {
   const parts = message.content.trim().split(/\s+/);
   const cmd = parts[0]?.toLowerCase();
   const arg = (parts[1] || "").toLowerCase();
+  const ctx = { guild: message.guild, client: message.client };
 
   if (cmd === "!rank" || cmd === "!myrank" || cmd === "!อันดับฉัน") {
     const target = message.mentions.users.first() || message.author;
@@ -582,12 +690,16 @@ async function handleLeaderboardCommand(message) {
 
   const matchedCat = CAT_ALIASES[arg];
   if (matchedCat) {
-    return message.reply(
-      buildCategoryLeaderboardPayload(matchedCat, message.author.id)
+    const payload = await buildCategoryLeaderboardPayloadResolved(
+      matchedCat,
+      message.author.id,
+      ctx
     );
+    return message.reply(payload);
   }
 
-  return message.reply(buildLeaderboardPanelPayload());
+  const payload = await buildLeaderboardPanelPayloadResolved(ctx);
+  return message.reply(payload);
 }
 
 // ===== Interaction Handler =====
@@ -596,6 +708,7 @@ async function handleLeaderboardInteraction(interaction) {
   if (!cid.startsWith("lb:")) return false;
 
   const userId = interaction.user.id;
+  const ctx = { guild: interaction.guild, client: interaction.client };
   const displayName =
     interaction.member?.displayName ||
     interaction.user.displayName ||
@@ -604,17 +717,25 @@ async function handleLeaderboardInteraction(interaction) {
     MessageFlags.Ephemeral
   );
 
-  const respondEphemeral = async (payload) => {
-    if (isFromEphemeral) {
-      await interaction.update(payload);
-    } else {
-      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
-    }
-  };
-
   if (interaction.isStringSelectMenu() && cid === "lb:select") {
     const catKey = interaction.values[0];
-    await respondEphemeral(buildCategoryLeaderboardPayload(catKey, userId));
+    if (isFromEphemeral) {
+      await interaction.deferUpdate();
+      const payload = await buildCategoryLeaderboardPayloadResolved(
+        catKey,
+        userId,
+        ctx
+      );
+      await interaction.editReply(payload);
+    } else {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const payload = await buildCategoryLeaderboardPayloadResolved(
+        catKey,
+        userId,
+        ctx
+      );
+      await interaction.editReply(payload);
+    }
     return true;
   }
 
@@ -624,13 +745,34 @@ async function handleLeaderboardInteraction(interaction) {
   const action = parts[1];
 
   if (action === "myrank") {
-    await respondEphemeral(buildUserRankCardPayload(userId, displayName));
+    const payload = buildUserRankCardPayload(userId, displayName);
+    if (isFromEphemeral) {
+      await interaction.update(payload);
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
     return true;
   }
 
   if (action === "cat") {
     const catKey = parts[2];
-    await respondEphemeral(buildCategoryLeaderboardPayload(catKey, userId));
+    if (isFromEphemeral) {
+      await interaction.deferUpdate();
+      const payload = await buildCategoryLeaderboardPayloadResolved(
+        catKey,
+        userId,
+        ctx
+      );
+      await interaction.editReply(payload);
+    } else {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const payload = await buildCategoryLeaderboardPayloadResolved(
+        catKey,
+        userId,
+        ctx
+      );
+      await interaction.editReply(payload);
+    }
     return true;
   }
 
@@ -647,12 +789,13 @@ async function handleLeaderboardInteraction(interaction) {
       return true;
     }
     lastManualRefreshAt = now;
-    const fresh = buildLeaderboardPanelPayload();
+    await interaction.deferUpdate();
+    const fresh = await buildLeaderboardPanelPayloadResolved(ctx);
     const editPayload =
       fresh.files && fresh.files.length > 0
         ? { ...fresh, attachments: [] }
         : fresh;
-    await interaction.update(editPayload);
+    await interaction.editReply(editPayload);
     return true;
   }
 
@@ -664,7 +807,9 @@ module.exports = {
   CATEGORY_ORDER,
   isLeaderboardCommand,
   buildLeaderboardPanelPayload,
+  buildLeaderboardPanelPayloadResolved,
   buildCategoryLeaderboardPayload,
+  buildCategoryLeaderboardPayloadResolved,
   buildUserRankCardPayload,
   handleLeaderboardCommand,
   handleLeaderboardInteraction,

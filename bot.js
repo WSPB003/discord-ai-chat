@@ -133,6 +133,7 @@ const {
 const {
   isLeaderboardCommand,
   buildLeaderboardPanelPayload,
+  buildLeaderboardPanelPayloadResolved,
   handleLeaderboardCommand,
   handleLeaderboardInteraction,
   startLeaderboardAutoRefresh,
@@ -743,7 +744,8 @@ function scheduleStickyPanel(panelKey, channelId, payloadFn, delayMs = 1500) {
     if (panelKey === "random" && hasActiveRaffleInChannel(channelId)) {
       return;
     }
-    await syncPanelMessage(client, channelId, panelKey, payloadFn());
+    const payload = await payloadFn();
+    await syncPanelMessage(client, channelId, panelKey, payload);
   }, delayMs);
   timer.unref?.();
   panelDebounceTimers.set(panelKey, timer);
@@ -866,13 +868,18 @@ async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
     { key: "dungeon", ch: process.env.DUNGEON_CHANNEL_ID?.trim(), payload: () => buildDungeonPanelPayload() },
     { key: "skill", ch: process.env.SKILL_CHANNEL_ID?.trim(), payload: () => buildSkillPanelPayload() },
     { key: "random", ch: getRandomChannelId(), payload: () => buildRandomPanelPayload() },
-    { key: "leaderboard", ch: getLeaderboardChannelId(), payload: () => buildLeaderboardPanelPayload() },
+    {
+      key: "leaderboard",
+      ch: getLeaderboardChannelId(),
+      payload: () => buildLeaderboardPanelPayloadResolved({ client: targetClient }),
+    },
   ];
 
   let syncedCount = 0;
   for (const t of tasks) {
     if (!t.ch) continue;
-    await syncPanelMessage(targetClient, t.ch, t.key, t.payload(), {
+    const resolvedPayload = await t.payload();
+    await syncPanelMessage(targetClient, t.ch, t.key, resolvedPayload, {
       forceRepost,
     });
     syncedCount += 1;
@@ -916,13 +923,12 @@ client.once(Events.ClientReady, async (readyClient) => {
   const lbChId = getLeaderboardChannelId();
   if (lbChId) {
     startLeaderboardAutoRefresh(async () => {
-      await syncPanelMessage(
-        readyClient,
-        lbChId,
-        "leaderboard",
-        buildLeaderboardPanelPayload(),
-        { forceRepost: false }
-      );
+      const payload = await buildLeaderboardPanelPayloadResolved({
+        client: readyClient,
+      });
+      await syncPanelMessage(readyClient, lbChId, "leaderboard", payload, {
+        forceRepost: false,
+      });
     });
   }
 });
@@ -1246,11 +1252,15 @@ client.on(Events.MessageCreate, async (message) => {
       return;
     }
     if (leaderboardChannelId && message.channelId === leaderboardChannelId) {
+      const payload = await buildLeaderboardPanelPayloadResolved({
+        guild: message.guild,
+        client,
+      });
       await syncPanelMessage(
         client,
         leaderboardChannelId,
         "leaderboard",
-        buildLeaderboardPanelPayload(),
+        payload,
         { forceRepost: true }
       );
       return;
@@ -1450,7 +1460,11 @@ client.on(Events.MessageCreate, async (message) => {
       scheduleStickyPanel(
         "leaderboard",
         leaderboardChannelId,
-        () => buildLeaderboardPanelPayload(),
+        () =>
+          buildLeaderboardPanelPayloadResolved({
+            guild: message.guild,
+            client,
+          }),
         1800
       );
     }
