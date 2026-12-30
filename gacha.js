@@ -121,10 +121,11 @@ const GACHA_BOXES = {
     price: 5000,
     usesPity: true,
     rates: [
-      { rarity: "rare", weight: 25 },
-      { rarity: "epic", weight: 40 },
-      { rarity: "ssr", weight: 27 },
-      { rarity: "mythic", weight: 8 },
+      { rarity: "common", weight: 20 },
+      { rarity: "rare", weight: 35 },
+      { rarity: "epic", weight: 27 },
+      { rarity: "ssr", weight: 14 },
+      { rarity: "mythic", weight: 4 },
     ],
     desc: "ระดับตำนาน! การันตี SSR/Mythic ครบ 30 ครั้ง • ลุ้น 💫 ไม้ดาราจักร • 👑 เกราะฮอกวอตส์ • 🐉 มังกร/ฟีนิกซ์!",
   },
@@ -291,7 +292,7 @@ function buildGachaRatesView() {
     .setDescription(
       "• 📦 **กล่องนักเรียน (`250 G`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n" +
         "• 🔮 **กล่องพ่อมดชั้นสูง (`800 G`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n" +
-        "• 👑 **หีบต้องห้าม SSR (`5,000 G`):** 🔵 25% | 🟣 40% | 🌟 27% | 👑 8% *(การันตี 🌟/👑 ทุก 30 ครั้ง!)*"
+        "• 👑 **หีบต้องห้าม SSR (`5,000 G`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง!)*"
     )
     .addFields(
       { name: "👑 MYTHIC", value: fmtPool("mythic") },
