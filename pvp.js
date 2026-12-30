@@ -823,6 +823,101 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     );
     return;
   }
+  if (skillKey === "reducto") {
+    const r = applyDamage(defender, randInt(20, 28), {
+      pierce: "full",
+      attacker,
+    });
+    logs.push(
+      `⭐💥 ${actorTag} ใช้สกิลประจำตัว **คาถาทำลายล้าง** ใส่ ${targetTag} เจาะเกราะ **${r.dmg}**${r.note}!`
+    );
+    return;
+  }
+  if (skillKey === "confringo") {
+    const r = applyDamage(defender, randInt(30, 40), { attacker });
+    defender.burn = Math.max(defender.burn, 2);
+    defender.weaken = Math.max(defender.weaken, 1);
+    logs.push(
+      `⭐🌋 ${actorTag} ใช้สกิลประจำตัว **เพลิงระเบิด** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + ไฟไหม้ & อ่อนแรง!`
+    );
+    return;
+  }
+  if (skillKey === "meteor_hex") {
+    const r = applyDamage(defender, randInt(40, 50), { attacker });
+    logs.push(
+      `⭐🌠 ${actorTag} ใช้สกิลประจำตัว **อุกกาบาตเวท** ถล่ม ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}!!`
+    );
+    return;
+  }
+  if (skillKey === "incarcerous") {
+    const r = applyDamage(defender, randInt(16, 22), { attacker });
+    defender.weaken = Math.max(defender.weaken, 2);
+    defender.bleed = Math.max(defender.bleed, 2);
+    logs.push(
+      `⭐⛓️ ${actorTag} ใช้สกิลประจำตัว **โซ่ตรวนเวท** มัด ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + อ่อนแรง & เลือดออก!`
+    );
+    return;
+  }
+  if (skillKey === "time_freeze") {
+    const r = applyDamage(defender, randInt(18, 24), { attacker });
+    const froze = Math.random() < 0.75;
+    if (froze) defender.stun = 1;
+    logs.push(
+      `⭐⏳ ${actorTag} ใช้สกิลประจำตัว **หยุดเวลา** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}${froze ? " ❄️ **หยุดเวลาข้ามเทิร์น!**" : ""}`
+    );
+    return;
+  }
+  if (skillKey === "phoenix_song") {
+    attacker.burn = 0;
+    attacker.bleed = 0;
+    attacker.weaken = 0;
+    attacker.confuse = 0;
+    const healed = Math.min(maxHp - attacker.hp, 35);
+    attacker.hp = Math.min(maxHp, attacker.hp + 35);
+    attacker.shield = true;
+    attacker.luckyCrit = true;
+    logs.push(
+      `⭐🐦 ${actorTag} ใช้สกิลประจำตัว **บทเพลงฟีนิกซ์** ล้างดีบัฟ + ฮีล **+${healed}** + กางเกราะ + คริ 100% รอบหน้า!`
+    );
+    return;
+  }
+  if (skillKey === "dark_bolt") {
+    const r = applyDamage(defender, randInt(18, 25), { attacker });
+    logs.push(
+      `⭐🌑 ${actorTag} ใช้สกิลประจำตัว **ศรความมืด** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}!`
+    );
+    return;
+  }
+  if (skillKey === "curse_weak") {
+    const r = applyDamage(defender, randInt(16, 22), { attacker });
+    defender.weaken = Math.max(defender.weaken, 2);
+    defender.burn = Math.max(defender.burn, 2);
+    logs.push(
+      `⭐🕸️ ${actorTag} ใช้สกิลประจำตัว **คำสาปกัดกร่อน** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + อ่อนแรง & ไฟไหม้!`
+    );
+    return;
+  }
+  if (skillKey === "crucio_mastery") {
+    const r = applyDamage(defender, randInt(38, 48), {
+      pierce: "full",
+      attacker,
+    });
+    defender.bleed = Math.max(defender.bleed, 2);
+    logs.push(
+      `⭐💀 ${actorTag} ใช้สกิลประจำตัว **กรีดแทงขั้นสุด** ใส่ ${targetTag} ทะลุเกราะ **${r.dmg}**${r.note} + เลือดออก!`
+    );
+    return;
+  }
+  if (skillKey === "avada_mastery") {
+    const r = applyDamage(defender, randInt(46, 56), {
+      pierce: "full",
+      attacker,
+    });
+    logs.push(
+      `⭐☠️ ${actorTag} ใช้สกิลประจำตัว **คำสาปพิฆาตต้องห้าม** ใส่ ${targetTag} ทะลุเกราะ **${r.dmg}**${r.note}!!`
+    );
+    return;
+  }
 }
 
 function applyDamage(

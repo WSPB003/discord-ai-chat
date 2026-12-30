@@ -825,6 +825,133 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
     return { ok: true, freeAction: false, logs };
   }
 
+  if (moveType === "reducto") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(26, 36) + fighter.bonusDmg) * 1.45)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `💥 **${fighter.name}** ร่าย **คาถาทำลายล้าง (Reducto)** ซัดบอส **${fmt(dmg)} ดาเมจ!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "confringo") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(34, 46) + fighter.bonusDmg) * 2.3)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 3);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 2);
+    logs.push(
+      `🌋 **${fighter.name}** ร่าย **เพลิงระเบิด (Confringo)** ซัดบอส **${fmt(dmg)} ดาเมจ!!** + เผา 3 เทิร์น & บอสเปราะ +20%!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "meteor_hex") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(40, 54) + fighter.bonusDmg) * 3.1)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `🌠 **${fighter.name}** อัญเชิญ **อุกกาบาตเวท** ถล่มบอส **${fmt(dmg)} ดาเมจมหาศาล!!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "incarcerous") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(22, 32) + fighter.bonusDmg) * 1.2)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 2);
+    battle.bossBleed = Math.max(battle.bossBleed || 0, 2);
+    logs.push(
+      `⛓️ **${fighter.name}** เสก **โซ่ตรวนเวท** ทำดาเมจ **${fmt(dmg)}** + บอสอ่อนแรง -30% & เลือดออก 2 เทิร์น!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "time_freeze") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(26, 36) + fighter.bonusDmg) * 1.5)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    const froze = Math.random() < 0.75;
+    if (froze) battle.bossStun = 1;
+    logs.push(
+      `⏳ **${fighter.name}** หมุน **หยุดเวลา (Time-Turner)** ทำดาเมจ **${fmt(dmg)}**${froze ? " ❄️ **บอสถูกหยุดเวลาข้ามเทิร์น!**" : ""}${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "phoenix_song") {
+    const aliveAllies = allies.filter((a) => a.hp > 0);
+    for (const a of aliveAllies) {
+      a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.35));
+      a.shield = true;
+      a.empowered = true;
+    }
+    logs.push(
+      aliveAllies.length > 1
+        ? `🐦✨ **${fighter.name}** ขับขาน **บทเพลงฟีนิกซ์**! ทั้งตี้ฮีล **+35% HP** + กางเกราะ -55% + โจมตีรอบหน้าแรงขึ้น **+35%** ทุกคน!!`
+        : `🐦✨ **${fighter.name}** ขับขาน **บทเพลงฟีนิกซ์**! ฮีล **+35% HP** + กางเกราะ -55% + โจมตีรอบหน้าแรงขึ้น **+35%**!!`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "dark_bolt") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(26, 36) + fighter.bonusDmg) * 1.45)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `🌑 **${fighter.name}** ยิง **ศรความมืด** ทำดาเมจ **${fmt(dmg)}** *(ประหยัดมานาสุดๆ!)*${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "curse_weak") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(24, 34) + fighter.bonusDmg) * 1.35)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossPoison = Math.max(battle.bossPoison || 0, 2);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 2);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 2);
+    logs.push(
+      `🕸️ **${fighter.name}** สาป **คำสาปกัดกร่อน** ทำดาเมจ **${fmt(dmg)}** + พิษ & อ่อนแรง & บอสเปราะ 2 เทิร์น!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "crucio_mastery") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(38, 52) + fighter.bonusDmg) * 2.9)
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBleed = Math.max(battle.bossBleed || 0, 3);
+    const stunned = Math.random() < 0.4;
+    if (stunned) battle.bossStun = 1;
+    logs.push(
+      `💀 **${fighter.name}** ร่าย **กรีดแทงขั้นสุด** ซัดบอส **${fmt(dmg)} ดาเมจ!!** + เลือดออก 3 เทิร์น${stunned ? " 🧊 **บอสชะงักข้ามเทิร์น!**" : ""}${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "avada_mastery") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(46, 62) + fighter.bonusDmg) * 3.8),
+      0.25
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `☠️⚡ **${fighter.name}** ปลดปล่อย **คำสาปพิฆาตต้องห้าม (Lv.15)** ทำลายล้างบอส **${fmt(dmg)} ดาเมจ!!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
   if (moveType === "patronum") {
     const healAmt = Math.round(fighter.maxHp * 0.2);
     const actual = Math.min(fighter.maxHp - fighter.hp, healAmt);

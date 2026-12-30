@@ -24,24 +24,9 @@ const SKILL_BANNER_NAME = "skill-banner.png";
 
 const MAX_DUNGEON_SLOTS = 4;
 
-// ===== แค็ตตาล็อก 14 สกิลประจำตัว (4 สาย: ทำลายล้าง / คุมเกม / ซัพพอร์ต / ศาสตร์มืด) =====
+// ===== แค็ตตาล็อก 24 สกิลประจำตัว (4 สาย • สายละ 6 สกิล!) =====
 const SKILLS = {
-  // --- สกิลเริ่มต้นฟรี (4 สกิล) ---
-  slash: {
-    key: "slash",
-    emoji: "🗡️",
-    name: "เฉือนคมมีด",
-    shortLabel: "เฉือนคม",
-    category: "คุมเกม",
-    reqLevel: 1,
-    price: 0,
-    mpCost: 15,
-    cooldown: 0,
-    style: ButtonStyle.Primary,
-    desc: "ดาเมจ ×1.25 + ติด 🩸 เลือดออก 2 เทิร์น",
-    pvpCost: 20,
-    pvpDesc: "18–24 ดาเมจ เจาะเกราะ + เลือดออก 2 เทิร์น",
-  },
+  // ===== 🔥 สายทำลายล้าง (6 สกิล) =====
   heavy: {
     key: "heavy",
     emoji: "🔥",
@@ -57,6 +42,175 @@ const SKILLS = {
     pvpCost: 25,
     pvpDesc: "16–22 ดาเมจ + ไฟไหม้ -8/เทิร์น (2 เทิร์น)",
   },
+  reducto: {
+    key: "reducto",
+    emoji: "💥",
+    name: "คาถาทำลายล้าง",
+    shortLabel: "ทำลายล้าง",
+    category: "ทำลายล้าง",
+    reqLevel: 1,
+    price: 300,
+    mpCost: 18,
+    cooldown: 0,
+    style: ButtonStyle.Danger,
+    desc: "ดาเมจ ×1.45 + ทะลุเกราะทำลายการป้องกัน!",
+    pvpCost: 22,
+    pvpDesc: "20–28 ดาเมจ เจาะเกราะ 100%",
+  },
+  lightning: {
+    key: "lightning",
+    emoji: "⚡",
+    name: "พายุสายฟ้า",
+    shortLabel: "พายุสายฟ้า",
+    category: "ทำลายล้าง",
+    reqLevel: 3,
+    price: 750,
+    mpCost: 25,
+    cooldown: 0,
+    style: ButtonStyle.Danger,
+    desc: "ดาเมจ ×1.6 + โอกาสคริติคอลพุ่งเพิ่ม +35%!",
+    pvpCost: 30,
+    pvpDesc: "22–30 ดาเมจ + โอกาสคริติคอล +35%",
+  },
+  bombarda: {
+    key: "bombarda",
+    emoji: "💣",
+    name: "ระเบิดกัมปนาท",
+    shortLabel: "ระเบิดใหญ่",
+    category: "ทำลายล้าง",
+    reqLevel: 4,
+    price: 1000,
+    mpCost: 35,
+    cooldown: 0,
+    style: ButtonStyle.Danger,
+    desc: "อัลติเมตดาเมจมหาศาล ×2.15 ซัดบอสหน้าหงาย!",
+    pvpCost: 40,
+    pvpDesc: "34–44 ดาเมจระเบิดรุนแรง",
+  },
+  confringo: {
+    key: "confringo",
+    emoji: "🌋",
+    name: "เพลิงระเบิด (Confringo)",
+    shortLabel: "เพลิงระเบิด",
+    category: "ทำลายล้าง",
+    reqLevel: 7,
+    price: 1900,
+    mpCost: 35,
+    cooldown: 2,
+    style: ButtonStyle.Danger,
+    desc: "ดาเมจ ×2.3 + เผา 3 เทิร์น + บอสเปราะรับดาเมจ +20%! (CD 2)",
+    pvpCost: 40,
+    pvpDesc: "30–40 ดาเมจ + เผา 2 เทิร์น + อ่อนแรง 1 เทิร์น",
+  },
+  meteor_hex: {
+    key: "meteor_hex",
+    emoji: "🌠",
+    name: "อุกกาบาตเวท",
+    shortLabel: "อุกกาบาต",
+    category: "ทำลายล้าง",
+    reqLevel: 11,
+    price: 3600,
+    mpCost: 45,
+    cooldown: 3,
+    style: ButtonStyle.Danger,
+    desc: "เรียกอุกกาบาตถล่มบอส ดาเมจมหึมา ×3.1! (CD 3)",
+    pvpCost: 48,
+    pvpDesc: "40–50 ดาเมจระเบิดอุกกาบาต!",
+  },
+
+  // ===== ❄️ สายคุมเกม / ดีบัฟ (6 สกิล) =====
+  slash: {
+    key: "slash",
+    emoji: "🗡️",
+    name: "เฉือนคมมีด",
+    shortLabel: "เฉือนคม",
+    category: "คุมเกม",
+    reqLevel: 1,
+    price: 0,
+    mpCost: 15,
+    cooldown: 0,
+    style: ButtonStyle.Primary,
+    desc: "ดาเมจ ×1.25 + ติด 🩸 เลือดออก 2 เทิร์น",
+    pvpCost: 20,
+    pvpDesc: "18–24 ดาเมจ เจาะเกราะ + เลือดออก 2 เทิร์น",
+  },
+  freeze: {
+    key: "freeze",
+    emoji: "🧊",
+    name: "แช่แข็งตัว",
+    shortLabel: "แช่แข็ง",
+    category: "คุมเกม",
+    reqLevel: 1,
+    price: 350,
+    mpCost: 25,
+    cooldown: 0,
+    style: ButtonStyle.Primary,
+    desc: "ดาเมจ ×1.15 + โอกาส 45% แช่แข็งบอสข้ามเทิร์น!",
+    pvpCost: 35,
+    pvpDesc: "12–18 ดาเมจ + โอกาส 55% แช่แข็งข้ามเทิร์น",
+  },
+  confundo: {
+    key: "confundo",
+    emoji: "🌀",
+    name: "คาถางงงวย",
+    shortLabel: "งงงวย",
+    category: "คุมเกม",
+    reqLevel: 2,
+    price: 550,
+    mpCost: 20,
+    cooldown: 2,
+    style: ButtonStyle.Primary,
+    desc: "ดาเมจ ×1.1 + ทำให้บอสสับสน 2 เทิร์น (50% ตีพลาด/ตีตัวเอง!)",
+    pvpCost: 25,
+    pvpDesc: "10–15 ดาเมจ + อีกฝ่ายสับสน 50% ร่ายโดนตัวเอง",
+  },
+  incarcerous: {
+    key: "incarcerous",
+    emoji: "⛓️",
+    name: "โซ่ตรวนเวท",
+    shortLabel: "โซ่ตรวน",
+    category: "คุมเกม",
+    reqLevel: 3,
+    price: 700,
+    mpCost: 20,
+    cooldown: 2,
+    style: ButtonStyle.Primary,
+    desc: "ดาเมจ ×1.2 + บอสอ่อนแรง -30% 2 เทิร์น + เลือดออก! (CD 2)",
+    pvpCost: 28,
+    pvpDesc: "16–22 ดาเมจ + อ่อนแรง 2 เทิร์น + เลือดออก",
+  },
+  basilisk_venom: {
+    key: "basilisk_venom",
+    emoji: "🐍",
+    name: "พิษบาซิลิสก์",
+    shortLabel: "พิษงูยักษ์",
+    category: "คุมเกม",
+    reqLevel: 5,
+    price: 1200,
+    mpCost: 25,
+    cooldown: 2,
+    style: ButtonStyle.Primary,
+    desc: "ดาเมจ ×1.3 + ติดพิษ 3 เทิร์น + บอสโดนตีแรงขึ้น +20%! (CD 2)",
+    pvpCost: 30,
+    pvpDesc: "16–22 ดาเมจ + ติดพิษ/เลือดออก -10/เทิร์น (2 เทิร์น)",
+  },
+  time_freeze: {
+    key: "time_freeze",
+    emoji: "⏳",
+    name: "หยุดเวลา (Time-Turner)",
+    shortLabel: "หยุดเวลา",
+    category: "คุมเกม",
+    reqLevel: 9,
+    price: 2600,
+    mpCost: 35,
+    cooldown: 3,
+    style: ButtonStyle.Primary,
+    desc: "ดาเมจ ×1.5 + โอกาส 75% หยุดเวลาบอสข้ามเทิร์น! (CD 3)",
+    pvpCost: 40,
+    pvpDesc: "18–24 ดาเมจ + โอกาส 75% แช่แข็งอีกฝ่ายข้ามเทิร์น!",
+  },
+
+  // ===== 💚 สายซัพพอร์ต / ฮีล / บัฟ (6 สกิล) =====
   shield: {
     key: "shield",
     emoji: "🛡️",
@@ -87,23 +241,6 @@ const SKILLS = {
     pvpCost: 20,
     pvpDesc: "ฮีลเลือดตัวเอง +25 HP",
   },
-
-  // --- สกิลที่ซื้อเรียนเพิ่มได้ถาวร (10 สกิล) ---
-  freeze: {
-    key: "freeze",
-    emoji: "🧊",
-    name: "แช่แข็งตัว",
-    shortLabel: "แช่แข็ง",
-    category: "คุมเกม",
-    reqLevel: 1,
-    price: 350,
-    mpCost: 25,
-    cooldown: 0,
-    style: ButtonStyle.Primary,
-    desc: "ดาเมจ ×1.15 + โอกาส 45% แช่แข็งบอสข้ามเทิร์น!",
-    pvpCost: 35,
-    pvpDesc: "12–18 ดาเมจ + โอกาส 55% แช่แข็งข้ามเทิร์น",
-  },
   patronum: {
     key: "patronum",
     emoji: "🦌",
@@ -118,36 +255,6 @@ const SKILLS = {
     desc: "ฮีล +20% HP + ฟื้น MP +25 + เสริมพลังตีรอบหน้า +35% (CD 3)",
     pvpCost: -20,
     pvpDesc: "ล้างดีบัฟ + ฮีล 15 HP + ฟื้นแรง +20",
-  },
-  confundo: {
-    key: "confundo",
-    emoji: "🌀",
-    name: "คาถางงงวย",
-    shortLabel: "งงงวย",
-    category: "คุมเกม",
-    reqLevel: 2,
-    price: 550,
-    mpCost: 20,
-    cooldown: 2,
-    style: ButtonStyle.Primary,
-    desc: "ดาเมจ ×1.1 + ทำให้บอสสับสน 2 เทิร์น (50% ตีพลาด/ตีตัวเอง!)",
-    pvpCost: 25,
-    pvpDesc: "10–15 ดาเมจ + อีกฝ่ายสับสน 50% ร่ายโดนตัวเอง",
-  },
-  lightning: {
-    key: "lightning",
-    emoji: "⚡",
-    name: "พายุสายฟ้า",
-    shortLabel: "พายุสายฟ้า",
-    category: "ทำลายล้าง",
-    reqLevel: 3,
-    price: 750,
-    mpCost: 25,
-    cooldown: 0,
-    style: ButtonStyle.Danger,
-    desc: "ดาเมจ ×1.6 + โอกาสคริติคอลพุ่งเพิ่ม +35%!",
-    pvpCost: 30,
-    pvpDesc: "22–30 ดาเมจ + โอกาสคริติคอล +35%",
   },
   party_heal: {
     key: "party_heal",
@@ -164,36 +271,6 @@ const SKILLS = {
     pvpCost: 25,
     pvpDesc: "ฮีลเลือด +32 HP + ล้างไฟไหม้/เลือดออก",
   },
-  bombarda: {
-    key: "bombarda",
-    emoji: "💣",
-    name: "ระเบิดกัมปนาท",
-    shortLabel: "ระเบิดใหญ่",
-    category: "ทำลายล้าง",
-    reqLevel: 4,
-    price: 1000,
-    mpCost: 35,
-    cooldown: 0,
-    style: ButtonStyle.Danger,
-    desc: "อัลติเมตดาเมจมหาศาล ×2.15 ซัดบอสหน้าหงาย!",
-    pvpCost: 40,
-    pvpDesc: "34–44 ดาเมจระเบิดรุนแรง",
-  },
-  basilisk_venom: {
-    key: "basilisk_venom",
-    emoji: "🐍",
-    name: "พิษบาซิลิสก์",
-    shortLabel: "พิษงูยักษ์",
-    category: "คุมเกม",
-    reqLevel: 5,
-    price: 1200,
-    mpCost: 25,
-    cooldown: 2,
-    style: ButtonStyle.Primary,
-    desc: "ดาเมจ ×1.3 + ติดพิษ 3 เทิร์น + บอสโดนตีแรงขึ้น +20%!",
-    pvpCost: 30,
-    pvpDesc: "16–22 ดาเมจ + ติดพิษ/เลือดออก -10/เทิร์น (2 เทิร์น)",
-  },
   party_shield: {
     key: "party_shield",
     emoji: "🏰",
@@ -208,6 +285,53 @@ const SKILLS = {
     desc: "กางเกราะ -55% ให้เพื่อนทั้งตี้ทุกคนพร้อมกัน! (CD 3)",
     pvpCost: 20,
     pvpDesc: "กางเกราะ -50% + ฮีล 15 HP + ฟื้นแรง +15",
+  },
+  phoenix_song: {
+    key: "phoenix_song",
+    emoji: "🐦",
+    name: "บทเพลงฟีนิกซ์",
+    shortLabel: "เพลงฟีนิกซ์",
+    category: "ซัพพอร์ต",
+    reqLevel: 10,
+    price: 3200,
+    mpCost: 35,
+    cooldown: 4,
+    style: ButtonStyle.Success,
+    desc: "ฮีลทั้งตี้ +35% HP + กางเกราะ + เสริมพลังตี +35% ทุกคน! (CD 4)",
+    pvpCost: 25,
+    pvpDesc: "ล้างดีบัฟ + ฮีล +35 HP + กางเกราะ + คริ 100% รอบหน้า!",
+  },
+
+  // ===== 💀 สายศาสตร์มืด (6 สกิล) =====
+  dark_bolt: {
+    key: "dark_bolt",
+    emoji: "🌑",
+    name: "ศรความมืด",
+    shortLabel: "ศรความมืด",
+    category: "ศาสตร์มืด",
+    reqLevel: 2,
+    price: 450,
+    mpCost: 8,
+    cooldown: 0,
+    style: ButtonStyle.Danger,
+    desc: "ดาเมจ ×1.45 แต่ใช้มานาน้อยมาก (สุทธิเพียง -8 MP!)",
+    pvpCost: 15,
+    pvpDesc: "18–25 ดาเมจ (ใช้แรงน้อยมากแค่ 15!)",
+  },
+  curse_weak: {
+    key: "curse_weak",
+    emoji: "🕸️",
+    name: "คำสาปกัดกร่อน",
+    shortLabel: "กัดกร่อน",
+    category: "ศาสตร์มืด",
+    reqLevel: 4,
+    price: 950,
+    mpCost: 22,
+    cooldown: 2,
+    style: ButtonStyle.Danger,
+    desc: "ดาเมจ ×1.35 + พิษ 2 เทิร์น + อ่อนแรง -30% + เปราะ +20%! (CD 2)",
+    pvpCost: 30,
+    pvpDesc: "16–22 ดาเมจ + อ่อนแรง 2 เทิร์น + ไฟไหม้/เลือดออก",
   },
   life_drain: {
     key: "life_drain",
@@ -238,6 +362,36 @@ const SKILLS = {
     desc: "สุดยอดคาถาต้องห้าม ดาเมจ ×2.75 + เผารุนแรง 3 เทิร์น! (CD 2)",
     pvpCost: 45,
     pvpDesc: "36–46 ดาเมจทะลุเกราะ + เผา -9/เทิร์น (2 เทิร์น)",
+  },
+  crucio_mastery: {
+    key: "crucio_mastery",
+    emoji: "💀",
+    name: "กรีดแทงขั้นสุด",
+    shortLabel: "กรีดแทงสุด",
+    category: "ศาสตร์มืด",
+    reqLevel: 12,
+    price: 4200,
+    mpCost: 40,
+    cooldown: 3,
+    style: ButtonStyle.Danger,
+    desc: "ดาเมจ ×2.9 + เลือดออก 3 เทิร์น + โอกาส 40% ชะงักข้ามเทิร์น! (CD 3)",
+    pvpCost: 48,
+    pvpDesc: "38–48 ดาเมจทะลุเกราะ + เลือดออก 2 เทิร์น!",
+  },
+  avada_mastery: {
+    key: "avada_mastery",
+    emoji: "☠️",
+    name: "คำสาปพิฆาตต้องห้าม",
+    shortLabel: "พิฆาตLv15",
+    category: "ศาสตร์มืด",
+    reqLevel: 15,
+    price: 6500,
+    mpCost: 55,
+    cooldown: 4,
+    style: ButtonStyle.Danger,
+    desc: "สกิลระดับตำนาน Lv.15 ดาเมจทำลายล้าง ×3.8 + คริ +25%! (CD 4)",
+    pvpCost: 55,
+    pvpDesc: "46–56 ดาเมจทะลุเกราะ 100%!",
   },
 };
 
@@ -301,10 +455,10 @@ function buildSkillPanelPayload() {
     .setTitle("📚 ห้องสมุดฮอกวอตส์ & ศูนย์เรียนคาถา | Hogwarts Spellbook")
     .setDescription(
       "เรียนรู้คาถาถาวรใหม่ๆ เพื่อสร้าง **Build ประจำตัวที่ไม่ซ้ำใคร** นำไปลุยได้ทั้ง **🏰 ดันเจี้ยน 30 ชั้น** และ **⚡ ลานประลอง PvP**!\n\n" +
-        "• 🔥 **สายทำลายล้าง:** เพลิงผลาญ • พายุสายฟ้า • ระเบิดกัมปนาท • เพลิงปีศาจ\n" +
-        "• ❄️ **สายคุมเกม:** เฉือนคม • แช่แข็งข้ามเทิร์น • คาถางงงวย • พิษบาซิลิสก์\n" +
-        "• 💚 **สายซัพพอร์ตปาร์ตี้:** ผู้พิทักษ์ • ✨ แสงฟื้นฟูหมู่ทั้งตี้ • 🏰 กางเกราะหมู่ทั้งตี้\n" +
-        "• 💀 **สายศาสตร์มืด:** 🩸 ดูดพลังชีวิต • ☄️ เพลิงปีศาจ *(ซื้อเรียนถาวร ใช้ได้ตลอด!)*\n\n" +
+        "• 🔥 **สายทำลายล้าง (6 สกิล):** เพลิงผลาญ • ทำลายล้าง • พายุสายฟ้า • ระเบิดกัมปนาท • เพลิงระเบิด • อุกกาบาตเวท\n" +
+        "• ❄️ **สายคุมเกม (6 สกิล):** เฉือนคม • แช่แข็ง • งงงวย • โซ่ตรวน • พิษบาซิลิสก์ • หยุดเวลา (75%!)\n" +
+        "• 💚 **สายซัพพอร์ตปาร์ตี้ (6 สกิล):** เกราะเวท • ฟื้นฟู • ผู้พิทักษ์ • ฮีลหมู่ทั้งตี้ • เกราะหมู่ทั้งตี้ • บทเพลงฟีนิกซ์\n" +
+        "• 💀 **สายศาสตร์มืด (6 สกิล):** ศรความมืด • กัดกร่อน • ดูดเลือด • เพลิงปีศาจ • กรีดแทงขั้นสุด • คำสาปพิฆาต Lv.15\n\n" +
         "⚔️ **ดันเจี้ยน:** จัดชุดสกิลเองได้ **4 ช่อง** *(+ ปลดอาวุธตีฟื้นมานาฟรี)*\n" +
         "⚡ **ลานประลอง PvP:** พก **1 สกิลประจำตัว (Signature Skill)** ใช้เป็นท่าไม้ตายได้ 1 ครั้ง/แมตช์!"
     )
@@ -407,22 +561,36 @@ function buildMySpellbookView(userId, displayName, notice = "") {
   return { embeds: [embed], components: [row] };
 }
 
-// ===== มุมมองร้านค้าตำราคาถา =====
+// ===== มุมมองร้านค้าตำราคาถา (จัดแบ่ง 4 สายอ่านง่าย ครบทั้ง 20 ตำรา!) =====
 function buildSkillShopView(userId, notice = "") {
   const setup = getUserSkillSetup(userId);
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
 
-  const lines = BUYABLE_SKILLS.map((k) => {
-    const s = SKILLS[k];
-    const owned = setup.learned.includes(k);
-    const lvOk = setup.level >= s.reqLevel;
-    const status = owned
-      ? "✅ **[เรียนแล้ว]**"
-      : !lvOk
-        ? `🔒 *(ต้อง Lv.${s.reqLevel})*`
-        : `💰 \`${fmt(s.price)} G\``;
-    return `${s.emoji} **${s.name}** *[${s.category}]* — ${status}\n└ ${s.desc}`;
+  const categories = [
+    { key: "ทำลายล้าง", title: "🔥 สายทำลายล้าง (DPS)" },
+    { key: "คุมเกม", title: "❄️ สายคุมเกม / ดีบัฟ" },
+    { key: "ซัพพอร์ต", title: "💚 สายซัพพอร์ต / ปาร์ตี้" },
+    { key: "ศาสตร์มืด", title: "💀 สายศาสตร์มืด" },
+  ];
+
+  const fields = categories.map((cat) => {
+    const items = BUYABLE_SKILLS.map((k) => SKILLS[k]).filter(
+      (s) => s.category === cat.key
+    );
+    const val = items
+      .map((s) => {
+        const owned = setup.learned.includes(s.key);
+        const lvOk = setup.level >= s.reqLevel;
+        const badge = owned
+          ? "✅"
+          : !lvOk
+            ? `🔒Lv.${s.reqLevel}`
+            : `\`${fmt(s.price)} G\``;
+        return `${s.emoji} **${s.name}** (${badge}) — ${s.desc.split("(")[0].trim()}`;
+      })
+      .join("\n");
+    return { name: cat.title, value: val || "-" };
   });
 
   const buyOptions = BUYABLE_SKILLS.filter((k) => !setup.learned.includes(k)).map(
@@ -446,11 +614,11 @@ function buildSkillShopView(userId, notice = "") {
 
   const header = notice ? `${notice}\n\n` : "";
   const embed = new EmbedBuilder()
-    .setTitle("🛒 ร้านตำราคาถาฮอกวอตส์ (เรียนครั้งเดียวติดตัวถาวร!)")
+    .setTitle("🛒 ร้านตำราคาถาฮอกวอตส์ (20 ตำรา • เรียนถาวร!)")
     .setDescription(
-      `${header}⭐ เลเวลของคุณ: **Lv.${setup.level}** | 💰 เงิน: **${fmt(ecoUser.galleons)} G**\n\n` +
-        `${lines.join("\n")}`
+      `${header}⭐ เลเวลของคุณ: **Lv.${setup.level}** | 💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 เรียนแล้ว **${setup.learned.length}/${SKILL_ORDER.length}** สกิล`
     )
+    .addFields(fields)
     .setColor(0x9b59b6);
 
   const components = [];
