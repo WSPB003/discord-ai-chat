@@ -77,6 +77,35 @@ function notifySkillPublicEvent(channelId) {
   }
 }
 
+function getSkillChannelId() {
+  return process.env.SKILL_CHANNEL_ID?.trim() || "1587759617629225041";
+}
+
+// ส่งประกาศผลสอบไปยังห้อง #ศูนย์เรียนคาถา เสมอ (ไม่เด้งไปโผล่ในห้อง #ดันเจี้ยน หรือห้องอื่น!)
+async function sendSkillPublicAnnouncement(interaction, text) {
+  const skillChId = getSkillChannelId();
+  let targetChannel = null;
+
+  if (skillChId) {
+    if (interaction.channelId === skillChId && interaction.channel) {
+      targetChannel = interaction.channel;
+    } else if (interaction.client?.channels?.fetch) {
+      targetChannel = await interaction.client.channels
+        .fetch(skillChId)
+        .catch(() => null);
+    }
+  }
+
+  if (!targetChannel) {
+    targetChannel = interaction.channel || null;
+  }
+
+  if (targetChannel?.isTextBased?.() || typeof targetChannel?.send === "function") {
+    await targetChannel.send(text).catch(() => {});
+    notifySkillPublicEvent(targetChannel.id || skillChId);
+  }
+}
+
 // ===== แค็ตตาล็อก 24 สกิลประจำตัว (4 สาย • สายละ 6 ขั้น — เรียนเรียงตามสาย ไม่ติดล็อกเลเวล!) =====
 const SKILLS = {
   // ===== 🔥 สายทำลายล้าง (6 ขั้น) =====
@@ -1487,17 +1516,13 @@ async function handleSkillInteraction(interaction) {
         })
       );
 
-      if (interaction.channel) {
-        const darkNote = skill.darkBacklash
-          ? " • 🩹 โดนศาสตร์มืดสะท้อนส่งห้องพยาบาล!"
-          : "";
-        await interaction.channel
-          .send(
-            `💥 **สอบไม่ผ่าน!** <@${userId}> สอบฝึกคาถา ${tier.emoji}${skill.emoji} **${skill.name}** พลาดในด่านที่ ${session.stageIdx + 1}/${session.totalStages} *(คืนค่าเรียน 50%${darkNote})*`
-          )
-          .catch(() => {});
-        notifySkillPublicEvent(interaction.channelId);
-      }
+      const darkNote = skill.darkBacklash
+        ? " • 🩹 โดนศาสตร์มืดสะท้อนส่งห้องพยาบาล!"
+        : "";
+      await sendSkillPublicAnnouncement(
+        interaction,
+        `💥 **สอบไม่ผ่าน!** <@${userId}> สอบฝึกคาถา ${tier.emoji}${skill.emoji} **${skill.name}** พลาดในด่านที่ ${session.stageIdx + 1}/${session.totalStages} *(คืนค่าเรียน 50%${darkNote})*`
+      );
 
       if (skill.darkBacklash) {
         await sendToHospital(interaction.client, [userId], {
@@ -1539,14 +1564,11 @@ async function handleSkillInteraction(interaction) {
       })
     );
 
-    if (interaction.channel) {
-      const pubMsg =
-        skill.tier === "high" || skill.tier === "master"
-          ? `🎓✨ **สอบผ่านแล้ว!!** <@${userId}> บรรลุหลักสูตร **${tier.emoji} ${tier.label}** — ได้รับคาถา ${skill.emoji} **${skill.name}** ถาวรแล้ว!!`
-          : `🎓 **สอบผ่าน!** <@${userId}> เรียนจบคาถา ${tier.emoji}${skill.emoji} **${skill.name}** *(ผ่าน ${session.totalStages}/${session.totalStages} ด่าน)* แล้ว!`;
-      await interaction.channel.send(pubMsg).catch(() => {});
-      notifySkillPublicEvent(interaction.channelId);
-    }
+    const pubMsg =
+      skill.tier === "high" || skill.tier === "master"
+        ? `🎓✨ **สอบผ่านแล้ว!!** <@${userId}> บรรลุหลักสูตร **${tier.emoji} ${tier.label}** — ได้รับคาถา ${skill.emoji} **${skill.name}** ถาวรแล้ว!!`
+        : `🎓 **สอบผ่าน!** <@${userId}> เรียนจบคาถา ${tier.emoji}${skill.emoji} **${skill.name}** *(ผ่าน ${session.totalStages}/${session.totalStages} ด่าน)* แล้ว!`;
+    await sendSkillPublicAnnouncement(interaction, pubMsg);
     return true;
   }
 
