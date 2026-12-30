@@ -207,7 +207,7 @@ function getFloorSpec(floor) {
   const isAbyssBoss = isBoss && f >= 25; // บอสชั้น 25, 29, 30: บอสมหาภัยระดับอเวจี (ตีหมู่ทุกท่า + ร่างแท้จริง + สกิลครบชุด!)
   const diffMult = isNightmare ? 2.0 : 1.0;
   const abyssHpMult =
-    f >= 30 ? 18.4 : f === 29 ? 6.2 : isAbyssBoss ? 3.2 : isAbyssZone ? 1.5 : 1.0;
+    f >= 30 ? 12.85 : f === 29 ? 6.2 : isAbyssBoss ? 3.2 : isAbyssZone ? 1.5 : 1.0;
   const abyssAtkMult =
     f >= 30 ? 2.8 : f === 29 ? 2.4 : isAbyssBoss ? 1.65 : isAbyssZone ? 1.35 : 1.0;
   const rewardGoldMult =
@@ -1990,7 +1990,7 @@ function applyBossTurn(battle, targets) {
       if (picked === "abyss_heal") {
         battle.bossHealCount = (battle.bossHealCount || 0) + 1;
         const rawHeal = Math.min(
-          battle.spec?.floor >= 30 ? 10000 : Infinity,
+          battle.spec?.floor >= 30 ? 7000 : Infinity,
           Math.max(120, Math.round(battle.bossMaxHp * 0.14))
         );
         const { actual: actualHeal, antiNote } = applyBossHealWithAntiHeal(rawHeal);
