@@ -14,6 +14,7 @@ const MINING_STATS_FILE = path.join(DATA_DIR, "mining-stats.json");
 const CRIME_STATS_FILE = path.join(DATA_DIR, "crime-stats.json");
 const RPG_STATS_FILE = path.join(DATA_DIR, "rpg-stats.json");
 const PETS_FILE = path.join(DATA_DIR, "pets-stats.json");
+const ANGPAO_FILE = path.join(DATA_DIR, "angpao.json");
 const PANELS_FILE = path.join(DATA_DIR, "panels.json");
 
 const FLUSH_DEBOUNCE_MS = 1200; // รวมรอบเขียนไฟล์ภายใน 1.2 วิ ลด Disk I/O บน Railway
@@ -570,6 +571,15 @@ function resetUserData(userId, { includeStats = true } = {}) {
   }
 }
 
+// ===== ระบบอั่งเปา (data/angpao.json) =====
+function loadAngpaos() {
+  return readJsonSafe(ANGPAO_FILE);
+}
+
+function saveAngpaos(data) {
+  saveJsonCached(ANGPAO_FILE, data);
+}
+
 // ===== UI Panels Message IDs (data/panels.json) =====
 function loadPanels() {
   return readJsonSafe(PANELS_FILE);
@@ -589,6 +599,7 @@ module.exports = {
   CRIME_STATS_FILE,
   RPG_STATS_FILE,
   PETS_FILE,
+  ANGPAO_FILE,
   PANELS_FILE,
   START_GALLEONS,
   flushAllCaches,
@@ -617,6 +628,8 @@ module.exports = {
   loadPetStats,
   savePetStats,
   getPetUser,
+  loadAngpaos,
+  saveAngpaos,
   resetAllPlayerData,
   resetUserData,
   loadPanels,

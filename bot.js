@@ -155,6 +155,16 @@ const {
   cleanupPetsOnShutdown,
 } = require("./pets");
 const {
+  isAngpaoCommand,
+  buildAngpaoPanelPayload,
+  initAngpaoTimers,
+  cleanupAngpaoOnShutdown,
+  hasActiveAngpaoInChannel,
+  handleAngpaoCommand,
+  handleAngpaoInteraction,
+  setOnAngpaoPublicEvent,
+} = require("./angpao");
+const {
   DATA_DIR,
   START_GALLEONS,
   loadPanels,
@@ -254,6 +264,13 @@ function getPetChannelId() {
     process.env.PET_CHANNEL_ID?.trim() ||
     process.env.PETS_CHANNEL_ID?.trim() ||
     "1587863640856600676,1587858042656006285"
+  );
+}
+
+function getAngpaoChannelId() {
+  return (
+    process.env.ANGPAO_CHANNEL_ID?.trim() ||
+    "1587787271934050464"
   );
 }
 
@@ -710,6 +727,7 @@ function getAllChannelRaws() {
     random: getRandomChannelId() || "",
     leaderboard: getLeaderboardChannelId() || "",
     pet: getPetChannelId() || "",
+    angpao: getAngpaoChannelId() || "",
     target: process.env.TARGET_CHANNEL_ID?.trim() || "",
   };
 }
@@ -914,6 +932,11 @@ setOnPetPublicEvent((channelId) => {
   if (!channelId || !hasChannelId(getAllChannelRaws().pet, channelId)) return;
   scheduleStickyPanel("pet", channelId, () => buildPetsPanelPayload(), 1800);
 });
+setOnAngpaoPublicEvent((channelId) => {
+  if (!channelId || !hasChannelId(getAllChannelRaws().angpao, channelId)) return;
+  if (hasActiveAngpaoInChannel(channelId)) return;
+  scheduleStickyPanel("angpao", channelId, () => buildAngpaoPanelPayload(), 2200);
+});
 
 async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
   const raw = getAllChannelRaws();
@@ -938,6 +961,7 @@ async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
       ch: raw.leaderboard,
       payload: () => buildLeaderboardPanelPayloadResolved({ client: targetClient }),
     },
+    { key: "angpao", ch: raw.angpao, payload: () => buildAngpaoPanelPayload() },
   ];
 
   let syncedCount = 0;
@@ -986,6 +1010,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   });
 
   await syncAllPanels(readyClient, { forceRepost: false });
+  await initAngpaoTimers(readyClient);
 
   // อัปเดตกระดานหอเกียรติยศอัตโนมัติทุก 5 นาที (แก้ข้อความเดิม ไม่สแปมห้อง • รองรับหลายเซิร์ฟ!)
   const lbChIds = parseChannelIds(getLeaderboardChannelId());
@@ -1029,6 +1054,7 @@ client.on(Events.MessageCreate, async (message) => {
   const randomChannelId = resolveGuildCh(rawCh.random);
   const leaderboardChannelId = resolveGuildCh(rawCh.leaderboard);
   const petChannelId = resolveGuildCh(rawCh.pet);
+  const angpaoChannelId = resolveGuildCh(rawCh.angpao);
 
   // ===== คำสั่งแอดมินรีเฟรชบอททั้งระบบจากแชทไหนก็ได้ (!refreshbot / !rebot / !รีบอท / !refresh all / !restartbot) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1350,6 +1376,25 @@ client.on(Events.MessageCreate, async (message) => {
         payload,
         { forceRepost: true }
       );
+      if (angpaoChannelId && message.channelId === angpaoChannelId) {
+        await syncPanelMessage(
+          client,
+          angpaoChannelId,
+          "angpao",
+          buildAngpaoPanelPayload(),
+          { forceRepost: true }
+        );
+      }
+      return;
+    }
+    if (angpaoChannelId && message.channelId === angpaoChannelId) {
+      await syncPanelMessage(
+        client,
+        angpaoChannelId,
+        "angpao",
+        buildAngpaoPanelPayload(),
+        { forceRepost: true }
+      );
       return;
     }
     // ถ้าแอดมินพิมพ์ !refresh ในแชทอื่นๆ ที่ไม่ใช่ห้องแผงปุ่มกด -> รีเฟรชบอททั้งระบบให้เลย!
@@ -1556,18 +1601,47 @@ client.on(Events.MessageCreate, async (message) => {
         1800
       );
     } else if (leaderboardChannelId && message.channelId === leaderboardChannelId) {
-      scheduleStickyPanel(
-        "leaderboard",
-        leaderboardChannelId,
-        () =>
-          buildLeaderboardPanelPayloadResolved({
-            guild: message.guild,
-            client,
-          }),
-        1800
-      );
+      if (angpaoChannelId && message.channelId === angpaoChannelId) {
+        if (!hasActiveAngpaoInChannel(angpaoChannelId)) {
+          scheduleStickyPanel(
+            "angpao",
+            angpaoChannelId,
+            () => buildAngpaoPanelPayload(),
+            2000
+          );
+        }
+      } else {
+        scheduleStickyPanel(
+          "leaderboard",
+          leaderboardChannelId,
+          () =>
+            buildLeaderboardPanelPayloadResolved({
+              guild: message.guild,
+              client,
+            }),
+          1800
+        );
+      }
+    } else if (angpaoChannelId && message.channelId === angpaoChannelId) {
+      if (!hasActiveAngpaoInChannel(angpaoChannelId)) {
+        scheduleStickyPanel(
+          "angpao",
+          angpaoChannelId,
+          () => buildAngpaoPanelPayload(),
+          2000
+        );
+      }
     }
   };
+
+  // จัดการระบบอั่งเปา (!อั่งเปา / !angpao / !ซองแดง)
+  if (isAngpaoCommand(message.content)) {
+    await handleAngpaoCommand(message).catch((err) => {
+      console.error("[Angpao Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการระบบกล่องสุ่มเวทมนตร์ (!gacha / !กล่องสุ่ม) และสัตว์เลี้ยง (!pet / !สัตว์เลี้ยง)
   if (isGachaCommand(message.content)) {
@@ -1972,6 +2046,7 @@ client.on(Events.MessageCreate, async (message) => {
     (skillChannelId && message.channelId === skillChannelId) ||
     (randomChannelId && message.channelId === randomChannelId) ||
     (petChannelId && message.channelId === petChannelId) ||
+    (angpaoChannelId && message.channelId === angpaoChannelId) ||
     (leaderboardChannelId && message.channelId === leaderboardChannelId)
   ) {
     maybeStickyShopOrBank();
@@ -2213,6 +2288,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (handledGacha) return;
     const handledPet = await handlePetInteraction(interaction);
     if (handledPet) return;
+    const handledAngpao = await handleAngpaoInteraction(interaction);
+    if (handledAngpao) return;
     const handledVault = await handleVaultInteraction(interaction);
     if (handledVault) return;
     const handledBank = await handleBankInteraction(interaction);
@@ -2266,6 +2343,7 @@ async function shutdown(signal) {
       cleanupRandomizerOnShutdown(),
       cleanupLeaderboardOnShutdown(),
       cleanupPetsOnShutdown(),
+      cleanupAngpaoOnShutdown(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
