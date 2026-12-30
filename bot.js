@@ -173,6 +173,13 @@ const {
   cleanupPotionsOnShutdown,
 } = require("./potions");
 const {
+  isFortuneCommand,
+  buildFortunePanelPayload,
+  handleFortuneCommand,
+  handleFortuneInteraction,
+  setOnFortunePublicEvent,
+} = require("./fortune");
+const {
   DATA_DIR,
   START_GALLEONS,
   loadPanels,
@@ -287,6 +294,14 @@ function getPotionChannelId() {
     process.env.POTION_CHANNEL_ID?.trim() ||
     process.env.POTIONS_CHANNEL_ID?.trim() ||
     "1587944860990705704"
+  );
+}
+
+function getFortuneChannelId() {
+  return (
+    process.env.FORTUNE_CHANNEL_ID?.trim() ||
+    process.env.DIVINATION_CHANNEL_ID?.trim() ||
+    "1587967655740969040"
   );
 }
 
@@ -745,6 +760,7 @@ function getAllChannelRaws() {
     pet: getPetChannelId() || "",
     angpao: getAngpaoChannelId() || "",
     potion: getPotionChannelId() || "",
+    fortune: getFortuneChannelId() || "",
     target: process.env.TARGET_CHANNEL_ID?.trim() || "",
   };
 }
@@ -958,6 +974,10 @@ setOnPotionPublicEvent((channelId) => {
   if (!channelId || !hasChannelId(getAllChannelRaws().potion, channelId)) return;
   scheduleStickyPanel("potion", channelId, () => buildPotionsPanelPayload(), 1800);
 });
+setOnFortunePublicEvent((channelId) => {
+  if (!channelId || !hasChannelId(getAllChannelRaws().fortune, channelId)) return;
+  scheduleStickyPanel("fortune", channelId, () => buildFortunePanelPayload(), 1800);
+});
 
 async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
   const raw = getAllChannelRaws();
@@ -984,6 +1004,7 @@ async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
     },
     { key: "angpao", ch: raw.angpao, payload: () => buildAngpaoPanelPayload() },
     { key: "potion", ch: raw.potion, payload: () => buildPotionsPanelPayload() },
+    { key: "fortune", ch: raw.fortune, payload: () => buildFortunePanelPayload() },
   ];
 
   let syncedCount = 0;
@@ -1079,6 +1100,7 @@ client.on(Events.MessageCreate, async (message) => {
   const petChannelId = resolveGuildCh(rawCh.pet);
   const angpaoChannelId = resolveGuildCh(rawCh.angpao);
   const potionChannelId = resolveGuildCh(rawCh.potion);
+  const fortuneChannelId = resolveGuildCh(rawCh.fortune);
 
   // ===== คำสั่งแอดมินรีเฟรชบอททั้งระบบจากแชทไหนก็ได้ (!refreshbot / !rebot / !รีบอท / !refresh all / !restartbot) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1431,6 +1453,16 @@ client.on(Events.MessageCreate, async (message) => {
       );
       return;
     }
+    if (fortuneChannelId && message.channelId === fortuneChannelId) {
+      await syncPanelMessage(
+        client,
+        fortuneChannelId,
+        "fortune",
+        buildFortunePanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
     // ถ้าแอดมินพิมพ์ !refresh ในแชทอื่นๆ ที่ไม่ใช่ห้องแผงปุ่มกด -> รีเฟรชบอททั้งระบบให้เลย!
     if (trimmedLower === "!refresh" && isServerAdmin(message)) {
       const statusMsg = await message.reply({
@@ -1675,8 +1707,39 @@ client.on(Events.MessageCreate, async (message) => {
         () => buildPotionsPanelPayload(),
         1800
       );
+    } else if (fortuneChannelId && message.channelId === fortuneChannelId) {
+      scheduleStickyPanel(
+        "fortune",
+        fortuneChannelId,
+        () => buildFortunePanelPayload(),
+        1800
+      );
     }
   };
+
+  // จัดการห้องดูดวง / พยากรณ์ (!ดูดวง / !ดวง / !เซียมซี / !fortune / !tarot)
+  if (isFortuneCommand(message.content)) {
+    if (fortuneChannelId && message.channelId !== fortuneChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === shopChannelId ||
+        message.channelId === bankChannelId
+      ) {
+        await message.reply({
+          content: `จะดูดวงไปห้องพยากรณ์ <#${fortuneChannelId}> นู่นเพื่อน 🔮`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+    await handleFortuneCommand(message).catch((err) => {
+      console.error("[Fortune Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการห้องปรุงยา (!ปรุงยา / !ยา / !potion / !brew)
   if (isPotionCommand(message.content)) {
@@ -2116,6 +2179,7 @@ client.on(Events.MessageCreate, async (message) => {
     (petChannelId && message.channelId === petChannelId) ||
     (angpaoChannelId && message.channelId === angpaoChannelId) ||
     (potionChannelId && message.channelId === potionChannelId) ||
+    (fortuneChannelId && message.channelId === fortuneChannelId) ||
     (leaderboardChannelId && message.channelId === leaderboardChannelId)
   ) {
     maybeStickyShopOrBank();
@@ -2366,6 +2430,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (handledAngpao) return;
     const handledPotion = await handlePotionInteraction(interaction);
     if (handledPotion) return;
+    const handledFortune = await handleFortuneInteraction(interaction);
+    if (handledFortune) return;
     const handledVault = await handleVaultInteraction(interaction);
     if (handledVault) return;
     const handledBank = await handleBankInteraction(interaction);
