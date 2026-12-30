@@ -21,6 +21,7 @@ const { SHOP_ITEMS } = require("./shop");
 const { sendToHospital } = require("./hospital");
 const {
   REGEN_AMOUNT,
+  REGEN_INTERVAL_MINUTES,
   PEPPERUP_RESTORE,
   formatWait,
   getEnergyState,
@@ -757,7 +758,7 @@ function buildWorkPanelPayload() {
         "**⚡ 6 งานด่วนใหม่ (คูลดาวน์ `6 วิ` • สเตมิน่า `⚡2` • XP น้อยลง):**\n" +
         "• 📚 **จัดห้องสมุด** (`20–35 G`) • 🧹 **ขัดไม้กวาด** (`22–40 G`) • 🍳 **ช่วยครัวเอลฟ์** (`25–42 G` + ทิป)\n" +
         "• 🕯️ **จุดเทียนโถง** (`25–45 G`) • 🔭 **ส่องดาว** (`30–50 G`) • 🛡️ **เฝ้ายามปราสาท** (`35–60 G` • พลาด `-15 G`)\n\n" +
-        `⚡ *สเตมิน่าเต็ม 100 ฟื้นอัตโนมัติ **+${REGEN_AMOUNT} ⚡/นาที** (หรือดื่ม **🧪 น้ำยาชูกำลัง** ฟื้น **+${PEPPERUP_RESTORE} ⚡**)*\n` +
+        `⚡ *สเตมิน่าเต็ม 100 ฟื้นอัตโนมัติ **+${REGEN_AMOUNT} ⚡ / ${REGEN_INTERVAL_MINUTES} นาที** (หรือดื่ม **🧪 น้ำยาชูกำลัง** ฟื้น **+${PEPPERUP_RESTORE} ⚡**)*\n` +
         "⏱️ *คูลดาวน์แยกแต่ละงาน กดทำสลับกันได้ครบทุกงาน! • ยศยิ่งสูง ค่าแรงยิ่งเพิ่มสูงสุด +40%!*"
     )
     .setColor(0x8e44ad);

@@ -7,8 +7,9 @@ const {
 const { loadEconomy, saveEconomy, getEconomyUser } = require("./storage");
 
 const MAX_ENERGY = 100;
-const REGEN_AMOUNT = 2; // ฟื้น +2 สเตมิน่า
-const REGEN_INTERVAL_MS = 60 * 1000; // ทุก 1 นาที (เต็ม 100 ใน 50 นาที)
+const REGEN_AMOUNT = 3; // ฟื้น +3 สเตมิน่า
+const REGEN_INTERVAL_MS = 5 * 60 * 1000; // ทุก 5 นาที
+const REGEN_INTERVAL_MINUTES = 5;
 const PEPPERUP_RESTORE = 50; // ดื่มน้ำยาชูกำลังฟื้น +50 สเตมิน่า
 
 function makeEnergyBar(current, max = MAX_ENERGY, length = 7) {
@@ -19,8 +20,12 @@ function makeEnergyBar(current, max = MAX_ENERGY, length = 7) {
 
 function formatWait(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
+  if (hours > 0) {
+    return `${hours} ชม. ${mins} นาที`;
+  }
   return mins > 0
     ? `${mins} นาที ${secs < 10 ? "0" : ""}${secs} วิ`
     : `${secs} วินาที`;
@@ -190,7 +195,7 @@ function buildLowEnergyReply(check) {
   return {
     content:
       `⚡ **สเตมิน่าไม่พอเพื่อน!** ต้องการ **${check.cost} ⚡** *(ตอนนี้มี **${check.stamina}/${check.maxStamina} ⚡**)*\n` +
-      `⏳ พักฟื้นอัตโนมัติอีก **${formatWait(check.waitMs)}** *(ฟื้น +${REGEN_AMOUNT} ⚡/นาที)* ${drinkHint}`,
+      `⏳ พักฟื้นอัตโนมัติอีก **${formatWait(check.waitMs)}** *(ฟื้น +${REGEN_AMOUNT} ⚡ / ${REGEN_INTERVAL_MINUTES} นาที)* ${drinkHint}`,
     components,
     flags: MessageFlags.Ephemeral,
   };
@@ -244,6 +249,7 @@ module.exports = {
   MAX_ENERGY,
   REGEN_AMOUNT,
   REGEN_INTERVAL_MS,
+  REGEN_INTERVAL_MINUTES,
   PEPPERUP_RESTORE,
   makeEnergyBar,
   formatWait,
