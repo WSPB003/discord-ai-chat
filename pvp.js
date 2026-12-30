@@ -16,6 +16,7 @@ const {
   getUserSkillSetup,
 } = require("./skills");
 const { sendToHospital, getHospitalChannelId } = require("./hospital");
+const { formatChannelRefForGuild } = require("./channels");
 const { MAX_LOAN, getMaxStamina, addMoney, removeMoney } = require("./bank");
 const {
   loadPvpStats,
@@ -1142,6 +1143,7 @@ function resetPendingTimeout(duelId, msg) {
 async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
   const duel = activeDuels.get(duelId);
   const channelId = duel?.message?.channelId || null;
+  const guildId = duel?.message?.guildId || null;
   const discordClient = duel?.message?.client || null;
   const result = recordDuelResult(winner.id, loser.id);
   endDuel(duelId);
@@ -1150,10 +1152,15 @@ async function finishMatch(updateUI, duelId, winner, loser, summaryLog) {
   const hospRes = await sendToHospital(discordClient, [loser.id], {
     severity,
     reason: `พ่ายแพ้การประลองเวท 1v1 ให้กับ ${winner.name}`,
+    guildId,
   });
 
-  const hospChId = getHospitalChannelId();
-  const hospWhere = hospChId ? `<#${hospChId}>` : "ห้องพยาบาล";
+  const hospWhere = formatChannelRefForGuild(
+    discordClient,
+    getHospitalChannelId(),
+    guildId,
+    "ห้องพยาบาล"
+  );
   const potNote =
     hospRes.tier.potionCost > 0
       ? ` หรือใช้ 🧪 น้ำยาฟื้นฟู ${hospRes.tier.potionCost} ขวดฟรี!`

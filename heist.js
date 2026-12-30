@@ -672,6 +672,7 @@ async function finishGangHeist(lobby, interaction = null) {
       minutes: DRAGON_HEIST.jailMinutes,
       bailCost: DRAGON_HEIST.bailCost,
       reason: DRAGON_HEIST.reason,
+      guildId: lobby.message?.guildId || null,
     });
   }
 
@@ -1192,6 +1193,7 @@ async function handleHeistInteraction(interaction) {
         minutes: 60,
         bailCost: 350,
         reason: `พยายามล้วงกระเป๋าเพื่อนแล้วโดนจับได้คาหนังคาเขา`,
+        guildId: interaction.guildId || null,
       });
 
       await interaction.channel
@@ -1339,6 +1341,7 @@ async function handleHeistInteraction(interaction) {
         minutes: heist.jailMinutes,
         bailCost: heist.bailCost,
         reason: heist.reason,
+        guildId: interaction.guildId || null,
       });
 
       await interaction.channel
@@ -1496,6 +1499,7 @@ async function handleHeistInteraction(interaction) {
         minutes: heist.jailMinutes,
         bailCost: heist.bailCost,
         reason: heist.reason,
+        guildId: interaction.guildId || null,
       });
 
       await interaction.channel

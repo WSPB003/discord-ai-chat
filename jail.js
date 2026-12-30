@@ -18,6 +18,10 @@ const {
   saveEconomy,
   getEconomyUser,
 } = require("./storage");
+const {
+  resolveChannelForGuild,
+  formatChannelRefForGuild,
+} = require("./channels");
 
 const ESCAPE_COOLDOWN_MS = 2 * 60 * 1000; // คูลดาวน์แหกคุก 2 นาที
 const ESCAPE_SUCCESS_CHANCE = 0.3; // โอกาสแหกคุกสำเร็จ 30%
@@ -145,11 +149,15 @@ function getAllActivePrisoners() {
   return list;
 }
 
-function formatJailBlockMessage(userId) {
+function formatJailBlockMessage(userId, client = null, guildId = null) {
   const st = getJailStatus(userId);
   if (!st.jailed) return "";
-  const jailChId = getJailChannelId();
-  const where = jailChId ? `ที่ห้อง <#${jailChId}>` : "ที่ห้องคุกอัซคาบัน";
+  const jailRaw = getJailChannelId();
+  const where = guildId && client
+    ? formatChannelRefForGuild(client, jailRaw, guildId, "ด้วยคำสั่ง !jail / !bail")
+    : jailRaw
+      ? `ที่ห้อง <#${jailRaw.split(/[,\s]+/)[0]}>`
+      : "ที่ห้องคุกอัซคาบัน";
   return (
     `⛓️ **มึงยังติดคุกอัซคาบันอยู่เพื่อน!** *(ข้อหา: ${st.reason})*\n` +
     `⏳ เหลือโทษอีก **${formatDuration(st.remainingMs)}** • 💵 ค่าประกันตัว: **${fmt(st.bailCost)} G**\n` +
@@ -157,11 +165,17 @@ function formatJailBlockMessage(userId) {
   );
 }
 
-// ===== ส่งผู้เล่นเข้าคุกอัซคาบัน (เดี่ยว) =====
+// ===== ส่งผู้เล่นเข้าคุกอัซคาบัน (เดี่ยว • ส่งประกาศเฉพาะเซิร์ฟที่เกิดเหตุ!) =====
 async function sendToJail(
   client,
   userId,
-  { minutes = 5, bailCost = 300, reason = "ปล้นไม่สำเร็จ", announce = true } = {}
+  {
+    minutes = 5,
+    bailCost = 300,
+    reason = "ปล้นไม่สำเร็จ",
+    announce = true,
+    guildId = null,
+  } = {}
 ) {
   const stats = loadCrimeStats();
   const u = getCrimeUser(stats, userId);
@@ -178,6 +192,7 @@ async function sendToJail(
       minutes,
       bailCost: u.bailCost,
       reason,
+      guildId,
     });
   }
   return getJailStatus(userId);
@@ -187,7 +202,12 @@ async function sendToJail(
 async function sendGroupToJail(
   client,
   userIds,
-  { minutes = 12, bailCost = 800, reason = "ปล้นห้องนิรภัยมังกรไม่สำเร็จ" } = {}
+  {
+    minutes = 12,
+    bailCost = 800,
+    reason = "ปล้นห้องนิรภัยมังกรไม่สำเร็จ",
+    guildId = null,
+  } = {}
 ) {
   const stats = loadCrimeStats();
   const now = Date.now();
@@ -202,15 +222,19 @@ async function sendGroupToJail(
   }
   saveCrimeStats(stats);
 
-  await postJailWarrant(client, userIds, { minutes, bailCost, reason });
+  await postJailWarrant(client, userIds, { minutes, bailCost, reason, guildId });
 }
 
-async function postJailWarrant(client, userIds, { minutes, bailCost, reason }) {
-  const jailChId = getJailChannelId();
-  if (!jailChId || !client) return;
+async function postJailWarrant(
+  client,
+  userIds,
+  { minutes, bailCost, reason, guildId = null }
+) {
+  const jailRaw = getJailChannelId();
+  if (!jailRaw || !client) return;
 
   try {
-    const channel = await client.channels.fetch(jailChId);
+    const channel = await resolveChannelForGuild(client, jailRaw, guildId);
     if (!channel || !channel.isTextBased()) return;
 
     const mentions = userIds.map((id) => `<@${id}>`).join(", ");
@@ -243,7 +267,7 @@ async function postJailWarrant(client, userIds, { minutes, bailCost, reason }) {
     }
 
     await channel.send({ embeds: [embed], components });
-    if (onJailPublicEvent) onJailPublicEvent(jailChId);
+    if (onJailPublicEvent) onJailPublicEvent(channel.id);
   } catch (err) {
     console.error("[Jail Warrant Error]", err.message);
   }

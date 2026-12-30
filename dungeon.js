@@ -2055,6 +2055,7 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
       minutes: spec.hospitalMinutes,
       healCost: spec.hospitalCost,
       reason: `แพ้ ${spec.enemyName} ที่ดันเจี้ยนชั้น ${spec.floor}`,
+      guildId: party.guildId || party.message?.guildId || null,
     });
   }
 
@@ -2198,6 +2199,7 @@ async function createPartyDungeonLobby(interaction, floor) {
     turn: 1,
     turnIndex: 0,
     channelId: interaction.channelId,
+    guildId: interaction.guildId || null,
     client: interaction.client,
     message: null,
     lobbyTimeout: null,
@@ -2573,6 +2575,7 @@ async function handleDungeonInteraction(interaction) {
         minutes: run.spec.hospitalMinutes,
         healCost: run.spec.hospitalCost,
         reason: `แพ้ ${run.spec.enemyName} ที่ดันเจี้ยนชั้น ${run.spec.floor}`,
+        guildId: interaction.guildId || null,
       });
       return true;
     }

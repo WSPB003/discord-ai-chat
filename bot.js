@@ -151,6 +151,12 @@ const {
   getCacheStats,
 } = require("./storage");
 const { startAdminBridge, stopAdminBridge } = require("./adminBridge");
+const {
+  parseChannelIds,
+  hasChannelId,
+  findCachedChannelIdForGuild,
+  guildHasChannel,
+} = require("./channels");
 
 function isServerAdmin(message) {
   if (message.guild?.ownerId === message.author.id) return true;
@@ -664,6 +670,45 @@ function getShopChannelId() {
   )?.trim();
 }
 
+function getAllChannelRaws() {
+  return {
+    pvp: process.env.PVP_CHANNEL_ID?.trim() || "",
+    shop: getShopChannelId() || "",
+    bank: process.env.BANK_CHANNEL_ID?.trim() || "",
+    vault: process.env.VAULT_CHANNEL_ID?.trim() || "",
+    work: process.env.WORK_CHANNEL_ID?.trim() || "",
+    casino: process.env.CASINO_CHANNEL_ID?.trim() || "",
+    mine: process.env.MINE_CHANNEL_ID?.trim() || "",
+    upgrade: process.env.UPGRADE_CHANNEL_ID?.trim() || "",
+    heist: process.env.HEIST_CHANNEL_ID?.trim() || "",
+    jail: process.env.JAIL_CHANNEL_ID?.trim() || "",
+    hospital: process.env.HOSPITAL_CHANNEL_ID?.trim() || "",
+    dungeon: process.env.DUNGEON_CHANNEL_ID?.trim() || "",
+    skill: process.env.SKILL_CHANNEL_ID?.trim() || "",
+    random: getRandomChannelId() || "",
+    leaderboard: getLeaderboardChannelId() || "",
+    target: process.env.TARGET_CHANNEL_ID?.trim() || "",
+  };
+}
+
+function buildShopPayloadForChannel(targetClient, channelId) {
+  const raw = getAllChannelRaws();
+  const ch = targetClient?.channels?.cache?.get(channelId);
+  const hasBankInGuild = ch?.guildId
+    ? guildHasChannel(targetClient, raw.bank, ch.guildId)
+    : parseChannelIds(raw.bank).length > 0;
+  return buildShopPanelPayload({ includeBankButtons: !hasBankInGuild });
+}
+
+function buildMinePayloadForChannel(targetClient, channelId) {
+  const raw = getAllChannelRaws();
+  const ch = targetClient?.channels?.cache?.get(channelId);
+  const upgradeChId = ch?.guildId
+    ? findCachedChannelIdForGuild(targetClient, raw.upgrade, ch.guildId)
+    : parseChannelIds(raw.upgrade)[0] || "";
+  return buildMinePanelPayload({ upgradeChannelId: upgradeChId });
+}
+
 const panelSyncLocks = new Map();
 const panelDebounceTimers = new Map();
 
@@ -676,7 +721,8 @@ async function syncPanelMessage(
 ) {
   if (!channelId) return;
 
-  const prev = panelSyncLocks.get(panelKey) || Promise.resolve();
+  const lockKey = `${panelKey}:${channelId}`;
+  const prev = panelSyncLocks.get(lockKey) || Promise.resolve();
   const next = prev
     .catch(() => {})
     .then(async () => {
@@ -685,7 +731,10 @@ async function syncPanelMessage(
         if (!channel || !channel.isTextBased()) return;
 
         const panels = loadPanels();
-        const saved = panels[panelKey];
+        // รองรับทั้ง key แบบใหม่ (panelKey:channelId) และ key เดิม (panelKey) เพื่อไม่ส่งแผงซ้ำบนเซิร์ฟเดิม
+        const saved =
+          panels[lockKey] ||
+          (panels[panelKey]?.channelId === channelId ? panels[panelKey] : null);
 
         // เช็กว่าข้อความล่าสุดในห้องตอนนี้คือแผงเมนูอยู่แล้วหรือเปล่า
         const latestMsgs = await channel.messages
@@ -704,6 +753,10 @@ async function syncPanelMessage(
                   ? { ...payload, attachments: [] }
                   : payload;
               await existing.edit(editPayload);
+              if (!panels[lockKey]) {
+                panels[lockKey] = { channelId, messageId: existing.id };
+                savePanels(panels);
+              }
               return;
             }
             // ถ้าแผงเก่าโดนข้อความใหม่ดันขึ้นไปข้างบนแล้ว ให้ลบอันเก่าแล้วส่งลงล่างสุดแทน
@@ -712,24 +765,25 @@ async function syncPanelMessage(
         }
 
         const sent = await channel.send(payload);
-        panels[panelKey] = { channelId, messageId: sent.id };
+        panels[lockKey] = { channelId, messageId: sent.id };
         savePanels(panels);
       } catch (err) {
-        console.error(`[Panel Sync Error: ${panelKey}]`, err.message);
+        console.error(`[Panel Sync Error: ${lockKey}]`, err.message);
       }
     });
 
-  panelSyncLocks.set(panelKey, next);
+  panelSyncLocks.set(lockKey, next);
   return next;
 }
 
 function scheduleStickyPanel(panelKey, channelId, payloadFn, delayMs = 1500) {
   if (!channelId) return;
-  const oldTimer = panelDebounceTimers.get(panelKey);
+  const timerKey = `${panelKey}:${channelId}`;
+  const oldTimer = panelDebounceTimers.get(timerKey);
   if (oldTimer) clearTimeout(oldTimer);
 
   const timer = setTimeout(async () => {
-    panelDebounceTimers.delete(panelKey);
+    panelDebounceTimers.delete(timerKey);
     if (
       panelKey === "pvp" &&
       (hasActivePvpInChannel(channelId) || hasActiveTeamInChannel(channelId))
@@ -752,152 +806,113 @@ function scheduleStickyPanel(panelKey, channelId, payloadFn, delayMs = 1500) {
     await syncPanelMessage(client, channelId, panelKey, payload);
   }, delayMs);
   timer.unref?.();
-  panelDebounceTimers.set(panelKey, timer);
+  panelDebounceTimers.set(timerKey, timer);
 }
 
 // หลังจบศึก 1v1 หรือแข่งทีม (และไม่มีแมตช์ค้างอยู่ในห้อง) ให้ดึงแผงปุ่ม PvP ลงมาล่างสุดอัตโนมัติ
 function handlePvpRoomIdle(channelId) {
-  const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
-  if (!pvpChannelId) return;
-  if (channelId && channelId !== pvpChannelId) return;
-  scheduleStickyPanel("pvp", pvpChannelId, () => buildPvpPanelPayload(), 1200);
+  const raw = getAllChannelRaws();
+  if (!channelId || !hasChannelId(raw.pvp, channelId)) return;
+  scheduleStickyPanel("pvp", channelId, () => buildPvpPanelPayload(), 1200);
 }
 
 setOnPvpActivityEnded(handlePvpRoomIdle);
 setOnTeamActivityEnded(handlePvpRoomIdle);
 setOnWorkPublicAnnouncement((channelId) => {
-  const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
-  if (!workChannelId) return;
-  if (channelId && channelId !== workChannelId) return;
-  scheduleStickyPanel(
-    "work",
-    workChannelId,
-    () => buildWorkPanelPayload(),
-    1800
-  );
+  if (!channelId || !hasChannelId(getAllChannelRaws().work, channelId)) return;
+  scheduleStickyPanel("work", channelId, () => buildWorkPanelPayload(), 1800);
 });
 setOnCasinoPublicEvent((channelId) => {
-  const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
-  if (!casinoChannelId) return;
-  if (channelId && channelId !== casinoChannelId) return;
+  if (!channelId || !hasChannelId(getAllChannelRaws().casino, channelId)) return;
+  scheduleStickyPanel("casino", channelId, () => buildCasinoPanelPayload(), 1800);
+});
+setOnMiningPublicEvent((channelId) => {
+  if (!channelId || !hasChannelId(getAllChannelRaws().mine, channelId)) return;
   scheduleStickyPanel(
-    "casino",
-    casinoChannelId,
-    () => buildCasinoPanelPayload(),
+    "mine",
+    channelId,
+    () => buildMinePayloadForChannel(client, channelId),
     1800
   );
 });
-setOnMiningPublicEvent((channelId) => {
-  const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
-  if (!mineChannelId) return;
-  if (channelId && channelId !== mineChannelId) return;
-  scheduleStickyPanel("mine", mineChannelId, () => buildMinePanelPayload(), 1800);
-});
 setOnUpgradePublicEvent((channelId) => {
-  const upgradeChannelId = process.env.UPGRADE_CHANNEL_ID?.trim();
-  if (!upgradeChannelId) return;
-  if (channelId && channelId !== upgradeChannelId) return;
+  if (!channelId || !hasChannelId(getAllChannelRaws().upgrade, channelId)) return;
   scheduleStickyPanel(
     "upgrade",
-    upgradeChannelId,
+    channelId,
     () => buildUpgradeShopPanelPayload(),
     1800
   );
 });
 setOnJailPublicEvent((channelId) => {
-  const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
-  if (!jailChannelId) return;
-  if (channelId && channelId !== jailChannelId) return;
-  scheduleStickyPanel("jail", jailChannelId, () => buildJailPanelPayload(), 1800);
+  if (!channelId || !hasChannelId(getAllChannelRaws().jail, channelId)) return;
+  scheduleStickyPanel("jail", channelId, () => buildJailPanelPayload(), 1800);
 });
 setOnHeistPublicEvent((channelId) => {
-  const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
-  if (!heistChannelId) return;
-  if (channelId && channelId !== heistChannelId) return;
-  scheduleStickyPanel(
-    "heist",
-    heistChannelId,
-    () => buildHeistPanelPayload(),
-    1800
-  );
+  if (!channelId || !hasChannelId(getAllChannelRaws().heist, channelId)) return;
+  scheduleStickyPanel("heist", channelId, () => buildHeistPanelPayload(), 1800);
 });
 setOnHospitalPublicEvent((channelId) => {
-  const hospChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
-  if (!hospChannelId) return;
-  if (channelId && channelId !== hospChannelId) return;
+  if (!channelId || !hasChannelId(getAllChannelRaws().hospital, channelId)) return;
   scheduleStickyPanel(
     "hospital",
-    hospChannelId,
+    channelId,
     () => buildHospitalPanelPayload(),
     1800
   );
 });
 setOnSkillPublicEvent((channelId) => {
-  const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
-  if (!skillChannelId) return;
-  if (channelId && channelId !== skillChannelId) return;
-  scheduleStickyPanel(
-    "skill",
-    skillChannelId,
-    () => buildSkillPanelPayload(),
-    1800
-  );
+  if (!channelId || !hasChannelId(getAllChannelRaws().skill, channelId)) return;
+  scheduleStickyPanel("skill", channelId, () => buildSkillPanelPayload(), 1800);
 });
 setOnDungeonPublicEvent((channelId) => {
-  const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
-  if (!dungeonChannelId) return;
-  if (channelId && channelId !== dungeonChannelId) return;
+  if (!channelId || !hasChannelId(getAllChannelRaws().dungeon, channelId)) return;
   scheduleStickyPanel(
     "dungeon",
-    dungeonChannelId,
+    channelId,
     () => buildDungeonPanelPayload(),
     1800
   );
 });
 setOnRandomPublicEvent((channelId) => {
-  const randomChannelId = getRandomChannelId();
-  if (!randomChannelId) return;
-  if (channelId && channelId !== randomChannelId) return;
-  scheduleStickyPanel(
-    "random",
-    randomChannelId,
-    () => buildRandomPanelPayload(),
-    1800
-  );
+  if (!channelId || !hasChannelId(getAllChannelRaws().random, channelId)) return;
+  scheduleStickyPanel("random", channelId, () => buildRandomPanelPayload(), 1800);
 });
 
 async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
-  const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
+  const raw = getAllChannelRaws();
   const tasks = [
-    { key: "pvp", ch: process.env.PVP_CHANNEL_ID?.trim(), payload: () => buildPvpPanelPayload() },
-    { key: "shop", ch: getShopChannelId(), payload: () => buildShopPanelPayload({ includeBankButtons: !bankChannelId }) },
-    { key: "bank", ch: bankChannelId, payload: () => buildBankPanelPayload() },
-    { key: "vault", ch: process.env.VAULT_CHANNEL_ID?.trim(), payload: () => buildVaultPanelPayload() },
-    { key: "work", ch: process.env.WORK_CHANNEL_ID?.trim(), payload: () => buildWorkPanelPayload() },
-    { key: "casino", ch: process.env.CASINO_CHANNEL_ID?.trim(), payload: () => buildCasinoPanelPayload() },
-    { key: "mine", ch: process.env.MINE_CHANNEL_ID?.trim(), payload: () => buildMinePanelPayload() },
-    { key: "upgrade", ch: process.env.UPGRADE_CHANNEL_ID?.trim(), payload: () => buildUpgradeShopPanelPayload() },
-    { key: "heist", ch: process.env.HEIST_CHANNEL_ID?.trim(), payload: () => buildHeistPanelPayload() },
-    { key: "jail", ch: process.env.JAIL_CHANNEL_ID?.trim(), payload: () => buildJailPanelPayload() },
-    { key: "hospital", ch: process.env.HOSPITAL_CHANNEL_ID?.trim(), payload: () => buildHospitalPanelPayload() },
-    { key: "dungeon", ch: process.env.DUNGEON_CHANNEL_ID?.trim(), payload: () => buildDungeonPanelPayload() },
-    { key: "skill", ch: process.env.SKILL_CHANNEL_ID?.trim(), payload: () => buildSkillPanelPayload() },
-    { key: "random", ch: getRandomChannelId(), payload: () => buildRandomPanelPayload() },
+    { key: "pvp", ch: raw.pvp, payload: () => buildPvpPanelPayload() },
+    { key: "shop", ch: raw.shop, payload: (chId) => buildShopPayloadForChannel(targetClient, chId) },
+    { key: "bank", ch: raw.bank, payload: () => buildBankPanelPayload() },
+    { key: "vault", ch: raw.vault, payload: () => buildVaultPanelPayload() },
+    { key: "work", ch: raw.work, payload: () => buildWorkPanelPayload() },
+    { key: "casino", ch: raw.casino, payload: () => buildCasinoPanelPayload() },
+    { key: "mine", ch: raw.mine, payload: (chId) => buildMinePayloadForChannel(targetClient, chId) },
+    { key: "upgrade", ch: raw.upgrade, payload: () => buildUpgradeShopPanelPayload() },
+    { key: "heist", ch: raw.heist, payload: () => buildHeistPanelPayload() },
+    { key: "jail", ch: raw.jail, payload: () => buildJailPanelPayload() },
+    { key: "hospital", ch: raw.hospital, payload: () => buildHospitalPanelPayload() },
+    { key: "dungeon", ch: raw.dungeon, payload: () => buildDungeonPanelPayload() },
+    { key: "skill", ch: raw.skill, payload: () => buildSkillPanelPayload() },
+    { key: "random", ch: raw.random, payload: () => buildRandomPanelPayload() },
     {
       key: "leaderboard",
-      ch: getLeaderboardChannelId(),
+      ch: raw.leaderboard,
       payload: () => buildLeaderboardPanelPayloadResolved({ client: targetClient }),
     },
   ];
 
   let syncedCount = 0;
   for (const t of tasks) {
-    if (!t.ch) continue;
-    const resolvedPayload = await t.payload();
-    await syncPanelMessage(targetClient, t.ch, t.key, resolvedPayload, {
-      forceRepost,
-    });
-    syncedCount += 1;
+    const chIds = parseChannelIds(t.ch);
+    for (const chId of chIds) {
+      const resolvedPayload = await t.payload(chId);
+      await syncPanelMessage(targetClient, chId, t.key, resolvedPayload, {
+        forceRepost,
+      });
+      syncedCount += 1;
+    }
   }
   return syncedCount;
 }
@@ -935,16 +950,18 @@ client.once(Events.ClientReady, async (readyClient) => {
 
   await syncAllPanels(readyClient, { forceRepost: false });
 
-  // อัปเดตกระดานหอเกียรติยศอัตโนมัติทุก 5 นาที (แก้ข้อความเดิม ไม่สแปมห้อง)
-  const lbChId = getLeaderboardChannelId();
-  if (lbChId) {
+  // อัปเดตกระดานหอเกียรติยศอัตโนมัติทุก 5 นาที (แก้ข้อความเดิม ไม่สแปมห้อง • รองรับหลายเซิร์ฟ!)
+  const lbChIds = parseChannelIds(getLeaderboardChannelId());
+  if (lbChIds.length > 0) {
     startLeaderboardAutoRefresh(async () => {
       const payload = await buildLeaderboardPanelPayloadResolved({
         client: readyClient,
       });
-      await syncPanelMessage(readyClient, lbChId, "leaderboard", payload, {
-        forceRepost: false,
-      });
+      for (const chId of lbChIds) {
+        await syncPanelMessage(readyClient, chId, "leaderboard", payload, {
+          forceRepost: false,
+        });
+      }
     });
   }
 });
@@ -953,21 +970,27 @@ client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || message.system) return;
 
   const trimmedLower = message.content.trim().toLowerCase();
-  const pvpChannelId = process.env.PVP_CHANNEL_ID?.trim();
-  const shopChannelId = getShopChannelId();
-  const bankChannelId = process.env.BANK_CHANNEL_ID?.trim();
-  const vaultChannelId = process.env.VAULT_CHANNEL_ID?.trim();
-  const workChannelId = process.env.WORK_CHANNEL_ID?.trim();
-  const casinoChannelId = process.env.CASINO_CHANNEL_ID?.trim();
-  const mineChannelId = process.env.MINE_CHANNEL_ID?.trim();
-  const upgradeChannelId = process.env.UPGRADE_CHANNEL_ID?.trim();
-  const heistChannelId = process.env.HEIST_CHANNEL_ID?.trim();
-  const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
-  const hospitalChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
-  const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
-  const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
-  const randomChannelId = getRandomChannelId();
-  const leaderboardChannelId = getLeaderboardChannelId();
+  const rawCh = getAllChannelRaws();
+  const resolveGuildCh = (raw) =>
+    hasChannelId(raw, message.channelId)
+      ? message.channelId
+      : findCachedChannelIdForGuild(client, raw, message.guildId);
+
+  const pvpChannelId = resolveGuildCh(rawCh.pvp);
+  const shopChannelId = resolveGuildCh(rawCh.shop);
+  const bankChannelId = resolveGuildCh(rawCh.bank);
+  const vaultChannelId = resolveGuildCh(rawCh.vault);
+  const workChannelId = resolveGuildCh(rawCh.work);
+  const casinoChannelId = resolveGuildCh(rawCh.casino);
+  const mineChannelId = resolveGuildCh(rawCh.mine);
+  const upgradeChannelId = resolveGuildCh(rawCh.upgrade);
+  const heistChannelId = resolveGuildCh(rawCh.heist);
+  const jailChannelId = resolveGuildCh(rawCh.jail);
+  const hospitalChannelId = resolveGuildCh(rawCh.hospital);
+  const dungeonChannelId = resolveGuildCh(rawCh.dungeon);
+  const skillChannelId = resolveGuildCh(rawCh.skill);
+  const randomChannelId = resolveGuildCh(rawCh.random);
+  const leaderboardChannelId = resolveGuildCh(rawCh.leaderboard);
 
   // ===== คำสั่งแอดมินรีเฟรชบอททั้งระบบจากแชทไหนก็ได้ (!refreshbot / !rebot / !รีบอท / !refresh all / !restartbot) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1186,7 +1209,7 @@ client.on(Events.MessageCreate, async (message) => {
         client,
         mineChannelId,
         "mine",
-        buildMinePanelPayload(),
+        buildMinePayloadForChannel(client, mineChannelId),
         { forceRepost: true }
       );
       return;
@@ -1320,7 +1343,7 @@ client.on(Events.MessageCreate, async (message) => {
   ) {
     if (getJailStatus(message.author.id).jailed) {
       await message.reply({
-        content: formatJailBlockMessage(message.author.id),
+        content: formatJailBlockMessage(message.author.id, client, message.guildId),
         allowedMentions: SAFE_ALLOWED_MENTIONS,
       });
       return;
@@ -1339,7 +1362,7 @@ client.on(Events.MessageCreate, async (message) => {
       const hospSt = getHospitalStatus(message.author.id);
       if (hospSt.injured && (isCombatCmd || hospSt.blocksWorkMine)) {
         await message.reply({
-          content: formatHospitalBlockMessage(message.author.id),
+          content: formatHospitalBlockMessage(message.author.id, client, message.guildId),
           allowedMentions: SAFE_ALLOWED_MENTIONS,
         });
         return;
@@ -1427,7 +1450,12 @@ client.on(Events.MessageCreate, async (message) => {
         1800
       );
     } else if (mineChannelId && message.channelId === mineChannelId) {
-      scheduleStickyPanel("mine", mineChannelId, () => buildMinePanelPayload(), 1800);
+      scheduleStickyPanel(
+        "mine",
+        mineChannelId,
+        () => buildMinePayloadForChannel(client, mineChannelId),
+        1800
+      );
     } else if (upgradeChannelId && message.channelId === upgradeChannelId) {
       scheduleStickyPanel(
         "upgrade",
@@ -1878,14 +1906,13 @@ client.on(Events.MessageCreate, async (message) => {
     handlePvpRoomIdle(pvpChannelId);
   }
 
-  const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
-  const isTargetChannel =
-    targetChannelId && message.channelId === targetChannelId;
+  const targetRaw = rawCh.target;
+  const isTargetChannel = hasChannelId(targetRaw, message.channelId);
   const isDirectlyMentioned = message.mentions.users.has(client.user.id);
   const isReplyToBot =
     message.mentions.repliedUser?.id === client.user.id;
 
-  if (targetChannelId) {
+  if (parseChannelIds(targetRaw).length > 0) {
     if (!isTargetChannel) return;
   } else if (!isDirectlyMentioned && !isReplyToBot) {
     return;
@@ -2056,7 +2083,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       getJailStatus(interaction.user.id).jailed
     ) {
       await interaction.reply({
-        content: formatJailBlockMessage(interaction.user.id),
+        content: formatJailBlockMessage(interaction.user.id, interaction.client, interaction.guildId),
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -2076,7 +2103,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const hospSt = getHospitalStatus(interaction.user.id);
       if (hospSt.injured && (isCombatInjuryPrefix || hospSt.blocksWorkMine)) {
         await interaction.reply({
-          content: formatHospitalBlockMessage(interaction.user.id),
+          content: formatHospitalBlockMessage(interaction.user.id, interaction.client, interaction.guildId),
           flags: MessageFlags.Ephemeral,
         });
         return;

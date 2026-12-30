@@ -19,6 +19,11 @@ const {
 } = require("./storage");
 const { SHOP_ITEMS } = require("./shop");
 const { consumeEnergy, buildLowEnergyReply } = require("./stamina");
+const {
+  parseChannelIds,
+  hasChannelId,
+  findCachedChannelIdForGuild,
+} = require("./channels");
 
 const MINE_COOLDOWN_MS = 10 * 1000; // คูลดาวน์ขุดแร่ 10 วินาที
 const TRAINING_WAND_KEY = "wand_training";
@@ -405,12 +410,15 @@ function getUserOwnedWands(user) {
 }
 
 // ===== แผงหลักห้อง #เหมืองแร่ =====
-function buildMinePanelPayload() {
+function buildMinePanelPayload({ upgradeChannelId } = {}) {
   const banner = buildMineBannerAttachment();
-  const upgChId = getUpgradeChannelId();
+  const upgChId =
+    upgradeChannelId !== undefined
+      ? upgradeChannelId
+      : parseChannelIds(getUpgradeChannelId())[0] || "";
   const upgradeWhere = upgChId
     ? `ห้อง <#${upgChId}>`
-    : "ปุ่ม **🛠️ ร้านค้าอัปเกรด**";
+    : "ปุ่ม **🛠️ ซื้อ/อัปเกรดที่ขุด** และ **✨ ตีบวกไม้กายสิทธิ์**";
 
   const embed = new EmbedBuilder()
     .setTitle("⛏️ เหมืองคริสตัลต้องห้าม | Forbidden Crystal Mine")
@@ -952,8 +960,14 @@ async function handleMineInteraction(interaction) {
 
   const parts = interaction.customId.split(":");
   const action = parts[1];
-  const mineChId = getMineChannelId();
-  const inMineChannel = !mineChId || interaction.channelId === mineChId;
+  const mineRaw = getMineChannelId();
+  const mineChIdForGuild =
+    findCachedChannelIdForGuild(interaction.client, mineRaw, interaction.guildId) ||
+    parseChannelIds(mineRaw)[0] ||
+    "";
+  const inMineChannel =
+    parseChannelIds(mineRaw).length === 0 ||
+    hasChannelId(mineRaw, interaction.channelId);
 
   // ===== เปิดหน้าต่างจากแผงหลัก หรือสลับหน้าใน Ephemeral =====
   const respondEphemeralOrUpdate = async (payload) => {
@@ -1031,7 +1045,9 @@ async function handleMineInteraction(interaction) {
 
     const nextHint = inMineChannel
       ? "กดปุ่ม **⛏️ ไปขุดแร่เลย!** ด้านล่างได้ทันที"
-      : `ไปลงเหมืองขุดแร่ได้ที่ห้อง <#${mineChId}> เลย!`;
+      : mineChIdForGuild
+        ? `ไปลงเหมืองขุดแร่ได้ที่ห้อง <#${mineChIdForGuild}> เลย!`
+        : "ไปลงเหมืองขุดแร่ได้เลย!";
     await interaction.update(
       buildPickaxeShopView(
         userId,

@@ -25,6 +25,10 @@ const {
   restoreEnergy,
   formatWait,
 } = require("./stamina");
+const {
+  resolveChannelForGuild,
+  formatChannelRefForGuild,
+} = require("./channels");
 
 const VIP_REST_COST = 80; // พักฟื้น VIP ฟื้นสเตมิน่าเต็ม 100 ทันที
 const FREE_NAP_COOLDOWN_MS = 30 * 60 * 1000; // งีบพักฟรีทุก 30 นาที
@@ -195,11 +199,15 @@ function getAllActivePatients() {
   return list;
 }
 
-function formatHospitalBlockMessage(userId) {
+function formatHospitalBlockMessage(userId, client = null, guildId = null) {
   const st = getHospitalStatus(userId);
   if (!st.injured) return "";
-  const chId = getHospitalChannelId();
-  const where = chId ? `ที่ห้อง <#${chId}>` : "ที่ห้องพยาบาล";
+  const chRaw = getHospitalChannelId();
+  const where = guildId && client
+    ? formatChannelRefForGuild(client, chRaw, guildId, "ที่ห้องพยาบาล")
+    : chRaw
+      ? `ที่ห้อง <#${chRaw.split(/[,\s]+/)[0]}>`
+      : "ที่ห้องพยาบาล";
   const lockDesc = st.blocksWorkMine
     ? "ห้ามลงดันเจี้ยน, ห้าม PvP, ห้ามทำงาน และห้ามขุดแร่"
     : "ห้ามลงดันเจี้ยนและห้ามประลอง PvP";
@@ -210,11 +218,17 @@ function formatHospitalBlockMessage(userId) {
   );
 }
 
-// ===== ส่งผู้เล่นเข้าห้องพยาบาล (เดี่ยวหรือยกตี้) =====
+// ===== ส่งผู้เล่นเข้าห้องพยาบาล (เดี่ยวหรือยกตี้ • ส่งเข้าห้องพยาบาลของเซิร์ฟที่เกิดเหตุ!) =====
 async function sendToHospital(
   client,
   userIds,
-  { severity = "light", minutes, healCost, reason = "แพ้บอสในดันเจี้ยน" } = {}
+  {
+    severity = "light",
+    minutes,
+    healCost,
+    reason = "แพ้บอสในดันเจี้ยน",
+    guildId = null,
+  } = {}
 ) {
   const tier = getInjuryTier(severity);
   const finalMinutes = Number(minutes) > 0 ? Number(minutes) : tier.minutes;
@@ -235,13 +249,13 @@ async function sendToHospital(
   }
   saveRpgStats(stats);
 
-  const chId = getHospitalChannelId();
-  if (!chId || !client) {
+  const chRaw = getHospitalChannelId();
+  if (!chRaw || !client) {
     return { tier, minutes: finalMinutes, healCost: finalHealCost };
   }
 
   try {
-    const channel = await client.channels.fetch(chId);
+    const channel = await resolveChannelForGuild(client, chRaw, guildId);
     if (!channel || !channel.isTextBased()) {
       return { tier, minutes: finalMinutes, healCost: finalHealCost };
     }
@@ -284,7 +298,7 @@ async function sendToHospital(
         : [];
 
     await channel.send({ embeds: [embed], components });
-    if (onHospitalPublicEvent) onHospitalPublicEvent(chId);
+    if (onHospitalPublicEvent) onHospitalPublicEvent(channel.id);
   } catch (err) {
     console.error("[Hospital Post Error]", err.message);
   }

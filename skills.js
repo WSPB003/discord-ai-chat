@@ -19,6 +19,7 @@ const {
 } = require("./storage");
 const { consumeEnergy, buildLowEnergyReply } = require("./stamina");
 const { sendToHospital } = require("./hospital");
+const { resolveChannelForGuild } = require("./channels");
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 const SKILL_BANNER_FILE = path.join(ASSETS_DIR, "skill-banner.png");
@@ -81,28 +82,21 @@ function getSkillChannelId() {
   return process.env.SKILL_CHANNEL_ID?.trim() || "1587759617629225041";
 }
 
-// ส่งประกาศผลสอบไปยังห้อง #ศูนย์เรียนคาถา เสมอ (ไม่เด้งไปโผล่ในห้อง #ดันเจี้ยน หรือห้องอื่น!)
+// ส่งประกาศผลสอบไปยังห้อง #ศูนย์เรียนคาถา ของเซิร์ฟนั้นเสมอ (ไม่เด้งไปโผล่ในห้อง #ดันเจี้ยน หรือข้ามเซิร์ฟ!)
 async function sendSkillPublicAnnouncement(interaction, text) {
-  const skillChId = getSkillChannelId();
-  let targetChannel = null;
-
-  if (skillChId) {
-    if (interaction.channelId === skillChId && interaction.channel) {
-      targetChannel = interaction.channel;
-    } else if (interaction.client?.channels?.fetch) {
-      targetChannel = await interaction.client.channels
-        .fetch(skillChId)
-        .catch(() => null);
-    }
-  }
-
-  if (!targetChannel) {
+  const skillRaw = getSkillChannelId();
+  let targetChannel = await resolveChannelForGuild(
+    interaction.client,
+    skillRaw,
+    interaction.guildId || null
+  );
+  if (!targetChannel && !interaction.guildId) {
     targetChannel = interaction.channel || null;
   }
 
-  if (targetChannel?.isTextBased?.() || typeof targetChannel?.send === "function") {
+  if (targetChannel && (targetChannel.isTextBased?.() || typeof targetChannel.send === "function")) {
     await targetChannel.send(text).catch(() => {});
-    notifySkillPublicEvent(targetChannel.id || skillChId);
+    notifySkillPublicEvent(targetChannel.id);
   }
 }
 
@@ -1528,6 +1522,7 @@ async function handleSkillInteraction(interaction) {
         await sendToHospital(interaction.client, [userId], {
           severity: "light",
           reason: `สอบฝึกคาถาศาสตร์มืด ${skill.name} พลาดจนพลังสะท้อนใส่ตัว`,
+          guildId: interaction.guildId || null,
         });
       }
       return true;

@@ -46,18 +46,25 @@ async function warmUserNames(userIds, { guild = null, client = null } = {}) {
   const uniqueIds = [...new Set((userIds || []).filter(Boolean))];
   if (uniqueIds.length === 0) return;
 
-  const targetGuild = getTargetGuild(guild, client);
-  const now = Date.now();
+  const guildsToCheck = [];
+  if (guild) guildsToCheck.push(guild);
+  if (client?.guilds?.cache) {
+    for (const g of client.guilds.cache.values()) {
+      if (!guildsToCheck.some((x) => x.id === g.id)) guildsToCheck.push(g);
+    }
+  }
 
-  if (targetGuild) {
-    const lastFetch = guildFetchedAt.get(targetGuild.id) || 0;
-    const anyMissing = uniqueIds.some((id) => !targetGuild.members.cache.has(id));
+  const now = Date.now();
+  for (const g of guildsToCheck) {
+    const lastFetch = guildFetchedAt.get(g.id) || 0;
+    const anyMissing = uniqueIds.some((id) => !resolvedNames.has(id) && !g.members.cache.has(id));
     if (anyMissing && now - lastFetch > GUILD_FETCH_TTL_MS) {
-      guildFetchedAt.set(targetGuild.id, now);
-      await targetGuild.members.fetch({ time: 6000 }).catch(() => {});
+      guildFetchedAt.set(g.id, now);
+      await g.members.fetch({ time: 6000 }).catch(() => {});
     }
     for (const id of uniqueIds) {
-      const m = targetGuild.members.cache.get(id);
+      if (resolvedNames.has(id) && now - resolvedNames.get(id).updatedAt < USER_NAME_TTL_MS) continue;
+      const m = g.members.cache.get(id);
       if (m) {
         resolvedNames.set(id, {
           name: m.displayName || m.user?.globalName || m.user?.username || "",
