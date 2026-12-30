@@ -811,7 +811,7 @@ function buildFeedView(userId, petId) {
           const f = SHOP_ITEMS[k];
           return `• **${f.name}** *(มี ×${eUser.inventory[k] || 0})* — ${f.desc}`;
         }).join("\n") +
-        "\n\n*(ซื้ออาหารสัตว์เพิ่มได้ที่ห้อง **#ตรอกไดแอกอน** → ปุ่ม `🦉 ซื้อสัตว์ & อาหาร`)*"
+        "\n\n*(กดเลือกชนิดอาหารด้านล่าง แล้วเลือกจำนวนชิ้นที่จะป้อนได้เลย! • ซื้อเพิ่มได้ที่ `#ตรอกไดแอกอน`)*"
     )
     .setColor(0x2ecc71);
 
@@ -820,7 +820,7 @@ function buildFeedView(userId, petId) {
       const f = SHOP_ITEMS[k];
       const qty = eUser.inventory[k] || 0;
       return new ButtonBuilder()
-        .setCustomId(`pets:feed_use:${pet.id}:${k}`)
+        .setCustomId(`pets:feed_pick:${pet.id}:${k}`)
         .setLabel(`${f.name.replace(/^.\s*/, "")} [×${qty}]`.slice(0, 80))
         .setStyle(ButtonStyle.Success)
         .setDisabled(qty <= 0);
@@ -833,6 +833,135 @@ function buildFeedView(userId, petId) {
   );
 
   return { embeds: [embed], components: [row], files: [], attachments: [] };
+}
+
+function buildFeedQtyView(userId, petId, foodKey, notice = "") {
+  const eco = loadEconomy();
+  const eUser = getEconomyUser(eco, userId);
+  const pStats = loadPetStats();
+  const pUser = getPetUser(pStats, userId);
+  syncAllUserPets(pUser);
+  const pet = pUser.pets.find((p) => p.id === petId);
+  const food = SHOP_ITEMS[foodKey];
+  if (!pet) return buildMyBarnView(userId, "คุณ", null, "❌ ไม่พบสัตว์ตัวนี้");
+  if (!food || !(eUser.inventory[foodKey] > 0)) {
+    return buildFeedView(userId, petId);
+  }
+
+  const owned = eUser.inventory[foodKey] || 0;
+  const header = notice ? `> ${notice}\n\n` : "";
+  const reduceHint =
+    food.harvestReduceMin > 0
+      ? ` • ⏳ เร่งผลผลิต -${food.harvestReduceMin} นาที/ชิ้น`
+      : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🍖 เลือกจำนวนที่จะป้อน — ${getPetDisplayName(pet)}`)
+    .setDescription(
+      `${header}🍽️ **อาหารที่เลือก:** **${food.name}** *(มีในคลัง **×${fmt(owned)}** ชิ้น)*\n` +
+        `✨ **ต่อ 1 ชิ้น:** อิ่ม **+${food.hungerRestore}%** • **+${food.xpGain} EXP**${reduceHint}\n` +
+        `🐾 **สถานะน้อง:** อิ่ม **${Math.round(pet.hunger)}%** • Lv.**${pet.level}** *(EXP ${pet.xp}/${xpForPetLevel(pet.level)})*\n\n` +
+        `👇 เลือกจำนวนชิ้นที่ต้องการป้อนด้านล่าง หรือกด **🔢 พิมพ์จำนวนเอง** ได้เลย!`
+    )
+    .setColor(0x2ecc71);
+
+  const quickRow = new ActionRowBuilder().addComponents(
+    ...[1, 5, 10, 20].map((q) =>
+      new ButtonBuilder()
+        .setCustomId(`pets:feed_do:${pet.id}:${foodKey}:${q}`)
+        .setLabel(`ป้อน ×${q}`)
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(owned < q)
+    )
+  );
+
+  const actionRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`pets:feed_do_all:${pet.id}:${foodKey}`)
+      .setLabel(`ป้อนทั้งหมด (×${owned})`.slice(0, 80))
+      .setEmoji("⚡")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(owned <= 0),
+    new ButtonBuilder()
+      .setCustomId(`pets:feed_custom:${pet.id}:${foodKey}`)
+      .setLabel("พิมพ์จำนวนเอง")
+      .setEmoji("🔢")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(owned <= 0),
+    new ButtonBuilder()
+      .setCustomId(`pets:feed_menu:${pet.id}`)
+      .setLabel("เปลี่ยนอาหาร")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [quickRow, actionRow], files: [], attachments: [] };
+}
+
+function applyFeedPet(userId, displayName, petId, foodKey, requestedQty) {
+  const food = SHOP_ITEMS[foodKey];
+  const eco = loadEconomy();
+  const eUser = getEconomyUser(eco, userId);
+  const pStats = loadPetStats();
+  const pUser = getPetUser(pStats, userId);
+  syncAllUserPets(pUser);
+  const pet = pUser.pets.find((p) => p.id === petId);
+
+  if (!pet || pet.dead) {
+    return buildMyBarnView(
+      userId,
+      displayName,
+      petId,
+      "❌ ไม่สามารถให้อาหารสัตว์ที่สิ้นใจแล้วได้ ต้องชุบชีวิตก่อน!"
+    );
+  }
+  const owned = eUser.inventory[foodKey] || 0;
+  if (!food || owned <= 0) {
+    return buildMyBarnView(
+      userId,
+      displayName,
+      petId,
+      "❌ อาหารชนิดนี้หมดแล้ว ไปซื้อที่ #ตรอกไดแอกอน ก่อนนะ"
+    );
+  }
+
+  const qty = Math.max(1, Math.min(owned, Math.floor(Number(requestedQty) || 1)));
+  eUser.inventory[foodKey] = owned - qty;
+  if (eUser.inventory[foodKey] <= 0) delete eUser.inventory[foodKey];
+
+  const prevLevel = pet.level;
+  pet.hunger = Math.min(100, pet.hunger + food.hungerRestore * qty);
+  pet.hungerUpdatedAt = Date.now();
+  pet.starvedAt = 0;
+  const totalReduceMin = (food.harvestReduceMin || 0) * qty;
+  if (totalReduceMin > 0) {
+    pet.lastHarvestAt = Math.max(
+      0,
+      (pet.lastHarvestAt || Date.now()) - totalReduceMin * 60 * 1000
+    );
+  }
+  const totalXp = food.xpGain * qty;
+  const lvUp = addPetXp(pet, totalXp);
+  saveEconomy(eco);
+  savePetStats(pStats);
+
+  const extra = [
+    `อิ่ม **${Math.round(pet.hunger)}%**`,
+    `+${fmt(totalXp)} EXP`,
+    totalReduceMin > 0 ? `เร่งผลผลิต -${fmt(totalReduceMin)} นาที` : "",
+    lvUp > 0
+      ? `🎉 **โตขึ้น Lv.${prevLevel} ➜ Lv.${pet.level} (${getPetStageInfo(pet.level).label})!**`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
+  return buildMyBarnView(
+    userId,
+    displayName,
+    pet.id,
+    `🍖 ป้อน **${food.name} ×${fmt(qty)}** ให้ **${getPetDisplayName(pet)}** แล้ว! *(${extra})*`
+  );
 }
 
 function buildHatchView(userId, notice = "") {
@@ -1326,6 +1455,45 @@ async function handlePetCommand(message) {
 }
 
 async function handlePetInteraction(interaction) {
+  // ===== Modal Submit: พิมพ์จำนวนอาหารที่จะป้อน =====
+  if (interaction.isModalSubmit() && interaction.customId.startsWith("pets:feed_modal:")) {
+    if (isPetsLocked()) {
+      await interaction.reply({ content: PETS_LOCKED_NOTICE, flags: MessageFlags.Ephemeral });
+      return true;
+    }
+    const [, , petId, foodKey] = interaction.customId.split(":");
+    const userId = interaction.user.id;
+    const displayName =
+      interaction.member?.displayName ||
+      interaction.user.displayName ||
+      interaction.user.username;
+    const rawQty = (interaction.fields.getTextInputValue("feed_qty") || "").trim();
+    const parsedQty = parseInt(rawQty, 10);
+
+    if (!Number.isFinite(parsedQty) || parsedQty < 1) {
+      const payload = buildFeedQtyView(
+        userId,
+        petId,
+        foodKey,
+        "❌ กรุณาพิมพ์ตัวเลขจำนวนชิ้นตั้งแต่ `1` ขึ้นไปนะเพื่อน"
+      );
+      if (interaction.isFromMessage?.()) {
+        await interaction.update({ attachments: [], ...payload });
+      } else {
+        await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+      }
+      return true;
+    }
+
+    const resultPayload = applyFeedPet(userId, displayName, petId, foodKey, parsedQty);
+    if (interaction.isFromMessage?.()) {
+      await interaction.update({ attachments: [], ...resultPayload });
+    } else {
+      await interaction.reply({ ...resultPayload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
   // ===== Modal Submit: ตั้งชื่อสัตว์ =====
   if (interaction.isModalSubmit() && interaction.customId.startsWith("pets:rename_modal:")) {
     if (isPetsLocked()) {
@@ -1722,55 +1890,52 @@ async function handlePetInteraction(interaction) {
     return true;
   }
 
-  if (action === "feed_use") {
+  if (action === "feed_pick") {
+    const petId = parts[2];
+    const foodKey = parts[3];
+    await respond(buildFeedQtyView(userId, petId, foodKey));
+    return true;
+  }
+
+  if (action === "feed_do" || action === "feed_do_all" || action === "feed_use") {
+    const petId = parts[2];
+    const foodKey = parts[3];
+    const qty =
+      action === "feed_do_all"
+        ? 999999
+        : action === "feed_do"
+          ? parseInt(parts[4], 10) || 1
+          : 1;
+    await respond(applyFeedPet(userId, displayName, petId, foodKey, qty));
+    return true;
+  }
+
+  if (action === "feed_custom") {
     const petId = parts[2];
     const foodKey = parts[3];
     const food = SHOP_ITEMS[foodKey];
     const eco = loadEconomy();
-    const eUser = getEconomyUser(eco, userId);
-    const pStats = loadPetStats();
-    const pUser = getPetUser(pStats, userId);
-    syncAllUserPets(pUser);
-    const pet = pUser.pets.find((p) => p.id === petId);
-
-    if (!pet || pet.dead) {
-      await respond(buildMyBarnView(userId, displayName, petId, "❌ ไม่สามารถให้อาหารสัตว์ที่สิ้นใจแล้วได้ ต้องชุบชีวิตก่อน!"));
+    const owned = getEconomyUser(eco, userId).inventory?.[foodKey] || 0;
+    if (!food || owned <= 0) {
+      await respond(buildFeedView(userId, petId));
       return true;
     }
-    if (!food || !(eUser.inventory[foodKey] > 0)) {
-      await respond(buildMyBarnView(userId, displayName, petId, "❌ อาหารชนิดนี้หมดแล้ว ไปซื้อที่ #ตรอกไดแอกอน ก่อนนะ"));
-      return true;
-    }
-
-    eUser.inventory[foodKey] -= 1;
-    if (eUser.inventory[foodKey] <= 0) delete eUser.inventory[foodKey];
-    pet.hunger = Math.min(100, pet.hunger + food.hungerRestore);
-    pet.hungerUpdatedAt = Date.now();
-    pet.starvedAt = 0;
-    if (food.harvestReduceMin > 0) {
-      pet.lastHarvestAt = Math.max(0, (pet.lastHarvestAt || Date.now()) - food.harvestReduceMin * 60 * 1000);
-    }
-    const lvUp = addPetXp(pet, food.xpGain);
-    saveEconomy(eco);
-    savePetStats(pStats);
-
-    const extra = [
-      `อิ่ม **${Math.round(pet.hunger)}%**`,
-      `+${food.xpGain} EXP`,
-      food.harvestReduceMin > 0 ? `เร่งผลผลิต -${food.harvestReduceMin} นาที` : "",
-      lvUp > 0 ? `🎉 **โตขึ้นเป็น Lv.${pet.level} (${getPetStageInfo(pet.level).label})!**` : "",
-    ]
-      .filter(Boolean)
-      .join(" • ");
-
-    await respond(
-      buildMyBarnView(
-        userId,
-        displayName,
-        pet.id,
-        `🍖 ป้อน **${food.name}** ให้ **${getPetDisplayName(pet)}** แล้ว! *(${extra})*`
-      )
-    );
+    const modal = new ModalBuilder()
+      .setCustomId(`pets:feed_modal:${petId}:${foodKey}`)
+      .setTitle(`🍖 ป้อน ${food.name.replace(/^.\s*/, "")}`.slice(0, 45))
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId("feed_qty")
+            .setLabel(`จำนวนชิ้นที่ต้องการป้อน (มี ×${owned} ชิ้น)`.slice(0, 45))
+            .setPlaceholder(`ใส่ตัวเลข 1–${owned}`)
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(4)
+            .setRequired(true)
+            .setValue(String(Math.min(owned, 5)))
+        )
+      );
+    await interaction.showModal(modal);
     return true;
   }
 
