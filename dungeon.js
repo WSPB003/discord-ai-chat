@@ -411,7 +411,7 @@ function buildDungeonPanelPayload() {
         "• 🐍 **ชั้น 11–15:** ห้องแห่งความลับ *(บอส: 🐍 บาซิลิสก์)* | 👻 **ชั้น 16–20:** อัซคาบันร้าง *(บอส: 👻 ผู้คุมวิญญาณ)*\n" +
         "• 🐉 **ชั้น 21–25:** รังมังกร *(บอส: 🐉 มังกรฮังการี)* | 💀 **ชั้น 26–30:** วิหารศาสตร์มืด *(บอส: 💀 โวลเดอมอร์)*\n\n" +
         "⚡ **ใช้สเตมิน่า:** ชั้น 1–10 (`15 ⚡`) • ชั้น 11–20 (`20 ⚡`) • ชั้น 21–30 (`25 ⚡`)\n" +
-        "💀 **โหมดนรก (ตั้งแต่ชั้น 20 ขึ้นไป):** เลือด & ดาเมจมอนสเตอร์/บอส **ยากขึ้น ×2 เท่าตัว** + ปลดล็อก **สกิลบอส 4 ท่า** *(AoE กวาดตี้ / ดูดเลือด / สูบ MP / คลั่งเมื่อเลือด <50%)* — แลกกับ **เงินรางวัล ×2 • EXP ×1.8 • อัญมณี & ม้วนคาถาดรอปจัดเต็ม!**\n" +
+        "💀 **โหมดนรก (ตั้งแต่ชั้น 20 ขึ้นไป):** เลือด & ดาเมจมอนสเตอร์/บอส **ยากขึ้น ×2 เท่าตัว** + ปลดล็อก **สกิลตีหมู่ AoE 4 ท่า** *(พายุศาสตร์มืด / คลื่นเพลิงนรกเจาะเกราะ / ดูดวิญญาณหมู่ / คลื่นเยือกแข็งสูบ MP)* + โหมดคลั่ง (<50% HP) — แลกกับ **เงินรางวัล ×2 • EXP ×1.8 • อัญมณี & ม้วนคาถาดรอปจัดเต็ม!**\n" +
         "⭐ **อัปเลเวล:** ทุก 1 เลเวลได้ **+10 Max HP** & **+2 ดาเมจ** + ฟื้นสเตมิน่าเต็ม 100% ทันที! *(ใช้พลังไม้ตีบวก + น้ำยา/ม้วนคาถาได้จริง!)*"
     )
     .setColor(0x8e44ad);
@@ -1145,18 +1145,26 @@ function applyBossTurn(battle, targets) {
   const baseRoll = randInt(battle.spec.minDmg, battle.spec.maxDmg);
 
   if (isNightmare && isSpecial) {
-    const skillPool = ["signature", "aoe_storm", "dark_drain", "mana_shatter"];
+    const skillPool = [
+      "aoe_storm",
+      "aoe_hellfire",
+      "aoe_soul_harvest",
+      "aoe_frostwave",
+      "signature",
+    ];
     const picked = skillPool[randInt(0, skillPool.length - 1)];
 
+    // 1) พายุศาสตร์มืด (AoE กวาดทั้งตี้ + สูบ MP ทุกคน)
     if (picked === "aoe_storm") {
       if (alive.length > 1) {
         const hitSummaries = [];
         for (const t of alive) {
-          const res = applyHitToTarget(t, Math.round(baseRoll * 0.75));
+          const res = applyHitToTarget(t, Math.round(baseRoll * 0.8));
+          t.mp = Math.max(0, t.mp - 10);
           hitSummaries.push(`**${t.name}** -${res.dmg}${res.ko}`);
         }
         logs.push(
-          `🌊 **${battle.spec.enemyName}** ร่าย **พายุศาสตร์มืด (AoE)** กวาดทั้งตี้! → ${hitSummaries.join(" | ")}`
+          `🌊 **${battle.spec.enemyName}** ร่าย **พายุศาสตร์มืด (ตีหมู่ AoE)** กวาดทั้งตี้ + สูบ -10 MP ทุกคน! → ${hitSummaries.join(" | ")}`
         );
       } else {
         const t = alive[0];
@@ -1169,29 +1177,84 @@ function applyBossTurn(battle, targets) {
       return logs;
     }
 
-    if (picked === "dark_drain") {
-      const target = alive[randInt(0, alive.length - 1)];
-      const res = applyHitToTarget(target, Math.round(baseRoll * 1.1));
-      const healBoss = Math.max(25, Math.round(res.dmg * 0.8));
-      battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healBoss);
-      logs.push(
-        `🩸 **${battle.spec.enemyName}** ใช้ **คำสาปสูบวิญญาณ** ใส่ **${target.name}** ทำดาเมจ **${res.dmg}**${res.modNote} + ดูดเลือดฟื้นตัวเอง **+${healBoss} HP**!${res.ko}`
-      );
+    // 2) คลื่นเพลิงนรก (AoE เจาะเกราะบางส่วน กวาดเผาทั้งสนาม!)
+    if (picked === "aoe_hellfire") {
+      if (alive.length > 1) {
+        const hitSummaries = [];
+        for (const t of alive) {
+          const res = applyHitToTarget(t, Math.round(baseRoll * 0.85), {
+            pierceShield: true,
+          });
+          hitSummaries.push(`**${t.name}** -${res.dmg}${res.ko}`);
+        }
+        logs.push(
+          `🔥 **${battle.spec.enemyName}** ปลดปล่อย **คลื่นเพลิงนรก (ตีหมู่ AoE เจาะเกราะ)** เผาทั้งตี้! → ${hitSummaries.join(" | ")}`
+        );
+      } else {
+        const t = alive[0];
+        const res = applyHitToTarget(t, Math.round(baseRoll * 1.3), {
+          pierceShield: true,
+        });
+        logs.push(
+          `🔥 **${battle.spec.enemyName}** ปลดปล่อย **คลื่นเพลิงนรก** เผา **${t.name}** ทำดาเมจ **${res.dmg}**${res.modNote}${res.ko}`
+        );
+      }
       return logs;
     }
 
-    if (picked === "mana_shatter") {
-      const target = alive[randInt(0, alive.length - 1)];
-      const res = applyHitToTarget(target, Math.round(baseRoll * 1.05));
-      target.mp = Math.max(0, target.mp - 25);
-      target.empowered = false;
-      logs.push(
-        `⚡ **${battle.spec.enemyName}** ใช้ **คลื่นสลายเวท** ใส่ **${target.name}** ทำดาเมจ **${res.dmg}**${res.modNote} + ดูด **-25 MP**!${res.ko}`
-      );
+    // 3) คำสาปสูบวิญญาณหมู่ (AoE ดูดเลือดจากทุกคนในตี้มาฟื้นให้บอส!)
+    if (picked === "aoe_soul_harvest") {
+      if (alive.length > 1) {
+        let totalDealt = 0;
+        const hitSummaries = [];
+        for (const t of alive) {
+          const res = applyHitToTarget(t, Math.round(baseRoll * 0.7));
+          totalDealt += res.dmg;
+          hitSummaries.push(`**${t.name}** -${res.dmg}${res.ko}`);
+        }
+        const healBoss = Math.max(40, Math.round(totalDealt * 0.45));
+        battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healBoss);
+        logs.push(
+          `🩸 **${battle.spec.enemyName}** ร่าย **คำสาปสูบวิญญาณหมู่ (ตีหมู่ AoE)** ฟื้นเลือดตัวเอง **+${healBoss} HP**! → ${hitSummaries.join(" | ")}`
+        );
+      } else {
+        const t = alive[0];
+        const res = applyHitToTarget(t, Math.round(baseRoll * 1.15));
+        const healBoss = Math.max(30, Math.round(res.dmg * 0.8));
+        battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healBoss);
+        logs.push(
+          `🩸 **${battle.spec.enemyName}** ใช้ **คำสาปสูบวิญญาณ** ใส่ **${t.name}** ทำดาเมจ **${res.dmg}**${res.modNote} + ดูดเลือดฟื้นตัวเอง **+${healBoss} HP**!${res.ko}`
+        );
+      }
       return logs;
     }
 
-    // signature (ท่าไม้ตายประจำโซนแบบโหมดนรก: แรง ×1.45 + เจาะเกราะบางส่วน!)
+    // 4) คลื่นเยือกแข็งสลายเวท (AoE กวาดทั้งตี้ + สูบ -20 MP + ลบบัฟเสริมพลังทุกคน!)
+    if (picked === "aoe_frostwave") {
+      if (alive.length > 1) {
+        const hitSummaries = [];
+        for (const t of alive) {
+          const res = applyHitToTarget(t, Math.round(baseRoll * 0.65));
+          t.mp = Math.max(0, t.mp - 20);
+          t.empowered = false;
+          hitSummaries.push(`**${t.name}** -${res.dmg}${res.ko}`);
+        }
+        logs.push(
+          `❄️ **${battle.spec.enemyName}** ปล่อย **คลื่นเยือกแข็งสลายเวท (ตีหมู่ AoE)** สูบ **-20 MP** & ลบบัฟทั้งตี้! → ${hitSummaries.join(" | ")}`
+        );
+      } else {
+        const t = alive[0];
+        const res = applyHitToTarget(t, Math.round(baseRoll * 1.05));
+        t.mp = Math.max(0, t.mp - 25);
+        t.empowered = false;
+        logs.push(
+          `❄️ **${battle.spec.enemyName}** ใช้ **คลื่นเยือกแข็งสลายเวท** ใส่ **${t.name}** ทำดาเมจ **${res.dmg}**${res.modNote} + ดูด **-25 MP**!${res.ko}`
+        );
+      }
+      return logs;
+    }
+
+    // 5) ท่าไม้ตายประจำโซน (เป้าหมายเดี่ยวสุดโหด ×1.45 เจาะเกราะบางส่วน!)
     const target = alive[randInt(0, alive.length - 1)];
     const res = applyHitToTarget(target, Math.round(baseRoll * 1.45), {
       pierceShield: true,
@@ -1396,7 +1459,7 @@ function buildPartyLobbyPayload(party) {
       `👥 เปิดตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""} (${party.members.length}/${PARTY_MAX_PLAYERS} คน)`
     )
     .setDescription(
-      `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isNightmare ? "\n💀 **โหมดนรกชั้น 20+:** เลือด & ดาเมจ ×2 • สกิลบอส 4 ท่า + คลั่ง • รางวัลเงิน ×2 / EXP ×1.8!" : ""}\n` +
+      `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isNightmare ? "\n💀 **โหมดนรกชั้น 20+:** เลือด & ดาเมจ ×2 • สกิลตีหมู่ AoE 4 ท่า + คลั่ง • รางวัลเงิน ×2 / EXP ×1.8!" : ""}\n` +
         `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**\n\n` +
         `⚔️ **สมาชิกในตี้:**\n${lines.join("\n")}\n\n` +
         "⏱️ *รอเพื่อนเข้าร่วมแล้วให้หัวตี้กด **🚀 บุกดันเจี้ยน!** (หมดอายุใน 2 นาที)*"
