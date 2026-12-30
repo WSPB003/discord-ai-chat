@@ -17,7 +17,8 @@ const {
 } = require("./storage");
 const { addMoney, removeMoney, setMoney } = require("./bank");
 const { ALL_GACHA_ITEM_KEYS, setGachaLocked } = require("./gacha");
-const { SHOP_ITEMS } = require("./shop");
+const { SHOP_ITEMS, unequipItemIfDepleted } = require("./shop");
+const { GEMS } = require("./mining");
 const {
   PET_SPECIES,
   FOOD_KEYS,
@@ -692,6 +693,87 @@ function handleAdminAction(payload) {
         galleons: u.galleons,
         bankBalance: u.bankBalance,
       },
+    };
+  }
+
+  if (action === "additem" || action === "removeitem") {
+    const rawItem = String(payload?.itemKey || "").trim();
+    if (!rawItem) {
+      return { status: 400, body: { ok: false, error: "itemKey is required" } };
+    }
+    const isAll = String(payload?.qty || "").trim().toLowerCase() === "all";
+    const qty = isAll
+      ? Infinity
+      : Math.max(1, Math.floor(Number(payload?.qty) || 1));
+
+    const lowerKey = rawItem.toLowerCase();
+    const shopItem = SHOP_ITEMS[lowerKey];
+    const gemItem = GEMS[lowerKey];
+    const eco = loadEconomy();
+    const u = getEconomyUser(eco, userId);
+
+    if (action === "additem") {
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return { status: 400, body: { ok: false, error: "qty must be a positive integer" } };
+      }
+      let itemName = rawItem;
+      let newQty = 0;
+      if (shopItem) {
+        u.inventory[lowerKey] = (u.inventory[lowerKey] || 0) + qty;
+        newQty = u.inventory[lowerKey];
+        itemName = shopItem.name;
+      } else if (gemItem) {
+        if (!u.gems || typeof u.gems !== "object") u.gems = {};
+        u.gems[lowerKey] = (u.gems[lowerKey] || 0) + qty;
+        newQty = u.gems[lowerKey];
+        itemName = `${gemItem.emoji} ${gemItem.name}`;
+      } else {
+        u.customItems[rawItem] = (u.customItems[rawItem] || 0) + qty;
+        newQty = u.customItems[rawItem];
+      }
+      saveEconomy(eco);
+      flushAllCaches();
+      console.log(`[Admin CLI] additem ${rawItem} x${qty} (${userId}) -> total=${newQty}`);
+      return {
+        status: 200,
+        body: { ok: true, action: "additem", userId, itemKey: rawItem, itemName, delta: qty, newQty },
+      };
+    }
+
+    // removeitem
+    let itemName = rawItem;
+    let removed = 0;
+    let newQty = 0;
+    if (shopItem) {
+      const owned = u.inventory[lowerKey] || 0;
+      removed = isAll ? owned : Math.min(owned, qty);
+      u.inventory[lowerKey] = owned - removed;
+      if (u.inventory[lowerKey] <= 0) delete u.inventory[lowerKey];
+      unequipItemIfDepleted(u, lowerKey);
+      newQty = u.inventory[lowerKey] || 0;
+      itemName = shopItem.name;
+    } else if (gemItem) {
+      const owned = u.gems?.[lowerKey] || 0;
+      removed = isAll ? owned : Math.min(owned, qty);
+      if (u.gems) {
+        u.gems[lowerKey] = owned - removed;
+        if (u.gems[lowerKey] <= 0) delete u.gems[lowerKey];
+      }
+      newQty = u.gems?.[lowerKey] || 0;
+      itemName = `${gemItem.emoji} ${gemItem.name}`;
+    } else {
+      const owned = u.customItems[rawItem] || 0;
+      removed = isAll ? owned : Math.min(owned, qty);
+      u.customItems[rawItem] = owned - removed;
+      if (u.customItems[rawItem] <= 0) delete u.customItems[rawItem];
+      newQty = u.customItems[rawItem] || 0;
+    }
+    saveEconomy(eco);
+    flushAllCaches();
+    console.log(`[Admin CLI] removeitem ${rawItem} x${removed} (${userId}) -> left=${newQty}`);
+    return {
+      status: 200,
+      body: { ok: true, action: "removeitem", userId, itemKey: rawItem, itemName, delta: removed, newQty },
     };
   }
 

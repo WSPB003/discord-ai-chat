@@ -16,6 +16,8 @@ Usage (run inside the Railway Console / Shell where bot.js is running):
   node cli.js setlv <userId> <level>             Set adventurer level (1-999)
   node cli.js addlv <userId> <amount>            Add adventurer levels
   node cli.js setfloor <userId> <1-30>           Unlock dungeon floor (1-30)
+  node cli.js additem <userId> <itemKey> [qty]   Give item/wand/armor/egg/gem to user (default qty 1)
+  node cli.js removeitem <userId> <itemKey> [qty|all] Remove item/gem from user
   node cli.js pets [userId]                      Inspect all pets (or a specific user's pets)
   node cli.js resetpets [--dry-run]              Reset ALL pets/barns/pet foods/eggs for everyone & refund purchase cost
   node cli.js rollbackgacha [--dry-run] [rate]   Reclaim ALL Gacha items/eggs/rare pets & refund (default 2500 G/pull)
@@ -44,6 +46,8 @@ const validActions = new Set([
   "setlv",
   "addlv",
   "setfloor",
+  "additem",
+  "removeitem",
   "pets",
   "resetpets",
   "rollbackgacha",
@@ -74,6 +78,25 @@ if (
 } else if (action === "resetpets") {
   const dryRun = args.includes("--dry-run") || args.includes("--preview");
   reqPayload = { action: "resetpets", dryRun };
+} else if (action === "additem" || action === "removeitem") {
+  const userId = args[1];
+  const itemKey = args[2];
+  const qtyArg = args[3];
+  if (!userId || !itemKey) {
+    printUsage();
+    process.exit(1);
+  }
+  reqPayload = {
+    action,
+    userId: String(userId).trim(),
+    itemKey: String(itemKey).trim(),
+    qty:
+      qtyArg === undefined
+        ? 1
+        : String(qtyArg).trim().toLowerCase() === "all"
+          ? "all"
+          : Number(qtyArg),
+  };
 } else if (action === "rollbackgacha") {
   const dryRun = args.includes("--dry-run") || args.includes("--preview");
   const numArg = args.slice(1).find((a) => /^\d+$/.test(a));
@@ -234,6 +257,14 @@ const req = http.request(
           console.log(
             `🏰 [SETFLOOR] User ${data.userId} สำเร็จ!\n` +
               `   ปลดล็อกดันเจี้ยนถึงชั้น: ${data.maxFloor} (เคลียร์แล้วชั้น ${data.highestCleared} • Lv.${data.level})`
+          );
+        } else if (data.action === "additem") {
+          console.log(
+            `🎁 [ADDITEM] เสก ${data.itemName} ×${fmt(data.delta)} ให้ User ${data.userId} สำเร็จ! (รวมในคลัง ×${fmt(data.newQty)})`
+          );
+        } else if (data.action === "removeitem") {
+          console.log(
+            `🗑️ [REMOVEITEM] ลบ ${data.itemName} ×${fmt(data.delta)} จาก User ${data.userId} สำเร็จ! (เหลือในคลัง ×${fmt(data.newQty)})`
           );
         } else if (data.action === "bal") {
           console.log(
