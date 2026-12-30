@@ -119,7 +119,7 @@ const GACHA_BOXES = {
     key: "student_box",
     emoji: "📦",
     name: "กล่องนักเรียนฮอกวอตส์",
-    price: 500,
+    price: 10000,
     usesPity: false,
     rates: [
       { rarity: "common", weight: 64 },
@@ -134,7 +134,7 @@ const GACHA_BOXES = {
     key: "wizard_box",
     emoji: "🔮",
     name: "กล่องพ่อมดชั้นสูง",
-    price: 1000,
+    price: 30000,
     usesPity: false,
     rates: [
       { rarity: "common", weight: 24 },
@@ -149,7 +149,7 @@ const GACHA_BOXES = {
     key: "ssr_box",
     emoji: "👑",
     name: "หีบต้องห้าม SSR",
-    price: 5000,
+    price: 100000,
     usesPity: true,
     rates: [
       { rarity: "common", weight: 20 },
@@ -261,9 +261,9 @@ function buildGachaMenuView(userId, notice = "") {
     .setTitle("🎁 คลังกล่องสุ่มเวทมนตร์ตรอกไดแอกอน | Hogwarts Mystery Vault")
     .setDescription(
       `${header}💰 เงินสดของคุณ: **${fmt(user.galleons)} G** | 🎯 Pity หีบต้องห้าม: **${user.gachaPity}/${SSR_PITY_LIMIT}** *(เปิดไปแล้ว ${fmt(user.gachaPulls)} ครั้ง)*\n\n` +
-        `• 📦 **กล่องนักเรียน (\`500 G\`):** ${GACHA_BOXES.student_box.desc}\n` +
-        `• 🔮 **กล่องพ่อมดชั้นสูง (\`1,000 G\`):** ${GACHA_BOXES.wizard_box.desc}\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`5,000 G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
+        `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ${GACHA_BOXES.student_box.desc}\n` +
+        `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ${GACHA_BOXES.wizard_box.desc}\n` +
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
         `✨ **ของรางวัลลิมิเต็ดที่มีเอฟเฟกต์จริงทุกชิ้น:**\n` +
         `• 🛡️ **6 ชุดเกราะเวทมนตร์** *(+15 ถึง +80 Max HP & ลดดาเมจสูงสุด -15%!)*\n` +
         `• 🪄 **5 ไม้กายสิทธิ์ลิมิเต็ด** *(สูงสุด 💫 ไม้ดาราจักร ดาเมจ +20 คริ +15% • ตีบวก +10 ได้!)*\n` +
@@ -279,19 +279,19 @@ function buildGachaMenuView(userId, notice = "") {
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("gacha:open:student_box")
-      .setLabel("กล่องนักเรียน (500 G)")
+      .setLabel(`กล่องนักเรียน (${fmt(GACHA_BOXES.student_box.price)} G)`)
       .setEmoji("📦")
       .setStyle(ButtonStyle.Primary)
       .setDisabled(user.galleons < GACHA_BOXES.student_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:wizard_box")
-      .setLabel("กล่องพ่อมด (1,000 G)")
+      .setLabel(`กล่องพ่อมด (${fmt(GACHA_BOXES.wizard_box.price)} G)`)
       .setEmoji("🔮")
       .setStyle(ButtonStyle.Success)
       .setDisabled(user.galleons < GACHA_BOXES.wizard_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:ssr_box")
-      .setLabel("หีบต้องห้าม SSR (5,000 G)")
+      .setLabel(`หีบต้องห้าม SSR (${fmt(GACHA_BOXES.ssr_box.price)} G)`)
       .setEmoji("👑")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(user.galleons < GACHA_BOXES.ssr_box.price)
@@ -324,9 +324,9 @@ function buildGachaRatesView() {
   const embed = new EmbedBuilder()
     .setTitle("📜 อัตราการออก & รายชื่อไอเทมกล่องสุ่มเวทมนตร์")
     .setDescription(
-      "• 📦 **กล่องนักเรียน (`500 G`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n" +
-        "• 🔮 **กล่องพ่อมดชั้นสูง (`1,000 G`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n" +
-        "• 👑 **หีบต้องห้าม SSR (`5,000 G`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง!)*"
+      `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n` +
+        `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n` +
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง!)*`
     )
     .addFields(
       { name: "👑 MYTHIC", value: fmtPool("mythic") },
