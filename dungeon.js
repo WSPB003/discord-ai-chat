@@ -744,6 +744,7 @@ function formatBossDebuffs(battle) {
   if (battle.bossVulnerable > 0) tags.push(`💔 เปราะ+20%(${battle.bossVulnerable})`);
   if (battle.bossStun > 0) tags.push(`🧊 แช่แข็ง`);
   if (battle.bossChronoStop > 0) tags.push(`⛓️ ตรึงกาลหยุดสมบูรณ์`);
+  if (battle.bossDragonSeal > 0) tags.push(`🐉 สยบมังกรทลายสวรรค์`);
   if (battle.bossSilenced > 0) tags.push(`🔇 ปิดผนึกสกิล`);
   if (battle.bossAntiHealTurns > 0 && battle.bossAntiHeal > 0) {
     tags.push(`🩸 ตัดฮีล-${Math.round(battle.bossAntiHeal * 100)}%`);
@@ -959,7 +960,8 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       const shattersShield =
         moveType === "reducto" ||
         moveType === "avada_mastery" ||
-        moveType === "celestial_bolt";
+        moveType === "celestial_bolt" ||
+        moveType === "dragon_heavens";
       if (shattersShield) {
         battle.bossShield = 0;
         notes.push("💥 ทะลุ & ทำลายเกราะเวทบอส!");
@@ -1340,6 +1342,19 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     return { ok: true, freeAction: false, logs };
   }
 
+  if (moveType === "dragon_heavens") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(58, 76) + fighter.bonusDmg) * 6.5),
+      0.3
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossDragonSeal = 1;
+    logs.push(
+      `🐉🔥 **${fighter.name}** ปลดปล่อยมหาคาถาสูงสุด **มังกรทลายสวรรค์!!** พุ่งทะลุเกราะบอส **${fmt(dmg)} ดาเมจมหึมา!!** + **สยบบอสห้ามโจมตีในตาบอส 100%!!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
   if (moveType === "abyss_rend") {
     const { dmg, note } = calcFinalDmg(
       Math.round((randInt(48, 64) + fighter.bonusDmg) * 4.8),
@@ -1488,6 +1503,14 @@ function applyBossTurn(battle, targets) {
       antiNote: ` *(🩸 ถูกตัดดูดเลือด/ฮีล -${Math.round(activeAntiHeal * 100)}%!)*`,
     };
   };
+
+  if (battle.bossDragonSeal > 0) {
+    battle.bossDragonSeal -= 1;
+    logs.push(
+      `🐉🔥 **${battle.spec.enemyName}** ถูกแรงกดดันของ **มังกรทลายสวรรค์** สยบจนขยับตัวไม่ได้! ไม่สามารถโจมตีในตานี้ได้ 100%!!`
+    );
+    return logs;
+  }
 
   if (battle.bossChronoStop > 0) {
     battle.bossChronoStop -= 1;

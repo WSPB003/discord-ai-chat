@@ -216,6 +216,23 @@ const SKILLS = {
     pvpCost: 0,
     pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น (ห้ามใช้ใน PvP)",
   },
+  dragon_heavens: {
+    key: "dragon_heavens",
+    emoji: "🐉",
+    name: "มังกรทลายสวรรค์",
+    shortLabel: "มังกรทลายสวรรค์",
+    category: "ทำลายล้าง",
+    tier: "master",
+    prereq: "celestial_bolt",
+    dungeonOnly: true,
+    price: 12000,
+    mpCost: 140,
+    cooldown: 3,
+    style: ButtonStyle.Danger,
+    desc: "สุดยอดมหาคาถาพิฆาตบอส! ดาเมจมหึมา ×6.5 + ทำลายเกราะ 100% + คริ +30% + สยบบอสห้ามโจมตีในตาบอส 100%! (140 MP • CD 3 • เฉพาะดันเจี้ยน)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น (ห้ามใช้ใน PvP)",
+  },
 
   // ===== ❄️ สายคุมเกม / ดีบัฟ (6 ขั้น) =====
   slash: {
