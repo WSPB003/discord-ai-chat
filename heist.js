@@ -28,7 +28,8 @@ const {
 const HEIST_COOLDOWN_MS = 10 * 60 * 1000; // คูลดาวน์ปล้นธนาคาร 10 นาที
 const ROB_COOLDOWN_MS = 15 * 60 * 1000; // คูลดาวน์ล้วงกระเป๋าเพื่อน 15 นาที
 const ROB_SHIELD_MS = 30 * 60 * 1000; // โล่กันโดนเพื่อนปล้นซ้ำ 30 นาที
-const ROB_MIN_TARGET_GOLD = 500; // เหยื่อต้องมีเงินอย่างน้อย 500 G ถึงจะโดนปล้นได้
+const ROB_MIN_TARGET_GOLD = 500; // เหยื่อต้องมีเงินติดตัว (ไม่รวมเงินฝากธนาคาร) อย่างน้อย 500 G ถึงจะโดนปล้นได้
+const ROB_WIPEOUT_CHANCE = 0.15; // โอกาส 15% เมื่อล้วงสำเร็จที่จะกวาดเงินติดตัวเหยื่อหายหมด 100%! (เงินฝากธนาคารปลอดภัย 100%)
 const GANG_MAX_MEMBERS = 4;
 const GANG_LOBBY_TTL_MS = 2 * 60 * 1000;
 const GANG_STAGE_TIMEOUT_MS = 15 * 1000; // เวลาตัดสินใจแต่ละด่านของแก๊ง 15 วิ
@@ -321,7 +322,8 @@ function buildRobMinigamePayload(session) {
     .setTitle("🥷 มินิเกมล้วงกระเป๋าเพื่อน — เลือกจังหวะลงมือ!")
     .setDescription(
       `🎯 **เป้าหมาย:** <@${session.targetId}>\n` +
-        `🎲 **โอกาสพื้นฐาน:** **40%** *(เลือกถูก **+25% → 65%** • เลือกผิด **-15% → 25%**)*\n\n` +
+        `🎲 **โอกาสพื้นฐาน:** **40%** *(เลือกถูก **+25% → 65%** • เลือกผิด **-15% → 25%**)*\n` +
+        `💥 **พิเศษ:** หากล้วงสำเร็จมีโอกาส **${Math.round(ROB_WIPEOUT_CHANCE * 100)}%** กวาดเงินติดตัวเหยื่อหายหมด **100%!** *(เงินฝากธนาคารปลอดภัย 100%)*\n\n` +
         `⚡ **สถานการณ์:** ${session.scenario.prompt}`
     )
     .setColor(0xe67e22);
@@ -728,7 +730,8 @@ function buildHeistPanelPayload() {
         "• 🔦 **ตู้นิรภัยชั้นตื้น (เดี่ยว • มินิเกม 1 ด่าน)** — โอกาส **35–75%** • ได้ `300–600 G` *(พลาดปรับ `200 G` + คุก `1 ชม.`)*\n" +
         "• 💣 **เจาะเซฟก็อบลิน (เดี่ยว • มินิเกม 2 ด่าน)** — โอกาส **15–75%** • ได้ `800–1,500 G` *(+โบนัสทอง 15%! / พลาดปรับ `400 G` + คุก `1 ชม. 30 นาที`)*\n" +
         "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน • มินิเกม 3 ด่าน)** — โอกาสสูงสุด **80–95%** • รับคนละ `1,200–2,500 G` *(+โบนัสทอง 20%! / พลาดปรับ `500 G` + คุกยกแก๊ง `2 ชม.`)*\n" +
-        "• 🥷 **ล้วงกระเป๋าเพื่อน (มินิเกม 1 ด่าน)** — โอกาส **25–65%** • ฉก `10–20%` สูงสุด `600 G` *(พลาดจ่ายเหยื่อ `250 G` + คุก `1 ชม.`)*\n\n" +
+        `• 🥷 **ล้วงกระเป๋าเพื่อน (มินิเกม 1 ด่าน)** — โอกาส **25–65%** • ฉก \`10–20%\` (สูงสุด \`600 G\`) **+ โอกาส ${Math.round(ROB_WIPEOUT_CHANCE * 100)}% 💥 กวาดเงินติดตัวหมดเกลี้ยง 100%!** *(พลาดจ่ายเหยื่อ \`250 G\` + คุก \`1 ชม.\`)*\n\n` +
+        "🔐 *คำเตือน: เงินสดที่ไม่ได้ฝากมีโอกาสโดนล้วงหายหมด! ฝากเก็บไว้ใน **#ธนาคารกริงกอตส์** ปลอดภัย 100% ไม่หายแน่นอน*\n" +
         "⏱️ *คูลดาวน์ปล้นธนาคาร **10 นาที** • คูลดาวน์ล้วงกระเป๋าเพื่อน **15 นาที** (มีโล่กันโดนปล้นซ้ำ 30 นาที)*"
     )
     .setColor(0xc0392b);
@@ -957,8 +960,12 @@ async function handleHeistInteraction(interaction) {
     const eco = loadEconomy();
     const victimEco = getEconomyUser(eco, targetUser.id);
     if (victimEco.galleons < ROB_MIN_TARGET_GOLD) {
+      const bankNote =
+        victimEco.bankBalance > 0
+          ? `🏦 <@${targetUser.id}> ฝากเงินเก็บในตู้นิรภัยธนาคารไว้ปลอดภัยแล้ว! เหลือเงินติดตัวแค่ **${fmt(victimEco.galleons)} G** (ต่ำกว่า ${fmt(ROB_MIN_TARGET_GOLD)} G) ล้วงไม่ได้เพื่อน!`
+          : `💸 <@${targetUser.id}> มีเงินติดตัวแค่ **${fmt(victimEco.galleons)} G** (ต่ำกว่า ${fmt(ROB_MIN_TARGET_GOLD)} G) สงสารเพื่อนเถอะอย่าไปปล้นคนจนเลย!`;
       await interaction.update({
-        content: `💸 <@${targetUser.id}> มีเงินแค่ **${fmt(victimEco.galleons)} G** (ต่ำกว่า ${fmt(ROB_MIN_TARGET_GOLD)} G) สงสารเพื่อนเถอะอย่าไปปล้นคนจนเลย!`,
+        content: bankNote,
         embeds: [],
         components: [],
       });
@@ -1082,12 +1089,19 @@ async function handleHeistInteraction(interaction) {
     const success = robRollPct <= targetPct;
 
     if (success) {
-      const pct = randInt(10, 20) / 100;
-      const stolen = Math.max(
-        80,
-        Math.min(600, Math.floor(victimEco.galleons * pct))
-      );
-      const actualStolen = Math.min(victimEco.galleons, stolen);
+      const isWipeout = Math.random() < ROB_WIPEOUT_CHANCE;
+      let actualStolen;
+      if (isWipeout) {
+        // 💥 กวาดเงินติดตัวทั้งหมด 100%! (เงินที่ฝากไว้ใน bankBalance ปลอดภัย 100% ไม่ถูกแตะ!)
+        actualStolen = victimEco.galleons;
+      } else {
+        const pct = randInt(10, 20) / 100;
+        const stolen = Math.max(
+          80,
+          Math.min(600, Math.floor(victimEco.galleons * pct))
+        );
+        actualStolen = Math.min(victimEco.galleons, stolen);
+      }
 
       const thiefEco = getEconomyUser(eco, userId);
       victimEco.galleons -= actualStolen;
@@ -1099,28 +1113,54 @@ async function handleHeistInteraction(interaction) {
       victimCrime.robShieldUntil = now + ROB_SHIELD_MS;
       saveCrimeStats(crimeStats);
 
-      await interaction.update({
-        content: "",
-        embeds: [
-          new EmbedBuilder()
-            .setTitle("🥷 ล้วงกระเป๋าสำเร็จแบบเนียนกริบ!")
-            .setDescription(
-              `${stageLine}\n` +
-                `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*\n\n` +
-                `คุณแอบย่องเข้าไปฉกเงินจาก <@${targetId}> มาได้ **+${fmt(actualStolen)} G**!\n` +
-                `💰 เงินคงเหลือของคุณ: **${fmt(thiefEco.galleons)} G**\n` +
-                `⏱️ คูลดาวน์ล้วงกระเป๋าเพื่อน: **15 นาที**`
-            )
-            .setColor(0x2ecc71),
-        ],
-        components: [],
-      });
+      if (isWipeout) {
+        await interaction.update({
+          content: "",
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("💥🥷 JACKPOT!! กวาดเงินติดตัวเหยื่อหมดเกลี้ยง 100%!!")
+              .setDescription(
+                `${stageLine}\n` +
+                  `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*\n` +
+                  `🔥 **คริติคอลโจร (${Math.round(ROB_WIPEOUT_CHANCE * 100)}%):** เหยื่อไม่ได้ฝากเงินเข้าธนาคาร คุณกวาดเงินติดตัวทั้งหมดของ <@${targetId}> มาเกลี้ยง **+${fmt(actualStolen)} G**!! *(เหยื่อเหลือติดตัว 0 G!)*\n\n` +
+                  `💰 เงินคงเหลือของคุณ: **${fmt(thiefEco.galleons)} G**\n` +
+                  `🔐 *(เงินฝากในตู้นิรภัยธนาคารของเหยื่อยังคงปลอดภัย 100%)*\n` +
+                  `⏱️ คูลดาวน์ล้วงกระเป๋าเพื่อน: **15 นาที**`
+              )
+              .setColor(0xf1c40f),
+          ],
+          components: [],
+        });
 
-      await interaction.channel
-        ?.send(
-          `🥷💸 **จับขโมยเร็ว!!** <@${userId}> แอบล้วงกระเป๋า <@${targetId}> สำเร็จ *(สุ่มได้ ${robRollPct}%/${targetPct}%)* ฉกเงินไป **${fmt(actualStolen)} G**!`
-        )
-        .catch(() => {});
+        await interaction.channel
+          ?.send(
+            `🚨💀 **กวาดเรียบหมดกระเป๋า 100%!!** <@${userId}> แอบล้วงกระเป๋า <@${targetId}> ติดคริติคอลโจร *(สุ่มได้ ${robRollPct}%/${targetPct}%)* กวาดเงินติดตัวไปเกลี้ยง **${fmt(actualStolen)} G** *(เหลือติดตัว 0 G! — ไม่อยากเงินหายหมด รีบเอาเงินไปฝากที่ **#ธนาคารกริงกอตส์** นะเพื่อน!)*`
+          )
+          .catch(() => {});
+      } else {
+        await interaction.update({
+          content: "",
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("🥷 ล้วงกระเป๋าสำเร็จแบบเนียนกริบ!")
+              .setDescription(
+                `${stageLine}\n` +
+                  `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*\n\n` +
+                  `คุณแอบย่องเข้าไปฉกเงินติดตัวจาก <@${targetId}> มาได้ **+${fmt(actualStolen)} G**!\n` +
+                  `💰 เงินคงเหลือของคุณ: **${fmt(thiefEco.galleons)} G**\n` +
+                  `⏱️ คูลดาวน์ล้วงกระเป๋าเพื่อน: **15 นาที**`
+              )
+              .setColor(0x2ecc71),
+          ],
+          components: [],
+        });
+
+        await interaction.channel
+          ?.send(
+            `🥷💸 **จับขโมยเร็ว!!** <@${userId}> แอบล้วงกระเป๋า <@${targetId}> สำเร็จ *(สุ่มได้ ${robRollPct}%/${targetPct}%)* ฉกเงินติดตัวไป **${fmt(actualStolen)} G**!`
+          )
+          .catch(() => {});
+      }
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
     } else {
       const compPay = 250;
@@ -1331,9 +1371,9 @@ async function handleHeistInteraction(interaction) {
           .setDescription(
             "เลือกเพื่อนที่ต้องการแอบล้วงกระเป๋าด้านล่าง *(จากนั้นเข้าสู่มินิเกม 1 ด่าน!)*:\n" +
               `• เลือกถูกในมินิเกม: โอกาส **65%** | เลือกผิด: โอกาส **25%**\n` +
-              `• สำเร็จ: ฉกเงิน **10–20%** *(สูงสุด **600 G**)*\n` +
+              `• สำเร็จ: ฉกเงินติดตัว **10–20%** *(สูงสุด **600 G**)* **+ โอกาส ${Math.round(ROB_WIPEOUT_CHANCE * 100)}% 💥 กวาดเงินติดตัวเหยื่อหายหมด 100%!**\n` +
               `• พลาด: เสียค่าทำขวัญให้เหยื่อ **250 G** + เข้าคุกอัซคาบัน **1 ชั่วโมง**\n` +
-              `• 🛡️ เป้าหมายต้องมีเงินอย่างน้อย **${fmt(ROB_MIN_TARGET_GOLD)} G** และไม่ได้ติดโล่คุ้มครอง`
+              `• 🔐 เงินที่เป้าหมายฝากไว้ในธนาคารปลอดภัย **100%** (ปล้นได้เฉพาะเงินติดตัวตั้งแต่ **${fmt(ROB_MIN_TARGET_GOLD)} G** ขึ้นไป)`
           )
           .setColor(0xe67e22),
       ],
