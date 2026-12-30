@@ -176,7 +176,48 @@ const SHOP_ITEMS = {
     desc: "สุดยอดไม้ Mythic: ดาเมจ +20 | คริ +15% (ตีบวก +10 ได้)",
   },
 
-  // ===== 🛡️ 6 ชุดเกราะเวทมนตร์จากกล่องสุ่ม (ช่องสวมใส่ใหม่ถาวร +Max HP & ลดดาเมจ!) =====
+  // ===== 🪄 3 ไม้กายสิทธิ์สายตีแรงโคตรใหม่ (Exclusive เฉพาะ 👑 หีบต้องห้าม SSR 100,000 G!) =====
+  wand_dark_phoenix: {
+    name: "🔥 ไม้เพลิงโลกันตร์ฟีนิกซ์ดำ [SSR]",
+    type: "wand",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "ssr",
+    price: 18000,
+    bonusDmg: 26,
+    bonusCrit: 0.16,
+    dmgMult: 0.15,
+    desc: "หีบ SSR เท่านั้น: ดาเมจ +26 | คริ +16% | ตีแรงขึ้น +15% (ตีบวก +10 ได้)",
+  },
+  wand_merlin_bolt: {
+    name: "⚡ ไม้สายฟ้าเมอร์ลินโบราณ [Mythic]",
+    type: "wand",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "mythic",
+    price: 32000,
+    bonusDmg: 34,
+    bonusCrit: 0.22,
+    dmgMult: 0.25,
+    armorPierce: true,
+    desc: "หีบ SSR เท่านั้น: ดาเมจ +34 | คริ +22% | ตีแรง +25% + เจาะเกราะ 100%!",
+  },
+  wand_death_elder: {
+    name: "☠️ ไม้เอลเดอร์แห่งยมทูต [Mythic]",
+    type: "wand",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "mythic",
+    price: 50000,
+    bonusDmg: 42,
+    bonusCrit: 0.25,
+    dmgMult: 0.35,
+    armorPierce: true,
+    lifesteal: 0.15,
+    desc: "ท็อปสุดในเกม (หีบ SSR): ดาเมจ +42 | คริ +25% | ตีแรง +35% + เจาะเกราะ 100% + ดูดเลือด 15%!",
+  },
+
+  // ===== 🛡️ 6 ชุดเกราะเวทมนตร์จากกล่องสุ่ม (อัปเกรด Epic/SSR/Mythic บวก +Max MP ด้วย!) =====
   armor_robe: {
     name: "🧥 เสื้อคลุมนักเรียนเสริมเวท [Common]",
     type: "armor",
@@ -184,6 +225,7 @@ const SHOP_ITEMS = {
     rarity: "common",
     price: 500,
     bonusHp: 15,
+    bonusMp: 0,
     dmgReduce: 0,
     desc: "เกราะถาวร: Max HP +15 ในดันเจี้ยน & PvP",
   },
@@ -194,6 +236,7 @@ const SHOP_ITEMS = {
     rarity: "rare",
     price: 1200,
     bonusHp: 20,
+    bonusMp: 0,
     dmgReduce: 0.03,
     desc: "เกราะถาวร: Max HP +20 | ลดดาเมจที่โดน -3%",
   },
@@ -204,6 +247,7 @@ const SHOP_ITEMS = {
     rarity: "rare",
     price: 2000,
     bonusHp: 30,
+    bonusMp: 0,
     dmgReduce: 0.05,
     desc: "เกราะถาวร: Max HP +30 | ลดดาเมจที่โดน -5%",
   },
@@ -212,30 +256,147 @@ const SHOP_ITEMS = {
     type: "armor",
     shopHidden: true,
     rarity: "epic",
-    price: 3600,
+    price: 4500,
     bonusHp: 45,
+    bonusMp: 15,
     dmgReduce: 0.08,
-    desc: "เกราะถาวร: Max HP +45 | ลดดาเมจที่โดน -8%",
+    desc: "เกราะถาวร: Max HP +45 | Max MP +15 | ลดดาเมจ -8%",
   },
   armor_phoenix: {
     name: "🔥 เสื้อคลุมขนฟีนิกซ์ [SSR]",
     type: "armor",
     shopHidden: true,
     rarity: "ssr",
-    price: 6500,
+    price: 10000,
     bonusHp: 60,
+    bonusMp: 30,
     dmgReduce: 0.11,
-    desc: "เกราะ SSR ถาวร: Max HP +60 | ลดดาเมจที่โดน -11%",
+    desc: "เกราะ SSR ถาวร: Max HP +60 | Max MP +30 | ลดดาเมจ -11%",
   },
   armor_hogwarts: {
     name: "👑 ผ้าคลุมผู้พิทักษ์ฮอกวอตส์ [Mythic]",
     type: "armor",
     shopHidden: true,
     rarity: "mythic",
-    price: 12000,
+    price: 20000,
     bonusHp: 80,
+    bonusMp: 50,
     dmgReduce: 0.15,
-    desc: "เกราะ Mythic ถาวร: Max HP +80 | ลดดาเมจที่โดน -15%",
+    desc: "เกราะ Mythic ถาวร: Max HP +80 | Max MP +50 | ลดดาเมจ -15%",
+  },
+
+  // ===== 💍📿🪬 9 เครื่องประดับถาวร (+Max MP • เจาะเกราะ • ตัดดูดเลือด • ตีแรง! Exclusive หีบ SSR 100k!) =====
+  ring_ravenclaw: {
+    name: "💍 แหวนอัญมณีเรเวนคลอ [Epic]",
+    type: "ring",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "epic",
+    price: 8000,
+    bonusMp: 25,
+    bonusDmg: 5,
+    bonusCrit: 0.04,
+    desc: "แหวน (หีบ SSR): Max MP +25 | ดาเมจ +5 | คริ +4%",
+  },
+  ring_armor_pierce: {
+    name: "💍 แหวนเขี้ยวบาซิลิสก์เจาะเกราะ [SSR]",
+    type: "ring",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "ssr",
+    price: 18000,
+    bonusMp: 35,
+    bonusDmg: 10,
+    armorPierce: true,
+    desc: "แหวน SSR (หีบ SSR): Max MP +35 | ดาเมจ +10 | โจมตีเจาะเกราะ 100%!",
+  },
+  ring_resurrection: {
+    name: "💍 แหวนศิลาชุบวิญญาณ [Mythic]",
+    type: "ring",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "mythic",
+    price: 36000,
+    bonusMp: 55,
+    bonusDmg: 16,
+    bonusCrit: 0.1,
+    armorPierce: true,
+    desc: "แหวน Mythic (หีบ SSR): Max MP +55 | ดาเมจ +16 | คริ +10% | เจาะเกราะ 100%!",
+  },
+  neck_time: {
+    name: "📿 สร้อยนาฬิกาย้อนเวลา [Epic]",
+    type: "necklace",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "epic",
+    price: 8500,
+    bonusMp: 30,
+    mpRegen: 6,
+    desc: "สร้อย (หีบ SSR): Max MP +30 | ฟื้น MP อัตโนมัติ +6/เทิร์น",
+  },
+  neck_anti_heal: {
+    name: "📿 สร้อยคำสาปตัดโลหิต [SSR]",
+    type: "necklace",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "ssr",
+    price: 19000,
+    bonusMp: 40,
+    mpRegen: 8,
+    antiHeal: 0.7,
+    desc: "สร้อย SSR (หีบ SSR): Max MP +40 | ฟื้น +8 MP/เทิร์น | ตัดดูดเลือด & ฮีลศัตรู -70%!",
+  },
+  neck_slytherin: {
+    name: "📿 ล็อกเก็ตซัลลาซาร์ [Mythic]",
+    type: "necklace",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "mythic",
+    price: 38000,
+    bonusMp: 60,
+    mpRegen: 12,
+    bonusDmg: 12,
+    antiHeal: 0.85,
+    desc: "สร้อย Mythic (หีบ SSR): Max MP +60 | ฟื้น +12 MP/เทิร์น | ดาเมจ +12 | ตัดดูดเลือด & ฮีล -85%!",
+  },
+  brace_dragon: {
+    name: "🪬 กำไลเกล็ดมังกร [Epic]",
+    type: "bracelet",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "epic",
+    price: 8500,
+    bonusMp: 25,
+    bonusHp: 25,
+    dmgMult: 0.12,
+    desc: "กำไล (หีบ SSR): Max MP +25 | Max HP +25 | โจมตีแรงขึ้น +12%",
+  },
+  brace_berserk: {
+    name: "🪬 กำไลเพลิงโลกันตร์ [SSR]",
+    type: "bracelet",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "ssr",
+    price: 20000,
+    bonusMp: 35,
+    bonusHp: 35,
+    bonusDmg: 12,
+    dmgMult: 0.25,
+    desc: "กำไล SSR (หีบ SSR): Max MP +35 | HP +35 | ดาเมจ +12 | โจมตีแรงมาก +25%!",
+  },
+  brace_phoenix: {
+    name: "🪬 กำไลเทพฟีนิกซ์สุริยัน [Mythic]",
+    type: "bracelet",
+    shopHidden: true,
+    ssrBoxOnly: true,
+    rarity: "mythic",
+    price: 40000,
+    bonusMp: 50,
+    bonusHp: 50,
+    bonusDmg: 18,
+    bonusCrit: 0.08,
+    dmgMult: 0.4,
+    desc: "กำไล Mythic (หีบ SSR): Max MP +50 | HP +50 | ดาเมจ +18 | คริ +8% | ตีแรงโคตร +40%!",
   },
 
   // ===== ✨ 21 ไอเทมกดใช้จริง / บัฟ / ชุบชีวิต (ไม่มีขายในร้าน — หาจากกล่องสุ่ม & ผลผลิตสัตว์!) =====
@@ -256,12 +417,37 @@ const SHOP_ITEMS = {
     desc: "ใช้ชุบชีวิตสัตว์เลี้ยง หรือกดใช้รักษาห้องพยาบาลทุกระดับ + ฟื้น ⚡100%!",
   },
   upgrade_stone_100: {
-    name: "🔮 หินตีบวกติด 100% [SSR]",
+    name: "💎 อัญมณีตีบวกติด 100% [Epic]",
+    type: "active",
+    shopHidden: true,
+    wizardBoxOnly: true,
+    rarity: "epic",
+    price: 8000,
+    desc: "เฉพาะกล่องพ่อมด (30k): กดใช้บัฟ ตีบวกไม้ครั้งถัดไปติด 100% ไม่แตกแน่นอน!",
+  },
+  pierce_rune: {
+    name: "🗡️ รูนเจาะเกราะสมบูรณ์ [Epic]",
+    type: "active",
+    shopHidden: true,
+    rarity: "epic",
+    price: 4500,
+    desc: "กดใช้บัฟ: ลงดันเจี้ยน / PvP รอบหน้า ทุกการโจมตีเจาะเกราะ 100%!",
+  },
+  anti_heal_vial: {
+    name: "🩸 ขวดคำสาปตัดดูดเลือด [Epic]",
+    type: "active",
+    shopHidden: true,
+    rarity: "epic",
+    price: 4500,
+    desc: "กดใช้บัฟ: ลงดันเจี้ยน / PvP รอบหน้า ตัดดูดเลือด & ตัดฮีลศัตรู -80%!",
+  },
+  titan_elixir: {
+    name: "💥 น้ำยาพลังมหาประลัย [SSR]",
     type: "active",
     shopHidden: true,
     rarity: "ssr",
-    price: 3000,
-    desc: "กดใช้บัฟ: ตีบวกไม้ครั้งถัดไปติด 100% ไม่แตกแน่นอน!",
+    price: 9000,
+    desc: "กดใช้บัฟ: ลงดันเจี้ยน / PvP รอบหน้า โจมตีแรงมาก +45% + คริ +15%!",
   },
   choc_frog: {
     name: "🍫 ช็อกโกแลตกบวิเศษ",
@@ -380,23 +566,23 @@ const SHOP_ITEMS = {
     type: "active",
     shopHidden: true,
     rarity: "common",
-    price: 300,
-    desc: "กดเปิดรับเงินทันที 200–450 G!",
+    price: 2500,
+    desc: "กดเปิดรับเงินทันที 2,000–5,000 G!",
   },
   gold_pouch_l: {
     name: "💰 หีบเกลเลียนกริงกอตส์",
     type: "active",
     shopHidden: true,
     rarity: "epic",
-    price: 1600,
-    desc: "กดเปิดรับเงินทันที 1,200–2,500 G!",
+    price: 18000,
+    desc: "กดเปิดรับเงินทันที 15,000–35,000 G!",
   },
   gem_bundle: {
     name: "💎 ห่ออัญมณีรวมมิตร",
     type: "active",
     shopHidden: true,
     rarity: "rare",
-    price: 600,
+    price: 3500,
     desc: "กดเปิดรับอัญมณีสุ่ม 4–6 เม็ดเข้ากระเป๋า (มีลุ้นทับทิม/อเมทิสต์!)",
   },
   philosopher_shard: {
@@ -404,8 +590,8 @@ const SHOP_ITEMS = {
     type: "active",
     shopHidden: true,
     rarity: "mythic",
-    price: 6500,
-    desc: "กดเปิดรับ +5,000 G + ทับทิม×2 + อเมทิสต์×2 + ฟื้นสเตมิน่า 100%!",
+    price: 45000,
+    desc: "กดเปิดรับ +60,000 G + ทับทิม×3 + อเมทิสต์×3 + ฟื้นสเตมิน่า 100%!",
   },
 
   // ===== 🥚 7 ไข่สัตว์หายาก & ไข่สัตว์ในตำนาน (ฟักใน #สัตว์เลี้ยง หรือกดฟักจากคลัง!) =====
@@ -509,17 +695,77 @@ const SHOP_ITEMS = {
 function getArmorEffectiveInfo(economyUser) {
   const key = economyUser?.equippedArmor || null;
   if (!key || !(economyUser?.inventory?.[key] > 0)) {
-    return { key: null, name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, dmgReduce: 0 };
+    return { key: null, name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, bonusMp: 0, dmgReduce: 0 };
   }
   const item = SHOP_ITEMS[key];
   if (!item || item.type !== "armor") {
-    return { key: null, name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, dmgReduce: 0 };
+    return { key: null, name: "ไม่มีเกราะ (ชุดธรรมดา)", bonusHp: 0, bonusMp: 0, dmgReduce: 0 };
   }
   return {
     key,
     name: item.name,
     bonusHp: item.bonusHp || 0,
+    bonusMp: item.bonusMp || 0,
     dmgReduce: item.dmgReduce || 0,
+  };
+}
+
+function getSlotItem(economyUser, fieldName, expectedType) {
+  const key = economyUser?.[fieldName] || null;
+  if (!key || !(economyUser?.inventory?.[key] > 0)) return null;
+  const item = SHOP_ITEMS[key];
+  if (!item || item.type !== expectedType) return null;
+  return { key, ...item };
+}
+
+// รวมโบนัสจากทุกช่องสวมใส่ถาวร (ไม้พาสซีฟ + เกราะ + แหวน + สร้อย + กำไล)
+function getEquipmentBonusSummary(economyUser) {
+  const wand = getSlotItem(economyUser, "equippedWand", "wand");
+  const armor = getSlotItem(economyUser, "equippedArmor", "armor");
+  const ring = getSlotItem(economyUser, "equippedRing", "ring");
+  const necklace = getSlotItem(economyUser, "equippedNecklace", "necklace");
+  const bracelet = getSlotItem(economyUser, "equippedBracelet", "bracelet");
+
+  const gearList = [armor, ring, necklace, bracelet].filter(Boolean);
+  let bonusHp = 0;
+  let bonusMp = 0;
+  let mpRegen = 0;
+  let dmgReduce = 0;
+  let accBonusDmg = 0;
+  let accBonusCrit = 0;
+  let dmgMult = wand?.dmgMult || 0;
+  let armorPierce = Boolean(wand?.armorPierce);
+  let antiHeal = wand?.antiHeal || 0;
+  let lifesteal = wand?.lifesteal || 0;
+
+  for (const g of gearList) {
+    bonusHp += g.bonusHp || 0;
+    bonusMp += g.bonusMp || 0;
+    mpRegen += g.mpRegen || 0;
+    dmgReduce += g.dmgReduce || 0;
+    accBonusDmg += g.bonusDmg || 0;
+    accBonusCrit += g.bonusCrit || 0;
+    dmgMult += g.dmgMult || 0;
+    if (g.armorPierce) armorPierce = true;
+    if ((g.antiHeal || 0) > antiHeal) antiHeal = g.antiHeal;
+    lifesteal += g.lifesteal || 0;
+  }
+
+  return {
+    armor,
+    ring,
+    necklace,
+    bracelet,
+    bonusHp,
+    bonusMp,
+    mpRegen,
+    dmgReduce: Math.min(0.45, dmgReduce),
+    accBonusDmg,
+    accBonusCrit,
+    dmgMult,
+    armorPierce,
+    antiHeal: Math.min(0.9, antiHeal),
+    lifesteal: Math.min(0.4, lifesteal),
   };
 }
 
@@ -1169,6 +1415,7 @@ async function handleShopInteraction(interaction) {
 module.exports = {
   SHOP_ITEMS,
   getArmorEffectiveInfo,
+  getEquipmentBonusSummary,
   isShopCommand,
   buildShopPanelPayload,
   handleShopCommand,

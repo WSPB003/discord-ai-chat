@@ -91,6 +91,8 @@ const LOOT_POOLS = {
   epic: [
     "coma_cure",
     "dragon_blood",
+    "pierce_rune",
+    "anti_heal_vial",
     "gold_pouch_l",
     "armor_dragon",
     "wand_thunder",
@@ -100,7 +102,7 @@ const LOOT_POOLS = {
   ssr: [
     "phoenix_feather",
     "phoenix_tear",
-    "upgrade_stone_100",
+    "titan_elixir",
     "armor_phoenix",
     "wand_phoenix_gold",
     "egg_phoenix",
@@ -113,6 +115,48 @@ const LOOT_POOLS = {
     "egg_dragon",
   ],
 };
+
+// ===== ของ Exclusive เฉพาะกล่องพ่อมดชั้นสูง (30,000 G — ระดับกลาง!) =====
+const WIZARD_EXCLUSIVE_POOLS = {
+  epic: ["upgrade_stone_100"], // 💎 อัญมณีตีบวกติด 100% เฉพาะกล่องกลางเท่านั้น!
+};
+
+// ===== ของ Exclusive เฉพาะหีบต้องห้าม SSR (100,000 G — เครื่องประดับ +MP & ไม้ตีแรงโคตร!) =====
+const SSR_EXCLUSIVE_POOLS = {
+  epic: ["ring_ravenclaw", "neck_time", "brace_dragon"],
+  ssr: [
+    "ring_armor_pierce",
+    "neck_anti_heal",
+    "brace_berserk",
+    "wand_dark_phoenix",
+  ],
+  mythic: [
+    "ring_resurrection",
+    "neck_slytherin",
+    "brace_phoenix",
+    "wand_merlin_bolt",
+    "wand_death_elder",
+  ],
+};
+
+function getPoolForBoxRarity(boxKey, rarity) {
+  const base = LOOT_POOLS[rarity] || LOOT_POOLS.common;
+  if (boxKey === "wizard_box" && WIZARD_EXCLUSIVE_POOLS[rarity]) {
+    return [...base, ...WIZARD_EXCLUSIVE_POOLS[rarity]];
+  }
+  if (boxKey === "ssr_box" && SSR_EXCLUSIVE_POOLS[rarity]) {
+    return [...base, ...SSR_EXCLUSIVE_POOLS[rarity]];
+  }
+  return base;
+}
+
+const ALL_GACHA_ITEM_KEYS = [
+  ...new Set([
+    ...Object.values(LOOT_POOLS).flat(),
+    ...Object.values(WIZARD_EXCLUSIVE_POOLS).flat(),
+    ...Object.values(SSR_EXCLUSIVE_POOLS).flat(),
+  ]),
+];
 
 const GACHA_BOXES = {
   student_box: {
@@ -143,7 +187,7 @@ const GACHA_BOXES = {
       { rarity: "ssr", weight: 7.5 },
       { rarity: "mythic", weight: 1.5 },
     ],
-    desc: "คุ้มสุด! ลุ้น 🥚 สัตว์หายาก 4 ชนิด • 🛡️ เกราะ • 🪄 ไม้ลิมิเต็ด • 🪶 ขนนกชุบชีวิต!",
+    desc: "เฉพาะกล่องกลาง: 💎 อัญมณีตีบวกติด 100% + 🗡️ เจาะเกราะ / 🩸 ตัดดูดเลือด / 💥 ตีแรง +45% + สัตว์หายาก!",
   },
   ssr_box: {
     key: "ssr_box",
@@ -158,7 +202,7 @@ const GACHA_BOXES = {
       { rarity: "ssr", weight: 14 },
       { rarity: "mythic", weight: 4 },
     ],
-    desc: "ระดับตำนาน! การันตี SSR/Mythic ครบ 30 ครั้ง • ลุ้น 💫 ไม้ดาราจักร • 👑 เกราะฮอกวอตส์ • 🐉 มังกร/ฟีนิกซ์!",
+    desc: "เฉพาะหีบแสน (Pity 30): 💍 แหวน / 📿 สร้อย / 🪬 กำไล (+Max MP & สกิลติดตัว!) + ☠️ ไม้เอลเดอร์ยมทูต + 🐉 มังกร!",
   },
 };
 
@@ -219,7 +263,7 @@ function rollBoxItem(boxKey, userId) {
     }
   }
 
-  const pool = LOOT_POOLS[rarity] || LOOT_POOLS.common;
+  const pool = getPoolForBoxRarity(boxKey, rarity);
   const itemKey = pool[randInt(0, pool.length - 1)];
   const item = SHOP_ITEMS[itemKey];
   const hadBefore = (user.inventory[itemKey] || 0) > 0;
@@ -265,9 +309,10 @@ function buildGachaMenuView(userId, notice = "") {
         `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ${GACHA_BOXES.wizard_box.desc}\n` +
         `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
         `✨ **ของรางวัลลิมิเต็ดที่มีเอฟเฟกต์จริงทุกชิ้น:**\n` +
-        `• 🛡️ **6 ชุดเกราะเวทมนตร์** *(+15 ถึง +80 Max HP & ลดดาเมจสูงสุด -15%!)*\n` +
-        `• 🪄 **5 ไม้กายสิทธิ์ลิมิเต็ด** *(สูงสุด 💫 ไม้ดาราจักร ดาเมจ +20 คริ +15% • ตีบวก +10 ได้!)*\n` +
-        `• 🪶 **ขนนกฟีนิกซ์ชุบชีวิต** • 🔮 **หินตีบวกติด 100%** • 💉 **เซรุ่มโคม่า** • +18 ไอเทมบัฟ!\n` +
+        `• 💍📿🪬 **9 เครื่องประดับถาวร (เฉพาะหีบแสน!):** เพิ่ม \`+Max MP\`, ฟื้น MP, เจาะเกราะ 100%, ตัดดูดเลือด -85%, ตีแรง +40%!\n` +
+        `• 🪄 **8 ไม้กายสิทธิ์ลิมิเต็ด** *(ท็อปสุด ☠️ ไม้เอลเดอร์แห่งยมทูต +42 ดาเมจ +35% เจาะเกราะ + ดูดเลือด!)*\n` +
+        `• 🛡️ **6 ชุดเกราะเวทมนตร์** *(+15 ถึง +80 Max HP • +Max MP • ลดดาเมจ -15%!)*\n` +
+        `• 💎 **อัญมณีตีบวกติด 100% (เฉพาะกล่องกลาง 30k!)** • 🗡️ **รูนเจาะเกราะ** • 🩸 **ขวดตัดดูดเลือด** • 💥 **น้ำยาตีแรง +45%!**\n` +
         `• 🥚 **ไข่สัตว์หายาก 4 ชนิด & ไข่สัตว์ในตำนาน 3 ชนิด** *(ฟีนิกซ์ / บาซิลิสก์ / มังกร!)*`
     )
     .setColor(0x9b59b6);
@@ -318,22 +363,28 @@ function buildGachaMenuView(userId, notice = "") {
 }
 
 function buildGachaRatesView() {
-  const fmtPool = (r) =>
-    LOOT_POOLS[r].map((k) => SHOP_ITEMS[k]?.name || k).join(" • ");
+  const fmtList = (keys) =>
+    keys.map((k) => SHOP_ITEMS[k]?.name || k).join(" • ").slice(0, 1020);
+  const ssrOnlyAll = [
+    ...SSR_EXCLUSIVE_POOLS.mythic,
+    ...SSR_EXCLUSIVE_POOLS.ssr,
+    ...SSR_EXCLUSIVE_POOLS.epic,
+  ];
 
   const embed = new EmbedBuilder()
     .setTitle("📜 อัตราการออก & รายชื่อไอเทมกล่องสุ่มเวทมนตร์")
     .setDescription(
       `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n` +
-        `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง!)*`
+        `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5% *(+💎 เฉพาะกล่องกลาง!)*\n` +
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ⚪ 20% | 🔵 35% | 🟣 27% | 🌟 14% | 👑 4% *(การันตี 🌟/👑 ทุก 30 ครั้ง • +12 ของเฉพาะหีบแสน!)*`
     )
     .addFields(
-      { name: "👑 MYTHIC", value: fmtPool("mythic") },
-      { name: "🌟 SSR", value: fmtPool("ssr") },
-      { name: "🟣 EPIC", value: fmtPool("epic") },
-      { name: "🔵 RARE", value: fmtPool("rare").slice(0, 1020) },
-      { name: "⚪ COMMON", value: fmtPool("common") }
+      { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList(ssrOnlyAll) },
+      { name: "🔮 เฉพาะกล่องพ่อมดชั้นสูง (30,000 G)", value: fmtList(WIZARD_EXCLUSIVE_POOLS.epic) },
+      { name: "👑 MYTHIC (ตู้หลัก)", value: fmtList(LOOT_POOLS.mythic) },
+      { name: "🌟 SSR (ตู้หลัก)", value: fmtList(LOOT_POOLS.ssr) },
+      { name: "🟣 EPIC (ตู้หลัก)", value: fmtList(LOOT_POOLS.epic) },
+      { name: "🔵 RARE & ⚪ COMMON", value: fmtList([...LOOT_POOLS.rare, ...LOOT_POOLS.common]) }
     )
     .setColor(0xf1c40f);
 
@@ -607,6 +658,9 @@ module.exports = {
   GACHA_BOXES,
   RARITIES,
   LOOT_POOLS,
+  WIZARD_EXCLUSIVE_POOLS,
+  SSR_EXCLUSIVE_POOLS,
+  ALL_GACHA_ITEM_KEYS,
   SSR_PITY_LIMIT,
   isGachaLocked,
   setGachaLocked,

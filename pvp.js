@@ -6,7 +6,7 @@ const {
   MessageFlags,
   UserSelectMenuBuilder,
 } = require("discord.js");
-const { SHOP_ITEMS, getArmorEffectiveInfo } = require("./shop");
+const { SHOP_ITEMS, getArmorEffectiveInfo, getEquipmentBonusSummary } = require("./shop");
 const { getWandEffectiveInfo } = require("./mining");
 const {
   SKILLS,
@@ -421,22 +421,46 @@ function rollTurnEvent(player) {
 function createPlayer(id, name) {
   const economy = loadEconomy();
   const user = getEconomyUser(economy, id);
+
+  let pierceRuneUsed = false;
+  let antiHealUsed = false;
+  let titanPowerUsed = false;
+  if (user.buffs) {
+    if (user.buffs.pierceRune) {
+      delete user.buffs.pierceRune;
+      pierceRuneUsed = true;
+    }
+    if (user.buffs.antiHeal) {
+      delete user.buffs.antiHeal;
+      antiHealUsed = true;
+    }
+    if (user.buffs.titanPower) {
+      delete user.buffs.titanPower;
+      titanPowerUsed = true;
+    }
+  }
   saveEconomy(economy);
 
   const wandInfo = getWandEffectiveInfo(user, user.equippedWand);
   const armorInfo = getArmorEffectiveInfo(user);
+  const eq = getEquipmentBonusSummary(user);
   const skillSetup = getUserSkillSetup(id);
-  const maxSt = getMaxStamina(user.debt) + wandInfo.bonusStamina; // 50 - 115 ตามหนี้กริงกอตส์ + โบนัสไม้
-  const startHp = 100 + armorInfo.bonusHp;
+  const maxSt = getMaxStamina(user.debt) + wandInfo.bonusStamina + eq.bonusMp;
+  const startHp = 100 + eq.bonusHp;
 
   return {
     id,
     name,
     wandName: wandInfo.displayName,
-    wandDmg: wandInfo.totalDmg,
-    wandCrit: wandInfo.bonusCrit,
+    wandDmg: wandInfo.totalDmg + eq.accBonusDmg,
+    wandCrit: wandInfo.bonusCrit + eq.accBonusCrit + (titanPowerUsed ? 0.15 : 0),
     armorName: armorInfo.name,
-    armorReduce: armorInfo.dmgReduce,
+    armorReduce: eq.dmgReduce,
+    dmgMult: 1 + eq.dmgMult + (titanPowerUsed ? 0.45 : 0),
+    armorPierce: eq.armorPierce || pierceRuneUsed,
+    antiHeal: Math.max(eq.antiHeal, antiHealUsed ? 0.8 : 0),
+    lifesteal: eq.lifesteal,
+    mpRegen: eq.mpRegen,
     advLevel: skillSetup.level,
     sigSkill: skillSetup.pvpSignature,
     sigUsed: false,
@@ -972,6 +996,61 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     );
     return;
   }
+  if (skillKey === "celestial_bolt") {
+    const r = applyDamage(defender, randInt(52, 66), {
+      pierce: "full",
+      attacker,
+    });
+    logs.push(
+      `⭐⚡ ${actorTag} อัญเชิญ **อัสนีบาตทลายสวรรค์** ฟาด ${targetTag} เจาะเกราะ **${r.dmg}**${r.note}!!`
+    );
+    return;
+  }
+  if (skillKey === "abyss_rend") {
+    const r = applyDamage(defender, randInt(56, 70), {
+      pierce: "full",
+      attacker,
+    });
+    const rawDrain = Math.max(8, Math.round(r.dmg * 0.35));
+    const antiCut = defender?.antiHeal > 0 ? 1 - defender.antiHeal : 1;
+    const drain = Math.max(1, Math.round(rawDrain * antiCut));
+    const healed = Math.min(maxHp - attacker.hp, drain);
+    attacker.hp = Math.min(maxHp, attacker.hp + drain);
+    logs.push(
+      `⭐🩸 ${actorTag} ปลดปล่อย **คำสาปสูบวิญญาณอเวจี** ใส่ ${targetTag} ทะลุเกราะ **${r.dmg}**${r.note} + ดูดเลือด **+${healed}**!`
+    );
+    return;
+  }
+  if (skillKey === "phoenix_nova") {
+    const r = applyDamage(defender, randInt(36, 46), { attacker });
+    defender.burn = Math.max(defender.burn, 2);
+    const antiCut = defender?.antiHeal > 0 ? 1 - defender.antiHeal : 1;
+    const healAmt = Math.max(1, Math.round(30 * antiCut));
+    const healed = Math.min(maxHp - attacker.hp, healAmt);
+    attacker.hp = Math.min(maxHp, attacker.hp + healAmt);
+    attacker.shield = true;
+    logs.push(
+      `⭐🌞 ${actorTag} ปลดปล่อย **สุริยันพิพากษาฟีนิกซ์** เผา ${targetTag} **${r.dmg}**${r.note} + ฮีล **+${healed}** + กางเกราะ!`
+    );
+    return;
+  }
+  if (skillKey === "silencio_maxima") {
+    const r = applyDamage(defender, randInt(28, 36), { attacker });
+    defender.weaken = Math.max(defender.weaken, 2);
+    defender.stamina = Math.max(0, defender.stamina - 25);
+    logs.push(
+      `⭐🔇 ${actorTag} ร่าย **ปิดผนึกอาคมสูงสุด** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + อ่อนแรง 2 ตา + สูบแรง -25!`
+    );
+    return;
+  }
+  if (skillKey === "chrono_lock") {
+    const r = applyDamage(defender, randInt(32, 42), { attacker });
+    defender.stun = 1;
+    logs.push(
+      `⭐⛓️ ${actorTag} ร่าย **ตรึงกาลอเวจี** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} ❄️ **หยุดนิ่งข้ามเทิร์น 100%!**`
+    );
+    return;
+  }
 }
 
 function applyDamage(
@@ -980,6 +1059,9 @@ function applyDamage(
   { pierce = "none", attacker = null, allowCrit = true } = {}
 ) {
   let dmg = rawDmg + (attacker ? attacker.wandDmg : 0);
+  if (attacker && attacker.dmgMult > 1.01) {
+    dmg = Math.round(dmg * attacker.dmgMult);
+  }
   let critNote = "";
 
   const critRate = 0.15 + (attacker ? attacker.wandCrit : 0);
@@ -1000,12 +1082,15 @@ function applyDamage(
     dmg = Math.round(dmg * 0.7);
   }
 
+  const effectivePierce =
+    attacker?.armorPierce && pierce !== "full" ? "full" : pierce;
+
   let shieldNote = "";
   if (target.shield) {
     target.shield = false;
-    if (pierce === "full") {
+    if (effectivePierce === "full") {
       shieldNote = " *(ทะลุเกราะ!)*";
-    } else if (pierce === "half") {
+    } else if (effectivePierce === "half") {
       dmg = Math.round(dmg * 0.75);
       shieldNote = " *(เจาะเกราะได้บางส่วน)*";
     } else {
@@ -1014,12 +1099,26 @@ function applyDamage(
     }
   }
 
-  if (target.armorReduce > 0) {
+  if (target.armorReduce > 0 && effectivePierce !== "full") {
     dmg = Math.max(1, Math.round(dmg * (1 - target.armorReduce)));
   }
 
   target.hp = Math.max(0, target.hp - dmg);
-  return { dmg, shieldNote, critNote };
+
+  let lsNote = "";
+  if (attacker && attacker.lifesteal > 0 && dmg > 0 && attacker.hp > 0) {
+    const antiCut = target?.antiHeal > 0 ? 1 - target.antiHeal : 1;
+    const ls = Math.max(1, Math.round(dmg * attacker.lifesteal * antiCut));
+    const maxHp = attacker.maxHp || 100;
+    const actual = Math.min(maxHp - attacker.hp, ls);
+    attacker.hp = Math.min(maxHp, attacker.hp + ls);
+    if (actual > 0) lsNote = ` *(🩸ดูดเลือด +${actual})*`;
+  }
+  if (attacker && attacker.mpRegen > 0 && attacker.maxStamina) {
+    attacker.stamina = Math.min(attacker.maxStamina, attacker.stamina + attacker.mpRegen);
+  }
+
+  return { dmg, shieldNote, critNote, note: `${critNote}${shieldNote}${lsNote}` };
 }
 
 function applyDotOnTurnStart(player) {

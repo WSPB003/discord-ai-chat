@@ -26,7 +26,7 @@ const {
   getMiningUser,
 } = require("./storage");
 const { MAX_LOAN, getMaxStamina } = require("./bank");
-const { SHOP_ITEMS, getArmorEffectiveInfo } = require("./shop");
+const { SHOP_ITEMS, getArmorEffectiveInfo, getEquipmentBonusSummary } = require("./shop");
 const { GEMS, GEM_ORDER, getWandEffectiveInfo } = require("./mining");
 const { MAX_ENERGY, restoreEnergy } = require("./stamina");
 
@@ -89,7 +89,7 @@ function truncateField(text, max = 1000) {
 
 function formatActiveBuffsLine(buffs = {}) {
   const tags = [];
-  if (buffs.upgradeStone100) tags.push("🔮 ตีบวก 100%");
+  if (buffs.upgradeStone100) tags.push("💎 ตีบวก 100%");
   if (buffs.mineMagnet) tags.push("🧲 แม่เหล็กแร่");
   if (buffs.expDouble) tags.push("🕯️ EXP×2");
   if (buffs.workDouble) tags.push("💰 งาน×2");
@@ -97,6 +97,9 @@ function formatActiveBuffsLine(buffs = {}) {
   if (buffs.casinoFate) tags.push("🎲 กันคำสาปคาสิโน");
   if (buffs.skillCoupon50) tags.push("🎟️ ลดค่าเรียน 50%");
   if (buffs.dragonBlood) tags.push("🩸 เลือดมังกร");
+  if (buffs.pierceRune) tags.push("🗡️ เจาะเกราะ 100%");
+  if (buffs.antiHeal) tags.push("🩸 ตัดดูดเลือด -80%");
+  if (buffs.titanPower) tags.push("💥 ตีแรง +45% & คริ +15%");
   return tags.length > 0 ? `\n✨ **บัฟที่เปิดใช้อยู่:** ${tags.join(" • ")}` : "";
 }
 
@@ -131,7 +134,19 @@ function useActiveItemFromVault(userId, itemKey) {
   const buffMap = {
     upgrade_stone_100: {
       field: "upgradeStone100",
-      msg: "🔮 เปิดใช้ **หินตีบวกติด 100%** แล้ว! การตีบวกไม้ครั้งถัดไปการันตีติด **100% ไม่แตก!**",
+      msg: "💎 เปิดใช้ **อัญมณีตีบวกติด 100%** แล้ว! การตีบวกไม้ครั้งถัดไปการันตีติด **100% ไม่แตก!**",
+    },
+    pierce_rune: {
+      field: "pierceRune",
+      msg: "🗡️ เปิดใช้ **รูนเจาะเกราะสมบูรณ์** แล้ว! ลงดันเจี้ยน / PvP รอบหน้า **ทุกการโจมตีเจาะเกราะ 100%!**",
+    },
+    anti_heal_vial: {
+      field: "antiHeal",
+      msg: "🩸 เปิดใช้ **ขวดคำสาปตัดดูดเลือด** แล้ว! ลงดันเจี้ยน / PvP รอบหน้า **ตัดดูดเลือด & ตัดฮีลศัตรู -80%!**",
+    },
+    titan_elixir: {
+      field: "titanPower",
+      msg: "💥 ดื่ม **น้ำยาพลังมหาประลัย** แล้ว! ลงดันเจี้ยน / PvP รอบหน้า **โจมตีแรงมาก +45% + คริ +15%!**",
     },
     mine_magnet: {
       field: "mineMagnet",
@@ -271,9 +286,9 @@ function useActiveItemFromVault(userId, itemKey) {
     };
   }
 
-  // ถุงเงิน / หีบเงิน
+  // ถุงเงิน / หีบเงิน (ปรับเรตสมราคากล่อง 10k / 30k / 100k G!)
   if (itemKey === "gold_pouch_s" || itemKey === "gold_pouch_l") {
-    const gained = itemKey === "gold_pouch_s" ? randInt(200, 450) : randInt(1200, 2500);
+    const gained = itemKey === "gold_pouch_s" ? randInt(2000, 5000) : randInt(15000, 35000);
     consumeOne();
     user.galleons += gained;
     saveEconomy(eco);
@@ -304,14 +319,14 @@ function useActiveItemFromVault(userId, itemKey) {
   // เศษศิลาอาถรรพ์ (Mythic!)
   if (itemKey === "philosopher_shard") {
     consumeOne();
-    user.galleons += 5000;
-    user.gems.ruby = (user.gems.ruby || 0) + 2;
-    user.gems.amethyst = (user.gems.amethyst || 0) + 2;
+    user.galleons += 60000;
+    user.gems.ruby = (user.gems.ruby || 0) + 3;
+    user.gems.amethyst = (user.gems.amethyst || 0) + 3;
     saveEconomy(eco);
     restoreEnergy(userId, MAX_ENERGY);
     return {
       ok: true,
-      notice: `🌟 ปลดปล่อย **เศษศิลาอาถรรพ์!!** รับทันที **+5,000 G** + 🔴 ทับทิม ×2 + 🟣 อเมทิสต์ ×2 + สเตมิน่าเต็ม **100/100 ⚡**!!`,
+      notice: `🌟 ปลดปล่อย **เศษศิลาอาถรรพ์!!** รับทันที **+60,000 G** + 🔴 ทับทิม ×3 + 🟣 อเมทิสต์ ×3 + สเตมิน่าเต็ม **100/100 ⚡**!!`,
     };
   }
 
@@ -352,7 +367,7 @@ function buildVaultView(userId, displayName, notice = "") {
   const maxSt = getMaxStamina(user.debt);
 
   const equippedInfo = getWandEffectiveInfo(user, user.equippedWand);
-  const armorInfo = getArmorEffectiveInfo(user);
+  const eqSum = getEquipmentBonusSummary(user);
   const eqBonusParts = [];
   if (equippedInfo.totalDmg > 0) eqBonusParts.push(`ดาเมจ +${equippedInfo.totalDmg}`);
   if (equippedInfo.bonusCrit > 0) {
@@ -361,13 +376,33 @@ function buildVaultView(userId, displayName, notice = "") {
   if (equippedInfo.bonusStamina > 0) {
     eqBonusParts.push(`แรงเริ่ม +${equippedInfo.bonusStamina}`);
   }
+  const wandRaw = user.equippedWand ? SHOP_ITEMS[user.equippedWand] : null;
+  if (wandRaw?.dmgMult) eqBonusParts.push(`ตีแรง +${Math.round(wandRaw.dmgMult * 100)}%`);
+  if (wandRaw?.armorPierce) eqBonusParts.push("เจาะเกราะ 100%");
+  if (wandRaw?.lifesteal) eqBonusParts.push(`ดูดเลือด ${Math.round(wandRaw.lifesteal * 100)}%`);
   const equippedLine = `**${equippedInfo.displayName}** *(${eqBonusParts.length > 0 ? eqBonusParts.join(" | ") : "พื้นฐาน"})*`;
-  const armorLine = armorInfo.key
-    ? `**${armorInfo.name}** *(Max HP +${armorInfo.bonusHp}${armorInfo.dmgReduce > 0 ? ` | ลดดาเมจ -${Math.round(armorInfo.dmgReduce * 100)}%` : ""})*`
-    : "*ยังไม่ได้สวมเกราะ*";
 
+  const armorLine = eqSum.armor ? `**${eqSum.armor.name}**` : "*ยังไม่ได้สวม*";
+  const ringLine = eqSum.ring ? `**${eqSum.ring.name}**` : "*ว่าง*";
+  const neckLine = eqSum.necklace ? `**${eqSum.necklace.name}**` : "*ว่าง*";
+  const braceLine = eqSum.bracelet ? `**${eqSum.bracelet.name}**` : "*ว่าง*";
+
+  const totalGearTags = [];
+  if (eqSum.bonusHp > 0) totalGearTags.push(`HP +${eqSum.bonusHp}`);
+  if (eqSum.bonusMp > 0) totalGearTags.push(`Max MP +${eqSum.bonusMp}`);
+  if (eqSum.mpRegen > 0) totalGearTags.push(`ฟื้น +${eqSum.mpRegen} MP/ตา`);
+  if (eqSum.dmgReduce > 0) totalGearTags.push(`ลดดาเมจ -${Math.round(eqSum.dmgReduce * 100)}%`);
+  if (eqSum.dmgMult > 0) totalGearTags.push(`ตีแรง +${Math.round(eqSum.dmgMult * 100)}%`);
+  if (eqSum.armorPierce) totalGearTags.push("เจาะเกราะ 100%");
+  if (eqSum.antiHeal > 0) totalGearTags.push(`ตัดดูดเลือด -${Math.round(eqSum.antiHeal * 100)}%`);
+  if (eqSum.lifesteal > 0) totalGearTags.push(`ดูดเลือด ${Math.round(eqSum.lifesteal * 100)}%`);
+  const totalGearLine = totalGearTags.length
+    ? `\n⚡ **โบนัสอุปกรณ์รวม:** ${totalGearTags.join(" • ")}`
+    : "";
+
+  const GEAR_TYPES = new Set(["armor", "ring", "necklace", "bracelet"]);
   const wands = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "wand");
-  const armors = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "armor");
+  const gearEntries = shopEntries.filter(([k]) => GEAR_TYPES.has(SHOP_ITEMS[k]?.type));
   const actives = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "active");
   const eggs = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "egg");
   const foods = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "pet_food");
@@ -396,18 +431,23 @@ function buildVaultView(userId, displayName, notice = "") {
       )
     : "*ยังไม่มีไม้กายสิทธิ์*";
 
-  const armorText = armors.length
+  const isGearEquipped = (k, it) =>
+    (it.type === "armor" && user.equippedArmor === k) ||
+    (it.type === "ring" && user.equippedRing === k) ||
+    (it.type === "necklace" && user.equippedNecklace === k) ||
+    (it.type === "bracelet" && user.equippedBracelet === k);
+
+  const armorText = gearEntries.length
     ? truncateField(
-        armors
+        gearEntries
           .map(([k, qty]) => {
             const it = SHOP_ITEMS[k];
-            const eqTag = user.equippedArmor === k ? " **[สวมใส่]**" : "";
-            const red = it.dmgReduce > 0 ? ` | ลดดาเมจ -${Math.round(it.dmgReduce * 100)}%` : "";
-            return `• **${it.name}**${eqTag}${qty > 1 ? ` ×${qty}` : ""} — HP +${it.bonusHp}${red}`;
+            const eqTag = isGearEquipped(k, it) ? " **[สวมใส่]**" : "";
+            return `• **${it.name}**${eqTag}${qty > 1 ? ` ×${qty}` : ""}`;
           })
           .join("\n")
       )
-    : "*ยังไม่มีชุดเกราะ (เปิดหาได้จาก 🎁 กล่องสุ่มในตรอกไดแอกอน!)*";
+    : "*ยังไม่มีชุดเกราะ / แหวน / สร้อย / กำไล (เปิดหาได้จาก 🎁 กล่องสุ่ม!)*";
 
   const activeEggLines = [
     ...actives.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty}`),
@@ -442,15 +482,16 @@ function buildVaultView(userId, displayName, notice = "") {
     .setTitle(`📦 คลังเก็บของของ ${displayName}`)
     .setDescription(
       `${header}` +
-        `🪄 ไม้ที่ถืออยู่: ${equippedLine}\n` +
-        `🛡️ เกราะที่สวมอยู่: ${armorLine}\n` +
+        `🪄 ไม้: ${equippedLine}\n` +
+        `🛡️ เกราะ: ${armorLine} | 💍 แหวน: ${ringLine}\n` +
+        `📿 สร้อย: ${neckLine} | 🪬 กำไล: ${braceLine}${totalGearLine}\n` +
         `💰 เงินสด: **${user.galleons.toLocaleString()} G** • 🔐 ฝากธนาคาร: **${(user.bankBalance || 0).toLocaleString()} G** • 💧 แรงเริ่ม: **${maxSt}/100**` +
         `${formatActiveBuffsLine(user.buffs)}\n` +
         `📊 ความจุคลัง: **${usedSlots}/${MAX_VAULT_SLOTS} ช่อง**`
     )
     .addFields(
       { name: `🪄 ไม้กายสิทธิ์ (${wands.length})`, value: wandText },
-      { name: `🛡️ ชุดเกราะเวทมนตร์ (${armors.length})`, value: armorText },
+      { name: `🛡️💍 เกราะ & เครื่องประดับ (${gearEntries.length})`, value: armorText },
       {
         name: `✨ ไอเทมกดใช้ / ไข่สัตว์ / อาหาร (${activeEggLines.length})`,
         value: activeText,
@@ -495,29 +536,28 @@ function buildVaultView(userId, displayName, notice = "") {
     );
   }
 
-  // แถว 2: เมนูสวมใส่ / ถอดชุดเกราะเวทมนตร์
-  if (armors.length > 0) {
-    const armorOptions = armors.slice(0, 24).map(([key]) => {
+  // แถว 2: เมนูสวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล (รวมทุกช่องในเมนูเดียว!)
+  if (gearEntries.length > 0) {
+    const gearOptions = gearEntries.slice(0, 21).map(([key]) => {
       const item = SHOP_ITEMS[key];
-      const tag = user.equippedArmor === key ? " [สวมอยู่]" : "";
+      const tag = isGearEquipped(key, item) ? " [สวมอยู่]" : "";
       return {
         label: `${item.name}${tag}`.slice(0, 100),
         description: item.desc.slice(0, 100),
         value: key,
       };
     });
-    armorOptions.push({
-      label: "ถอดชุดเกราะ",
-      description: "ถอดชุดเกราะออก",
-      value: "none",
-    });
+    if (user.equippedArmor) gearOptions.push({ label: "ถอด 🛡️ ชุดเกราะ", description: "ถอดชุดเกราะออก", value: "none:armor" });
+    if (user.equippedRing) gearOptions.push({ label: "ถอด 💍 แหวน", description: "ถอดแหวนออก", value: "none:ring" });
+    if (user.equippedNecklace) gearOptions.push({ label: "ถอด 📿 สร้อย", description: "ถอดสร้อยออก", value: "none:necklace" });
+    if (user.equippedBracelet) gearOptions.push({ label: "ถอด 🪬 กำไล", description: "ถอดกำไลออก", value: "none:bracelet" });
 
     components.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("vault:equip_armor")
-          .setPlaceholder("🛡️ เลือกสวมใส่ / ถอดชุดเกราะ...")
-          .addOptions(armorOptions)
+          .setPlaceholder("🛡️💍 สวมใส่ / ถอด เกราะ • แหวน • สร้อย • กำไล...")
+          .addOptions(gearOptions.slice(0, 25))
       )
     );
   }
@@ -880,22 +920,32 @@ async function handleVaultInteraction(interaction) {
       return true;
     }
 
-    // สวมใส่ / ถอดชุดเกราะเวทมนตร์
+    // สวมใส่ / ถอด ชุดเกราะ + แหวน + สร้อย + กำไล
     if (interaction.customId === "vault:equip_armor") {
-      const armorKey = interaction.values[0];
+      const gearKey = interaction.values[0];
       const data = loadEconomy();
       const user = getEconomyUser(data, interaction.user.id);
       let notice = "";
-      if (armorKey === "none") {
-        user.equippedArmor = null;
-        notice = "🛡️ ถอดชุดเกราะเวทมนตร์ออกแล้ว";
+      const slotMap = {
+        armor: { field: "equippedArmor", label: "🛡️ ชุดเกราะ" },
+        ring: { field: "equippedRing", label: "💍 แหวน" },
+        necklace: { field: "equippedNecklace", label: "📿 สร้อย" },
+        bracelet: { field: "equippedBracelet", label: "🪬 กำไล" },
+      };
+
+      if (gearKey === "none" || gearKey.startsWith("none:")) {
+        const slotType = gearKey.includes(":") ? gearKey.split(":")[1] : "armor";
+        const cfg = slotMap[slotType] || slotMap.armor;
+        user[cfg.field] = null;
+        notice = `${cfg.label} ถอดออกเรียบร้อยแล้ว`;
       } else {
-        const item = SHOP_ITEMS[armorKey];
-        if (!item || item.type !== "armor" || !(user.inventory[armorKey] > 0)) {
-          notice = "❌ ไม่พบชุดเกราะนี้ในคลัง";
+        const item = SHOP_ITEMS[gearKey];
+        const cfg = item ? slotMap[item.type] : null;
+        if (!item || !cfg || !(user.inventory[gearKey] > 0)) {
+          notice = "❌ ไม่พบอุปกรณ์นี้ในคลัง";
         } else {
-          user.equippedArmor = armorKey;
-          notice = `🛡️ สวมใส่ **${item.name}** เรียบร้อย! *(Max HP +${item.bonusHp}${item.dmgReduce > 0 ? ` | ลดดาเมจ -${Math.round(item.dmgReduce * 100)}%` : ""})*`;
+          user[cfg.field] = gearKey;
+          notice = `✅ สวมใส่ **${item.name}** เรียบร้อย! *(${item.desc})*`;
         }
       }
       saveEconomy(data);
@@ -939,6 +989,15 @@ async function handleVaultInteraction(interaction) {
         }
         if (item.type === "armor" && user.equippedArmor === itemKey && !(user.inventory[itemKey] > 0)) {
           user.equippedArmor = null;
+        }
+        if (item.type === "ring" && user.equippedRing === itemKey && !(user.inventory[itemKey] > 0)) {
+          user.equippedRing = null;
+        }
+        if (item.type === "necklace" && user.equippedNecklace === itemKey && !(user.inventory[itemKey] > 0)) {
+          user.equippedNecklace = null;
+        }
+        if (item.type === "bracelet" && user.equippedBracelet === itemKey && !(user.inventory[itemKey] > 0)) {
+          user.equippedBracelet = null;
         }
         user.galleons += refund;
         saveEconomy(data);

@@ -258,6 +258,9 @@ function getEconomyUser(economy, userId) {
       lastDaily: 0,
       equippedWand: null,
       equippedArmor: null,
+      equippedRing: null,
+      equippedNecklace: null,
+      equippedBracelet: null,
       gachaPity: 0,
       gachaPulls: 0,
       buffs: {},
@@ -277,6 +280,9 @@ function getEconomyUser(economy, userId) {
   if (typeof u.lastDaily !== "number") u.lastDaily = 0;
   if (u.equippedWand === undefined) u.equippedWand = null;
   if (u.equippedArmor === undefined) u.equippedArmor = null;
+  if (u.equippedRing === undefined) u.equippedRing = null;
+  if (u.equippedNecklace === undefined) u.equippedNecklace = null;
+  if (u.equippedBracelet === undefined) u.equippedBracelet = null;
   if (typeof u.gachaPity !== "number" || u.gachaPity < 0) u.gachaPity = 0;
   if (typeof u.gachaPulls !== "number" || u.gachaPulls < 0) u.gachaPulls = 0;
   if (!u.buffs || typeof u.buffs !== "object") u.buffs = {};

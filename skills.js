@@ -100,7 +100,7 @@ async function sendSkillPublicAnnouncement(interaction, text) {
   }
 }
 
-// ===== แค็ตตาล็อก 25 สกิลประจำตัว (4 สาย — เรียนเรียงตามสาย ไม่ติดล็อกเลเวล!) =====
+// ===== แค็ตตาล็อก 30 สกิลประจำตัว (4 สาย — เรียนเรียงตามสาย ไม่ติดล็อกเลเวล!) =====
 const SKILLS = {
   // ===== 🔥 สายทำลายล้าง (6 ขั้น) =====
   heavy: {
@@ -199,6 +199,22 @@ const SKILLS = {
     pvpCost: 48,
     pvpDesc: "40–50 ดาเมจระเบิดอุกกาบาต!",
   },
+  celestial_bolt: {
+    key: "celestial_bolt",
+    emoji: "⚡",
+    name: "อัสนีบาตทลายสวรรค์",
+    shortLabel: "ทลายสวรรค์",
+    category: "ทำลายล้าง",
+    tier: "master",
+    prereq: "meteor_hex",
+    price: 6500,
+    mpCost: 100,
+    cooldown: 2,
+    style: ButtonStyle.Danger,
+    desc: "มหาเวทสายฟ้า! ดาเมจ ×4.2 + เจาะเกราะบอส 100% + คริ +25%! (ใช้ 100 MP • CD 2)",
+    pvpCost: 65,
+    pvpDesc: "52–66 ดาเมจเจาะเกราะ 100% + คริ +25%!",
+  },
 
   // ===== ❄️ สายคุมเกม / ดีบัฟ (6 ขั้น) =====
   slash: {
@@ -296,6 +312,38 @@ const SKILLS = {
     desc: "ดาเมจ ×1.5 + โอกาส 75% หยุดเวลาบอสข้ามเทิร์น! (CD 3)",
     pvpCost: 40,
     pvpDesc: "18–24 ดาเมจ + โอกาส 75% แช่แข็งอีกฝ่ายข้ามเทิร์น!",
+  },
+  silencio_maxima: {
+    key: "silencio_maxima",
+    emoji: "🔇",
+    name: "ปิดผนึกอาคมสูงสุด",
+    shortLabel: "ปิดผนึกสกิล",
+    category: "คุมเกม",
+    tier: "master",
+    prereq: "time_freeze",
+    price: 6000,
+    mpCost: 90,
+    cooldown: 2,
+    style: ButtonStyle.Primary,
+    desc: "ดาเมจ ×2.2 + ปิดผนึกสกิลบอส 100% ในตาบอส (ห้ามใช้สกิลใดๆ เลย + อ่อนแรง -30%! • CD 2)",
+    pvpCost: 55,
+    pvpDesc: "28–36 ดาเมจ + อ่อนแรง 2 เทิร์น + สูบแรงอีกฝ่าย -25!",
+  },
+  chrono_lock: {
+    key: "chrono_lock",
+    emoji: "⛓️",
+    name: "ตรึงกาลอเวจี (Chrono Seal)",
+    shortLabel: "ตรึงกาลบอส",
+    category: "คุมเกม",
+    tier: "master",
+    prereq: "silencio_maxima",
+    price: 8000,
+    mpCost: 110,
+    cooldown: 3,
+    style: ButtonStyle.Primary,
+    desc: "ดาเมจ ×2.6 + หยุดบอสสมบูรณ์ 100% ข้ามตาบอสทันที! (กันสแปมซ้ำ 1 เทิร์น • ใช้ 110 MP • CD 3)",
+    pvpCost: 65,
+    pvpDesc: "32–42 ดาเมจ + แช่แข็งอีกฝ่ายข้ามเทิร์น 100%!",
   },
 
   // ===== 💚 สายซัพพอร์ต / ฮีล / บัฟ (6 ขั้น) =====
@@ -414,6 +462,22 @@ const SKILLS = {
     pvpCost: 25,
     pvpDesc: "ล้างดีบัฟ + ฮีล +35 HP + กางเกราะ + คริ 100% รอบหน้า!",
   },
+  phoenix_nova: {
+    key: "phoenix_nova",
+    emoji: "🌞",
+    name: "สุริยันพิพากษาฟีนิกซ์",
+    shortLabel: "สุริยันฟีนิกซ์",
+    category: "ซัพพอร์ต",
+    tier: "master",
+    prereq: "phoenix_song",
+    price: 7000,
+    mpCost: 95,
+    cooldown: 2,
+    style: ButtonStyle.Success,
+    desc: "ระเบิดเพลิง ×3.4 + เผา 3 ตา + ฮีลทั้งตี้ +30% HP + กางเกราะหมู่ -55%! (95 MP • CD 2)",
+    pvpCost: 60,
+    pvpDesc: "36–46 ดาเมจ + เผา 2 เทิร์น + ฮีล +30 HP + กางเกราะ!",
+  },
 
   // ===== 💀 สายศาสตร์มืด (6 ขั้น) =====
   dark_bolt: {
@@ -514,6 +578,23 @@ const SKILLS = {
     desc: "สกิลระดับต้องห้ามสูงสุด ดาเมจทำลายล้าง ×3.8 + คริ +25%! (CD 4)",
     pvpCost: 55,
     pvpDesc: "46–56 ดาเมจทะลุเกราะ 100%!",
+  },
+  abyss_rend: {
+    key: "abyss_rend",
+    emoji: "🩸",
+    name: "คำสาปสูบวิญญาณอเวจี",
+    shortLabel: "สูบวิญญาณ",
+    category: "ศาสตร์มืด",
+    tier: "master",
+    prereq: "avada_mastery",
+    darkBacklash: true,
+    price: 8500,
+    mpCost: 120,
+    cooldown: 2,
+    style: ButtonStyle.Danger,
+    desc: "มหาคำสาปต้องห้าม! ดาเมจ ×4.8 เจาะเกราะ 100% + ตัดดูดเลือดบอส -80% (2 ตา) + ดูดเลือดคืน 35%! (120 MP • CD 2)",
+    pvpCost: 70,
+    pvpDesc: "56–70 ดาเมจเจาะเกราะ 100% + ดูดเลือดคืน 35%!",
   },
 };
 
@@ -782,7 +863,7 @@ function buildSkillPanelPayload() {
   const embed = new EmbedBuilder()
     .setTitle("📚 ห้องสมุดฮอกวอตส์ & ศูนย์เรียนคาถา | Hogwarts Spell Academy")
     .setDescription(
-      "ลงทะเบียนเข้าเรียน & สอบภาคปฏิบัติกับศาสตราจารย์เพื่อบรรลุ **คาถาถาวร 25 บท (4 สาย • 4 ระดับชั้น)** — **ไม่ติดล็อกเลเวล แต่ต้องเรียนเรียงตามลำดับสาย!**\n\n" +
+      "ลงทะเบียนเข้าเรียน & สอบภาคปฏิบัติกับศาสตราจารย์เพื่อบรรลุ **คาถาถาวร 30 บท (4 สาย • 4 ระดับชั้น)** — **ไม่ติดล็อกเลเวล แต่ต้องเรียนเรียงตามลำดับสาย!**\n\n" +
         "• 📘 **ระดับพื้นฐาน:** สอบ `1 ด่าน` (`⚡5`) • ร่ายพลาดเริ่ม `3%`\n" +
         "• 📙 **ระดับกลาง (ว.พ.ร.ส.):** สอบ `2 ด่าน` (`⚡10`) • ร่ายพลาดเริ่ม `5%`\n" +
         "• 📕 **ระดับสูง (ส.พ.บ.ส.):** สอบ `3 ด่าน` (`⚡15`) • ร่ายพลาดเริ่ม `7%`\n" +
@@ -925,29 +1006,36 @@ function buildSkillShopView(userId, notice = "") {
     return { name: cat.title, value: val || "-" };
   });
 
+  // เรียงวิชาที่เรียนได้ตอนนี้ไว้บนสุดก่อน เพื่อไม่ให้ตกหน้า 25 ตัวเลือกของ Discord!
   const learnOptions = LEARNABLE_SKILLS.filter(
     (k) => !setup.learned.includes(k)
-  ).map((k) => {
-    const s = SKILLS[k];
-    const tier = getSkillTier(k);
-    const prereqOk = hasPrereqMet(setup.learned, k);
-    const goldOk = ecoUser.galleons >= s.price;
-    const tag = !prereqOk
-      ? `🔒 ต้องผ่าน ${SKILLS[s.prereq].shortLabel} ก่อน`
-      : !goldOk
-        ? `เงินไม่พอ (${fmt(s.price)} G)`
-        : `สอบ ${tier.stages} ด่าน • ${fmt(s.price)} G • ⚡${tier.staminaCost}`;
-    return {
-      label: `${s.name} — ${tag}`.slice(0, 100),
-      description: `${tier.emoji} ${tier.label} | ${s.desc}`.slice(0, 100),
-      value: k,
-      emoji: s.emoji,
-    };
-  });
+  )
+    .sort((a, b) => {
+      const aOk = hasPrereqMet(setup.learned, a) ? 0 : 1;
+      const bOk = hasPrereqMet(setup.learned, b) ? 0 : 1;
+      return aOk - bOk;
+    })
+    .map((k) => {
+      const s = SKILLS[k];
+      const tier = getSkillTier(k);
+      const prereqOk = hasPrereqMet(setup.learned, k);
+      const goldOk = ecoUser.galleons >= s.price;
+      const tag = !prereqOk
+        ? `🔒 ต้องผ่าน ${SKILLS[s.prereq].shortLabel} ก่อน`
+        : !goldOk
+          ? `เงินไม่พอ (${fmt(s.price)} G)`
+          : `สอบ ${tier.stages} ด่าน • ${fmt(s.price)} G • ⚡${tier.staminaCost}`;
+      return {
+        label: `${s.name} — ${tag}`.slice(0, 100),
+        description: `${tier.emoji} ${tier.label} | ${s.desc}`.slice(0, 100),
+        value: k,
+        emoji: s.emoji,
+      };
+    });
 
   const header = notice ? `${notice}\n\n` : "";
   const embed = new EmbedBuilder()
-    .setTitle("🎓 หลักสูตรเรียนรู้คาถาฮอกวอตส์ (20 วิชา • 4 ระดับชั้น)")
+    .setTitle(`🎓 หลักสูตรเรียนรู้คาถาฮอกวอตส์ (${LEARNABLE_SKILLS.length} วิชา • 4 ระดับชั้น)`)
     .setDescription(
       `${header}💰 เงินของคุณ: **${fmt(ecoUser.galleons)} G** | 📚 บรรลุแล้ว **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n` +
         `📘 พื้นฐาน (1 ด่าน • ⚡5) • 📙 กลาง (2 ด่าน • ⚡10) • 📕 สูง (3 ด่าน • ⚡15) • 👑 ปรมาจารย์ (3 ด่าน • ⚡20)`
@@ -1157,18 +1245,29 @@ function buildExamResultView({
   return { embeds: [embed], components: [row] };
 }
 
-// ===== มุมมองจัดสกิลดันเจี้ยน 4 ช่อง (Multi-select ทีเดียวจบ!) =====
-function buildEquipDungeonView(userId, notice = "") {
+// ===== มุมมองจัดสกิลดันเจี้ยน 4 ช่อง (รองรับครบ 30 สกิล เรียงขั้นสูงก่อน + สลับหน้า!) =====
+function sortSkillsHighFirst(keys) {
+  const rank = { master: 0, high: 1, mid: 2, basic: 3 };
+  return [...keys].sort((a, b) => (rank[SKILLS[a]?.tier] ?? 9) - (rank[SKILLS[b]?.tier] ?? 9));
+}
+
+function buildEquipDungeonView(userId, notice = "", page = 0) {
   const setup = getUserSkillSetup(userId);
   const header = notice ? `${notice}\n\n` : "";
   const curLines = setup.dungeonLoadout
     .map((k, i) => `${i + 1}. ${SKILLS[k].emoji} **${SKILLS[k].name}** — ${SKILLS[k].desc}`)
     .join("\n");
 
-  const options = setup.learned.map((k) => {
+  const sorted = sortSkillsHighFirst(setup.learned);
+  const pageSize = 25;
+  const maxPage = Math.max(0, Math.ceil(sorted.length / pageSize) - 1);
+  const safePage = Math.max(0, Math.min(maxPage, page));
+  const slice = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+  const options = slice.map((k) => {
     const s = SKILLS[k];
     return {
-      label: `${s.name} [${s.category}]`,
+      label: `${s.name} [${s.category}]`.slice(0, 100),
       description: s.desc.slice(0, 95),
       value: k,
       emoji: s.emoji,
@@ -1177,13 +1276,34 @@ function buildEquipDungeonView(userId, notice = "") {
   });
 
   const embed = new EmbedBuilder()
-    .setTitle("⚔️ จัดชุดสกิลลงดันเจี้ยน (เลือกได้สูงสุด 4 สกิล)")
+    .setTitle(
+      `⚔️ จัดชุดสกิลลงดันเจี้ยน (เลือกได้สูงสุด 4 สกิล)${maxPage > 0 ? ` — หน้า ${safePage + 1}/${maxPage + 1}` : ""}`
+    )
     .setDescription(
       `${header}ชุดสกิลปัจจุบันของคุณ *(ใช้คู่กับท่าพื้นฐาน ⚡ ปลดอาวุธ +20 MP)*:\n` +
         `${curLines}\n\n` +
-        "👇 *เลือก 1–4 สกิลจากเมนูด้านล่างแล้วกดตกลงเพื่อเปลี่ยนชุดสกิลทันที!*"
+        "👇 *เลือก 1–4 สกิลจากเมนูด้านล่างแล้วกดตกลงเพื่อเปลี่ยนชุดสกิลทันที! (เรียงมหาคาถาขั้นสูงไว้หน้าแรก)*"
     )
     .setColor(0xe74c3c);
+
+  const navRow = new ActionRowBuilder();
+  if (maxPage > 0) {
+    const nextPage = safePage === 0 ? 1 : 0;
+    navRow.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`skill:equip_dungeon_p:${nextPage}`)
+        .setLabel(nextPage === 1 ? "ดูสกิลหน้า 2 (พื้นฐาน)" : "กลับหน้า 1 (มหาคาถาขั้นสูง)")
+        .setEmoji("🔄")
+        .setStyle(ButtonStyle.Primary)
+    );
+  }
+  navRow.addComponents(
+    new ButtonBuilder()
+      .setCustomId("skill:mybook")
+      .setLabel("กลับไปสมุดคาถา")
+      .setEmoji("📖")
+      .setStyle(ButtonStyle.Secondary)
+  );
 
   return {
     embeds: [embed],
@@ -1194,29 +1314,29 @@ function buildEquipDungeonView(userId, notice = "") {
           .setPlaceholder("เลือกสกิลลงดันเจี้ยน (1–4 สกิล)...")
           .setMinValues(1)
           .setMaxValues(Math.min(MAX_DUNGEON_SLOTS, options.length))
-          .addOptions(options.slice(0, 25))
+          .addOptions(options)
       ),
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("skill:mybook")
-          .setLabel("กลับไปสมุดคาถา")
-          .setEmoji("📖")
-          .setStyle(ButtonStyle.Secondary)
-      ),
+      navRow,
     ],
   };
 }
 
-// ===== มุมมองเลือกสกิลประจำตัว PvP (1 ท่าต่อแมตช์) =====
-function buildEquipPvpView(userId, notice = "") {
+// ===== มุมมองเลือกสกิลประจำตัว PvP (1 ท่าต่อแมตช์ • รองรับครบ 30 สกิล!) =====
+function buildEquipPvpView(userId, notice = "", page = 0) {
   const setup = getUserSkillSetup(userId);
   const cur = SKILLS[setup.pvpSignature];
   const header = notice ? `${notice}\n\n` : "";
 
-  const options = setup.learned.map((k) => {
+  const sorted = sortSkillsHighFirst(setup.learned);
+  const pageSize = 25;
+  const maxPage = Math.max(0, Math.ceil(sorted.length / pageSize) - 1);
+  const safePage = Math.max(0, Math.min(maxPage, page));
+  const slice = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+  const options = slice.map((k) => {
     const s = SKILLS[k];
     return {
-      label: `${s.name} (${s.pvpCost > 0 ? `-${s.pvpCost}` : `+${Math.abs(s.pvpCost)}`} แรง)`,
+      label: `${s.name} (${s.pvpCost > 0 ? `-${s.pvpCost}` : `+${Math.abs(s.pvpCost)}`} แรง)`.slice(0, 100),
       description: s.pvpDesc.slice(0, 95),
       value: k,
       emoji: s.emoji,
@@ -1225,13 +1345,34 @@ function buildEquipPvpView(userId, notice = "") {
   });
 
   const embed = new EmbedBuilder()
-    .setTitle("⚡ ตั้งสกิลประจำตัว PvP (Signature Skill)")
+    .setTitle(
+      `⚡ ตั้งสกิลประจำตัว PvP (Signature Skill)${maxPage > 0 ? ` — หน้า ${safePage + 1}/${maxPage + 1}` : ""}`
+    )
     .setDescription(
       `${header}สกิลประจำตัว PvP จะปรากฏเป็นปุ่ม **⭐ ท่าไม้ตายประจำตัว** ในลานประลอง **1v1 / 3v3 / 5v5** *(ใช้ได้ 1 ครั้งต่อแมตช์!)*\n\n` +
         `⭐ **กำลังตั้งอยู่:** ${cur.emoji} **${cur.name}** *(พลาด ${Math.round(getSkillMiscastChance(cur.key) * 100)}%)*\n` +
         `└ ${cur.pvpDesc}`
     )
     .setColor(0x2ecc71);
+
+  const navRow = new ActionRowBuilder();
+  if (maxPage > 0) {
+    const nextPage = safePage === 0 ? 1 : 0;
+    navRow.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`skill:equip_pvp_p:${nextPage}`)
+        .setLabel(nextPage === 1 ? "ดูสกิลหน้า 2 (พื้นฐาน)" : "กลับหน้า 1 (มหาคาถาขั้นสูง)")
+        .setEmoji("🔄")
+        .setStyle(ButtonStyle.Primary)
+    );
+  }
+  navRow.addComponents(
+    new ButtonBuilder()
+      .setCustomId("skill:mybook")
+      .setLabel("กลับไปสมุดคาถา")
+      .setEmoji("📖")
+      .setStyle(ButtonStyle.Secondary)
+  );
 
   return {
     embeds: [embed],
@@ -1240,15 +1381,9 @@ function buildEquipPvpView(userId, notice = "") {
         new StringSelectMenuBuilder()
           .setCustomId("skill:set_pvp")
           .setPlaceholder("เลือกสกิลประจำตัวสำหรับ PvP...")
-          .addOptions(options.slice(0, 25))
+          .addOptions(options)
       ),
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("skill:mybook")
-          .setLabel("กลับไปสมุดคาถา")
-          .setEmoji("📖")
-          .setStyle(ButtonStyle.Secondary)
-      ),
+      navRow,
     ],
   };
 }
@@ -1373,8 +1508,18 @@ async function handleSkillInteraction(interaction) {
     await respond(buildEquipDungeonView(userId));
     return true;
   }
+  if (action === "equip_dungeon_p") {
+    const p = parseInt(parts[2], 10) || 0;
+    await respond(buildEquipDungeonView(userId, "", p));
+    return true;
+  }
   if (action === "equip_pvp") {
     await respond(buildEquipPvpView(userId));
+    return true;
+  }
+  if (action === "equip_pvp_p") {
+    const p = parseInt(parts[2], 10) || 0;
+    await respond(buildEquipPvpView(userId, "", p));
     return true;
   }
   if (action === "confirm") {

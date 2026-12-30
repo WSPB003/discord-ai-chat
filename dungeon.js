@@ -17,7 +17,7 @@ const {
   saveRpgStats,
   getRpgUser,
 } = require("./storage");
-const { SHOP_ITEMS, getArmorEffectiveInfo } = require("./shop");
+const { SHOP_ITEMS, getArmorEffectiveInfo, getEquipmentBonusSummary } = require("./shop");
 const { GEMS, getWandEffectiveInfo } = require("./mining");
 const {
   triggerCompanionSkillInDungeon,
@@ -272,7 +272,7 @@ function xpForNextLevel(level) {
   return 80 + (level - 1) * 45;
 }
 
-// คำนวณสเตตัสนักผจญภัย (ใช้ไม้กายสิทธิ์ + ตีบวก + เกราะเวทมนตร์ + เลเวล + ยาบำรุง + บัฟเลือดมังกร!)
+// คำนวณสเตตัสนักผจญภัย (ใช้ไม้กายสิทธิ์ + ตีบวก + เกราะ + แหวน/สร้อย/กำไล + เลเวล + ยาบำรุง + บัฟ!)
 function createDungeonFighter(userId, displayName, { consumeBuff = false } = {}) {
   const eco = loadEconomy();
   const ecoUser = getEconomyUser(eco, userId);
@@ -281,6 +281,7 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
 
   const wandInfo = getWandEffectiveInfo(ecoUser, ecoUser.equippedWand);
   const armorInfo = getArmorEffectiveInfo(ecoUser);
+  const eq = getEquipmentBonusSummary(ecoUser);
   const skillSetup = getUserSkillSetup(userId);
   const hpBuff = rUser.hpBuff || 0;
   if (consumeBuff && hpBuff > 0) {
@@ -289,19 +290,45 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
   }
 
   let dragonBloodUsed = false;
-  if (consumeBuff && ecoUser.buffs?.dragonBlood) {
-    delete ecoUser.buffs.dragonBlood;
-    dragonBloodUsed = true;
-    saveEconomy(eco);
+  let pierceRuneUsed = false;
+  let antiHealUsed = false;
+  let titanPowerUsed = false;
+  let ecoDirty = false;
+  if (consumeBuff && ecoUser.buffs) {
+    if (ecoUser.buffs.dragonBlood) {
+      delete ecoUser.buffs.dragonBlood;
+      dragonBloodUsed = true;
+      ecoDirty = true;
+    }
+    if (ecoUser.buffs.pierceRune) {
+      delete ecoUser.buffs.pierceRune;
+      pierceRuneUsed = true;
+      ecoDirty = true;
+    }
+    if (ecoUser.buffs.antiHeal) {
+      delete ecoUser.buffs.antiHeal;
+      antiHealUsed = true;
+      ecoDirty = true;
+    }
+    if (ecoUser.buffs.titanPower) {
+      delete ecoUser.buffs.titanPower;
+      titanPowerUsed = true;
+      ecoDirty = true;
+    }
+    if (ecoDirty) saveEconomy(eco);
   }
 
   const maxHp =
     100 +
     (rUser.level - 1) * 10 +
     hpBuff +
-    armorInfo.bonusHp +
+    eq.bonusHp +
     (dragonBloodUsed ? 50 : 0);
-  const bonusDmg = (rUser.level - 1) * 2 + wandInfo.totalDmg;
+  const maxMp = 100 + eq.bonusMp;
+  const bonusDmg = (rUser.level - 1) * 2 + wandInfo.totalDmg + eq.accBonusDmg;
+  const totalDmgMult =
+    (dragonBloodUsed ? 1.2 : 1.0) *
+    (1 + eq.dmgMult + (titanPowerUsed ? 0.45 : 0));
 
   return {
     id: userId,
@@ -309,20 +336,27 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     level: rUser.level,
     wandName: wandInfo.displayName,
     armorName: armorInfo.name,
-    armorReduce: armorInfo.dmgReduce,
-    dragonBloodMult: dragonBloodUsed ? 1.2 : 1.0,
+    armorReduce: eq.dmgReduce,
+    dragonBloodMult: totalDmgMult,
+    titanPowerUsed,
+    dragonBloodUsed,
+    eqDmgMult: eq.dmgMult,
+    armorPierce: eq.armorPierce || pierceRuneUsed,
+    antiHeal: Math.max(eq.antiHeal, antiHealUsed ? 0.8 : 0),
+    lifesteal: eq.lifesteal,
+    mpRegen: eq.mpRegen,
     bonusDmg,
-    bonusCrit: 0.1 + wandInfo.bonusCrit,
+    bonusCrit: 0.1 + wandInfo.bonusCrit + eq.accBonusCrit + (titanPowerUsed ? 0.15 : 0),
     hp: maxHp,
     maxHp,
-    mp: 100,
-    maxMp: 100,
+    mp: maxMp,
+    maxMp,
     shield: false,
     luckyCrit: false,
     empowered: false, // บัฟเสริมพลังโจมตีรอบหน้า +35% จากคาถาผู้พิทักษ์
     loadout: skillSetup.dungeonLoadout,
     skillCds: {}, // skillKey -> remaining turns
-    buffUsed: hpBuff > 0 || dragonBloodUsed,
+    buffUsed: hpBuff > 0 || dragonBloodUsed || pierceRuneUsed || antiHealUsed || titanPowerUsed,
   };
 }
 
@@ -702,6 +736,11 @@ function formatBossDebuffs(battle) {
   if (battle.bossPoison > 0) tags.push(`🐍 พิษ(${battle.bossPoison})`);
   if (battle.bossVulnerable > 0) tags.push(`💔 เปราะ+20%(${battle.bossVulnerable})`);
   if (battle.bossStun > 0) tags.push(`🧊 แช่แข็ง`);
+  if (battle.bossChronoStop > 0) tags.push(`⛓️ ตรึงกาลหยุดสมบูรณ์`);
+  if (battle.bossSilenced > 0) tags.push(`🔇 ปิดผนึกสกิล`);
+  if (battle.bossAntiHealTurns > 0 && battle.bossAntiHeal > 0) {
+    tags.push(`🩸 ตัดฮีล-${Math.round(battle.bossAntiHeal * 100)}%`);
+  }
   if (battle.bossConfuse > 0) tags.push(`🌀 สับสน(${battle.bossConfuse})`);
   if (battle.bossWeaken > 0) tags.push(`⚡ อ่อนแรง(${battle.bossWeaken})`);
   return tags.length > 0 ? ` • ${tags.join(" ")}` : "";
@@ -745,6 +784,26 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
   if (!res.ok || res.freeAction) return res;
 
   const dealtToBoss = prevBossHp - battle.bossHp;
+  if (dealtToBoss > 0) {
+    if (fighter.lifesteal > 0 && fighter.hp > 0) {
+      const ls = Math.max(1, Math.round(dealtToBoss * fighter.lifesteal));
+      const actualLs = Math.min(fighter.maxHp - fighter.hp, ls);
+      fighter.hp = Math.min(fighter.maxHp, fighter.hp + ls);
+      if (actualLs > 0) {
+        res.logs.push(`🩸 **ดูดเลือดจากอุปกรณ์** ฟื้นให้ **${fighter.name}** **+${actualLs} HP**!`);
+      }
+    }
+    if (fighter.antiHeal > 0) {
+      battle.bossAntiHeal = Math.max(battle.bossAntiHeal || 0, fighter.antiHeal);
+      battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 2);
+    }
+  }
+  if (fighter.mpRegen > 0 && fighter.hp > 0) {
+    const mpGain = Math.min(fighter.maxMp - fighter.mp, fighter.mpRegen);
+    if (mpGain > 0) {
+      fighter.mp = Math.min(fighter.maxMp, fighter.mp + mpGain);
+    }
+  }
   if (dealtToBoss > 0 && battle.bossReflect > 0) {
     const reflectDmg = Math.min(
       Math.round(fighter.maxHp * 0.45),
@@ -867,10 +926,11 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   };
 
   const calcFinalDmg = (rawDmg, extraCrit = 0) => {
-    let dmg = Math.round(rawDmg * (fighter.dragonBloodMult || 1.0));
+    const totalMult = fighter.dragonBloodMult || 1.0;
+    let dmg = Math.round(rawDmg * totalMult);
     const notes = [];
-    if (fighter.dragonBloodMult > 1) {
-      notes.push("🩸 เลือดมังกร +20%");
+    if (totalMult > 1.01) {
+      notes.push(`⚡ พลังเสริม +${Math.round((totalMult - 1) * 100)}%`);
     }
     if (battle.bossVulnerable > 0) {
       dmg = Math.round(dmg * 1.2);
@@ -889,9 +949,15 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       notes.push("💥 คริติคอล!");
     }
     if (battle.bossShield > 0) {
-      if (moveType === "reducto" || moveType === "avada_mastery") {
+      const shattersShield =
+        moveType === "reducto" ||
+        moveType === "avada_mastery" ||
+        moveType === "celestial_bolt";
+      if (shattersShield) {
         battle.bossShield = 0;
         notes.push("💥 ทะลุ & ทำลายเกราะเวทบอส!");
+      } else if (fighter.armorPierce || moveType === "abyss_rend") {
+        notes.push("🗡️ เจาะเกราะ 100%!");
       } else {
         dmg = Math.max(1, Math.round(dmg * 0.5));
         notes.push("🛡️ เกราะเวทบอส -50%");
@@ -1254,6 +1320,88 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     return { ok: true, freeAction: false, logs };
   }
 
+  // ===== 👑 5 มหาคาถาใหม่ (ใช้มานาหนัก • พัก 2-3 ตา • ดาเมจ/ปิดผนึกบอส!) =====
+  if (moveType === "celestial_bolt") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(46, 62) + fighter.bonusDmg) * 4.2),
+      0.25
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `⚡🌌 **${fighter.name}** อัญเชิญ **อัสนีบาตทลายสวรรค์** ฟาดบอสทะลุเกราะ **${fmt(dmg)} ดาเมจ!!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "abyss_rend") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(48, 64) + fighter.bonusDmg) * 4.8),
+      0.15
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossAntiHeal = Math.max(battle.bossAntiHeal || 0, 0.8);
+    battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 2);
+    const drain = Math.max(25, Math.round(dmg * 0.35));
+    const healed = Math.min(fighter.maxHp - fighter.hp, drain);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + drain);
+    logs.push(
+      `🩸☠️ **${fighter.name}** ปลดปล่อย **คำสาปสูบวิญญาณอเวจี** ทะลุเกราะ **${fmt(dmg)} ดาเมจ!!** + ตัดดูดเลือดบอส **-80% (2 ตา)** + ดูดเลือด **+${healed} HP**!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "phoenix_nova") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(40, 54) + fighter.bonusDmg) * 3.4),
+      0.1
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 3);
+    const aliveAllies = allies.filter((a) => a.hp > 0);
+    for (const a of aliveAllies) {
+      a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.3));
+      a.shield = true;
+    }
+    logs.push(
+      `🌞🔥 **${fighter.name}** ปลดปล่อย **สุริยันพิพากษาฟีนิกซ์** เผาบอส **${fmt(dmg)} ดาเมจ** (เผา 3 ตา) + ฮีลทั้งตี้ **+30% HP** + กางเกราะหมู่!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "silencio_maxima") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(34, 46) + fighter.bonusDmg) * 2.2),
+      0.05
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossSilenced = Math.max(battle.bossSilenced || 0, 1);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 1);
+    logs.push(
+      `🔇✨ **${fighter.name}** ร่าย **ปิดผนึกอาคมสูงสุด (Silencio Maxima)** ซัด **${fmt(dmg)} ดาเมจ** + **ปิดผนึกสกิลบอส 100% ในตาหน้า** *(บอสห้ามใช้สกิลใดๆ เลย + อ่อนแรง -30%!)*${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "chrono_lock") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(36, 48) + fighter.bonusDmg) * 2.6),
+      0.05
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    if ((battle.bossChronoImmune || 0) > 0) {
+      logs.push(
+        `⛓️ **${fighter.name}** ร่าย **ตรึงกาลอเวจี** ซัด **${fmt(dmg)} ดาเมจ** *(⚠️ บอสยังมีภูมิกันตรึงกาลซ้ำ 1 ตา จึงไม่หยุดเทิร์น)*${note}`
+      );
+    } else {
+      battle.bossChronoStop = 1;
+      battle.bossChronoImmune = 2; // กันสแปมซ้ำติดกัน 1 เทิร์นหลังบอสหลุด!
+      logs.push(
+        `⛓️🌌 **${fighter.name}** ร่าย **ตรึงกาลอเวจี (Chrono Seal)** ซัด **${fmt(dmg)} ดาเมจ** + **หยุดบอสสมบูรณ์ 100% ข้ามตาบอสทันที!!**${note}`
+      );
+    }
+    return { ok: true, freeAction: false, logs };
+  }
+
   if (moveType === "heal") {
     const amount = Math.round(fighter.maxHp * 0.35);
     const actual = Math.min(fighter.maxHp - fighter.hp, amount);
@@ -1308,6 +1456,36 @@ function applyBossTurn(battle, targets) {
 
   if (battle.bossVulnerable > 0) {
     battle.bossVulnerable -= 1;
+  }
+  if (battle.bossChronoImmune > 0) {
+    battle.bossChronoImmune -= 1;
+  }
+
+  const activeAntiHeal =
+    battle.bossAntiHealTurns > 0 ? Math.min(0.9, battle.bossAntiHeal || 0) : 0;
+  if (battle.bossAntiHealTurns > 0) {
+    battle.bossAntiHealTurns -= 1;
+    if (battle.bossAntiHealTurns <= 0) battle.bossAntiHeal = 0;
+  }
+  const applyBossHealWithAntiHeal = (rawHeal) => {
+    if (activeAntiHeal <= 0) {
+      const actual = Math.min(battle.bossMaxHp - battle.bossHp, rawHeal);
+      battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + rawHeal);
+      return { actual, antiNote: "" };
+    }
+    const reduced = Math.max(1, Math.round(rawHeal * (1 - activeAntiHeal)));
+    const actual = Math.min(battle.bossMaxHp - battle.bossHp, reduced);
+    battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + reduced);
+    return {
+      actual,
+      antiNote: ` *(🩸 ถูกตัดดูดเลือด/ฮีล -${Math.round(activeAntiHeal * 100)}%!)*`,
+    };
+  };
+
+  if (battle.bossChronoStop > 0) {
+    battle.bossChronoStop -= 1;
+    logs.push(`⛓️🌌 **${battle.spec.enemyName}** ถูก **ตรึงกาลอเวจี** หยุดนิ่งสมบูรณ์ 100% ข้ามตาบอสทันที!`);
+    return logs;
   }
 
   if (battle.bossStun > 0) {
@@ -1386,6 +1564,17 @@ function applyBossTurn(battle, targets) {
 
   const baseRoll = randInt(battle.spec.minDmg, battle.spec.maxDmg);
 
+  // 🔇 หากบอสโดนปิดผนึกอาคมสูงสุด (Silencio Maxima) -> บอสห้ามใช้สกิลพิเศษใดๆ เลยในตานี้! ตีธรรมดาได้แค่ 1 เป้า!
+  if (battle.bossSilenced > 0) {
+    battle.bossSilenced -= 1;
+    const t = alive[randInt(0, alive.length - 1)];
+    const res = applyHitToTarget(t, Math.round(baseRoll * 0.75));
+    logs.push(
+      `🔇 **${battle.spec.enemyName}** ถูก **ปิดผนึกอาคม!** ใช้สกิลใดๆ ไม่ได้เลย ได้แต่ฟาดธรรมดาใส่ **${t.name}** **-${res.dmg} HP**${res.modNote}${res.ko}`
+    );
+    return logs;
+  }
+
   // =========================================================
   // 🌌 บอสอเวจี (บอสชั้น 25 & 30): สกิลระดับเรดบอสโคตรโหดครบชุด!
   // =========================================================
@@ -1420,10 +1609,10 @@ function applyBossTurn(battle, targets) {
           totalDealt += res.dmg;
           hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
         }
-        const healAmt = Math.max(90, Math.round(totalDealt * 0.65));
-        battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healAmt);
+        const rawHealAmt = Math.max(90, Math.round(totalDealt * 0.65));
+        const { actual: healAmt, antiNote } = applyBossHealWithAntiHeal(rawHealAmt);
         logs.push(
-          `🩸 **${battle.spec.enemyName}** ร่าย **สูบโลหิตอเวจี (ตีหมู่ AoE แรง + ดูดเลือด)** ฟื้นเลือด **+${fmt(healAmt)} HP**! → ${hits.join(" | ")}`
+          `🩸 **${battle.spec.enemyName}** ร่าย **สูบโลหิตอเวจี (ตีหมู่ AoE แรง + ดูดเลือด)** ฟื้นเลือด **+${fmt(healAmt)} HP**${antiNote}! → ${hits.join(" | ")}`
         );
         return logs;
       }
@@ -1602,14 +1791,13 @@ function applyBossTurn(battle, targets) {
       // 8) 💚 ฟื้นฟูศาสตร์มืด
       if (picked === "abyss_heal") {
         battle.bossHealCount = (battle.bossHealCount || 0) + 1;
-        const healAmt = Math.max(120, Math.round(battle.bossMaxHp * 0.14));
-        const actualHeal = Math.min(battle.bossMaxHp - battle.bossHp, healAmt);
-        battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healAmt);
+        const rawHeal = Math.max(120, Math.round(battle.bossMaxHp * 0.14));
+        const { actual: actualHeal, antiNote } = applyBossHealWithAntiHeal(rawHeal);
         if (battle.bossBurn > 0) battle.bossBurn -= 1;
         if (battle.bossBleed > 0) battle.bossBleed -= 1;
         if (battle.bossPoison > 0) battle.bossPoison -= 1;
         logs.push(
-          `💚 **${battle.spec.enemyName}** ร่าย **ฟื้นฟูศาสตร์มืด!** เพิ่มเลือดตัวเอง **+${fmt(actualHeal)} HP** *(และลดดีบัฟลง 1 เทิร์น!)*`
+          `💚 **${battle.spec.enemyName}** ร่าย **ฟื้นฟูศาสตร์มืด!** เพิ่มเลือดตัวเอง **+${fmt(actualHeal)} HP**${antiNote} *(และลดดีบัฟลง 1 เทิร์น!)*`
         );
         return logs;
       }
@@ -1628,9 +1816,9 @@ function applyBossTurn(battle, targets) {
     }
     let drainNote = "";
     if (battle.bossTrueForm) {
-      const drain = Math.max(40, Math.round(totalNormalDmg * 0.35));
-      battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + drain);
-      drainNote = ` + ดูดเลือด **+${fmt(drain)} HP**`;
+      const rawDrain = Math.max(40, Math.round(totalNormalDmg * 0.35));
+      const { actual: drain, antiNote } = applyBossHealWithAntiHeal(rawDrain);
+      drainNote = ` + ดูดเลือด **+${fmt(drain)} HP**${antiNote}`;
     }
     logs.push(
       `👹⚡ **${battle.spec.enemyName}** ฟาดคลื่นพลัง **ตีหมู่ AoE แรง!!**${battle.bossTrueForm ? " *(เจาะเกราะ 100%)*" : ""}${drainNote} → ${normalHits.join(" | ")}`
@@ -1663,14 +1851,13 @@ function applyBossTurn(battle, targets) {
     // 0) ฟื้นฟูศาสตร์มืด (บอสฮีลเลือดตัวเอง +14% Max HP + ล้างดีบัฟลด 1 เทิร์น!)
     if (picked === "boss_heal") {
       battle.bossHealCount = (battle.bossHealCount || 0) + 1;
-      const healAmt = Math.max(80, Math.round(battle.bossMaxHp * 0.14));
-      const actualHeal = Math.min(battle.bossMaxHp - battle.bossHp, healAmt);
-      battle.bossHp = Math.min(battle.bossMaxHp, battle.bossHp + healAmt);
+      const rawHeal = Math.max(80, Math.round(battle.bossMaxHp * 0.14));
+      const { actual: actualHeal, antiNote } = applyBossHealWithAntiHeal(rawHeal);
       if (battle.bossBurn > 0) battle.bossBurn -= 1;
       if (battle.bossBleed > 0) battle.bossBleed -= 1;
       if (battle.bossPoison > 0) battle.bossPoison -= 1;
       logs.push(
-        `💚 **${battle.spec.enemyName}** ร่าย **ฟื้นฟูศาสตร์มืด!** เพิ่มเลือดตัวเอง **+${fmt(actualHeal)} HP** *(และลดดีบัฟเผา/พิษลง 1 เทิร์น!)*`
+        `💚 **${battle.spec.enemyName}** ร่าย **ฟื้นฟูศาสตร์มืด!** เพิ่มเลือดตัวเอง **+${fmt(actualHeal)} HP**${antiNote} *(และลดดีบัฟเผา/พิษลง 1 เทิร์น!)*`
       );
       return logs;
     }

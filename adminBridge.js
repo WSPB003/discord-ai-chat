@@ -16,7 +16,7 @@ const {
   flushAllCaches,
 } = require("./storage");
 const { addMoney, removeMoney, setMoney } = require("./bank");
-const { LOOT_POOLS, setGachaLocked } = require("./gacha");
+const { ALL_GACHA_ITEM_KEYS, setGachaLocked } = require("./gacha");
 const { SHOP_ITEMS } = require("./shop");
 const {
   PET_SPECIES,
@@ -28,7 +28,7 @@ const {
   setPetsLocked,
 } = require("./pets");
 
-const GACHA_ITEM_KEYS = new Set(Object.values(LOOT_POOLS).flat());
+const GACHA_ITEM_KEYS = new Set(ALL_GACHA_ITEM_KEYS);
 const GACHA_WAND_KEYS = new Set(
   [...GACHA_ITEM_KEYS].filter((k) => SHOP_ITEMS[k]?.type === "wand")
 );
@@ -202,6 +202,7 @@ function executeGachaRollback({ refundPerPull = 2500, dryRun = false } = {}) {
     }
 
     const hadArmor = Boolean(u?.equippedArmor);
+    const hadAcc = Boolean(u?.equippedRing || u?.equippedNecklace || u?.equippedBracelet);
     const hadGachaWand = Boolean(u?.equippedWand && GACHA_WAND_KEYS.has(u.equippedWand));
     const hadBuffs = Boolean(u?.buffs && Object.keys(u.buffs).length > 0);
 
@@ -227,6 +228,7 @@ function executeGachaRollback({ refundPerPull = 2500, dryRun = false } = {}) {
       pulls === 0 &&
       removedItems.length === 0 &&
       !hadArmor &&
+      !hadAcc &&
       !hadGachaWand &&
       !hadBuffs &&
       removedPets.length === 0 &&
@@ -249,6 +251,11 @@ function executeGachaRollback({ refundPerPull = 2500, dryRun = false } = {}) {
         delete targetEco.inventory[it.key];
       }
       if (hadArmor) targetEco.equippedArmor = null;
+      if (hadAcc) {
+        targetEco.equippedRing = null;
+        targetEco.equippedNecklace = null;
+        targetEco.equippedBracelet = null;
+      }
       if (hadGachaWand) targetEco.equippedWand = null;
       if (targetEco.wandUpgrades && typeof targetEco.wandUpgrades === "object") {
         for (const wk of GACHA_WAND_KEYS) {
