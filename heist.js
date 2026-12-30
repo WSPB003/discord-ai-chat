@@ -18,6 +18,7 @@ const {
   getCrimeUser,
 } = require("./storage");
 const { removeMoney } = require("./bank");
+const { GEMS } = require("./mining");
 const {
   formatMinutesLabel,
   getJailStatus,
@@ -32,8 +33,8 @@ const ROB_MIN_TARGET_GOLD = 500; // เหยื่อต้องมีเง�
 const ROB_WIPEOUT_CHANCE = 0.15; // โอกาส 15% เมื่อล้วงสำเร็จที่จะกวาดเงินติดตัวเหยื่อหายหมด 100%! (เงินฝากธนาคารปลอดภัย 100%)
 const GANG_MAX_MEMBERS = 4;
 const GANG_LOBBY_TTL_MS = 2 * 60 * 1000;
-const GANG_STAGE_TIMEOUT_MS = 12 * 1000; // เวลาตัดสินใจแต่ละด่านของแก๊ง 12 วิ (โหมดยาก!)
-const SOLO_SESSION_TTL_MS = 2 * 60 * 1000; // มินิเกมปล้นเดี่ยว/ล้วงกระเป๋าหมดอายุใน 2 นาที
+const GANG_STAGE_TIMEOUT_MS = 10 * 1000; // เวลาตัดสินใจแต่ละด่านของแก๊ง 10 วิ (โหมดโคตรยาก!)
+const SOLO_SESSION_TTL_MS = 3 * 60 * 1000; // มินิเกมปล้นเดี่ยว/ล้วงกระเป๋าหมดอายุใน 3 นาที
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 const HEIST_BANNER_FILE = path.join(ASSETS_DIR, "heist-banner.png");
@@ -82,7 +83,60 @@ function shuffleArray(items) {
 
 const lastScenarioKeyByUser = new Map(); // `${userId}:${poolId}` -> index
 
-function pickScenarioAndChoices(scenarios, poolKey = "") {
+const CHOICE_LETTERS = ["A", "B", "C", "D", "E", "F"];
+
+const EXTRA_DECOY_POOLS = {
+  solo: [
+    "🔮 เสกควันสีม่วงลอยเต็มโถงแล้วแอบวิ่งผ่ากลางฝูงยาม",
+    "🧹 เรียกไม้กวาดพุ่งชนประตูนิรภัยให้เปิดออกด้วยแรงกระแทก",
+    "🧪 เทน้ำยาฟองฟู่ราดพื้นหินเพื่อกลบเสียงฝีเท้า",
+    "🎭 แกล้งตะโกนว่าพบงูยักษ์แล้ววิ่งสวนทางยามเข้าไป",
+    "🪄 ร่ายคาถาขยายเสียงใส่ตัวเองเพื่อให้ยามตกใจหนี",
+    "🪙 โยนเหรียญปลอมเกลื่อนพื้นแล้วก้มคลานผ่านหน้าตู้ยาม",
+  ],
+  rob: [
+    "💨 ร่ายคาถาเสกลมกรรโชกพัดผ้าคลุมเป้าหมายปลิวแล้วค่อยคว้าถุง",
+    "🍬 แอบยัดลูกอมระเบิดใส่รองเท้าเป้าหมายให้กระโดดหนี",
+    "🪄 ยิงคาถาทำให้รองเท้าเป้าหมายลื่นแล้วรีบเข้าไปพยุงพร้อมล้วง",
+    "🎭 แกล้งทักว่าเสื้อคลุมเป้าหมายไฟไหม้แล้วตีมือปัดกระเป๋า",
+    "🔮 เสกภาพลวงตาเหรียญทองตกพื้นข้างหลังเป้าหมายแล้ววิ่งตัดหน้า",
+  ],
+  gang: [
+    "🔥 สั่งทุกคนร่าย Incendio พร้อมกันเพื่อเผามนตร์ป้องกันของกริงกอตส์",
+    "🪄 ใช้คาถา Expelliarmus ปลดอาวุธยามทั้งหมดจากกลางโถงเปิดโล่ง",
+    "🧪 ดื่มน้ำยาเฟลิกซ์ เฟลิซิส ปลอมที่ซื้อจากตรอกน็อกเทิร์นแล้ววิ่งลุย",
+    "🦉 ปล่อยฝูงนกฮูกปลอมบินว่อนทั่วถ้ำเพื่อบังกล้องเวทมนตร์",
+    "🌀 ลองร่ายคาถาหายตัวหมู่ (Side-Along Apparition) ฝ่าเขตต้านทานเวท",
+    "💣 วางลูกระเบิดเหม็นดักไว้หน้าทางเดินแล้วรอให้ก็อบลินเดินหนีไปเอง",
+  ],
+};
+
+function ensureChoiceCount(choices, minCount, decoyPoolKey = "solo") {
+  const arr = choices.map((c) => ({ ...c }));
+  if (arr.length >= minCount) return arr;
+  const pool = shuffleArray(
+    (EXTRA_DECOY_POOLS[decoyPoolKey] || EXTRA_DECOY_POOLS.solo).map((label) => ({
+      label,
+      correct: false,
+    }))
+  );
+  const existing = new Set(arr.map((c) => c.label));
+  for (const item of pool) {
+    if (arr.length >= minCount) break;
+    if (!existing.has(item.label)) {
+      existing.add(item.label);
+      arr.push(item);
+    }
+  }
+  return arr;
+}
+
+function pickScenarioAndChoices(
+  scenarios,
+  poolKey = "",
+  minChoices = 5,
+  decoyPoolKey = "solo"
+) {
   let idx = randInt(0, scenarios.length - 1);
   if (poolKey && scenarios.length > 1) {
     const prevIdx = lastScenarioKeyByUser.get(poolKey);
@@ -97,10 +151,38 @@ function pickScenarioAndChoices(scenarios, poolKey = "") {
   }
   const entry = scenarios[idx];
   const scenario = typeof entry === "function" ? entry() : entry;
+  const padded = ensureChoiceCount(scenario.choices, minChoices, decoyPoolKey);
   return {
     scenario,
-    choices: shuffleArray(scenario.choices),
+    choices: shuffleArray(padded),
   };
+}
+
+function formatChoicesList(choices) {
+  return choices
+    .map((ch, idx) => `**${CHOICE_LETTERS[idx] || idx + 1}.** ${ch.label}`)
+    .join("\n");
+}
+
+function buildLetterChoiceRows(choices, customIdBuilder, extraRow = null) {
+  const rows = [];
+  const perRow = choices.length <= 4 ? 2 : 3;
+  for (let i = 0; i < choices.length; i += perRow) {
+    const chunk = choices.slice(i, i + perRow);
+    const row = new ActionRowBuilder();
+    chunk.forEach((ch, offset) => {
+      const idx = i + offset;
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(customIdBuilder(idx))
+          .setLabel(`เลือก ${CHOICE_LETTERS[idx] || idx + 1}`)
+          .setStyle(ButtonStyle.Primary)
+      );
+    });
+    rows.push(row);
+  }
+  if (extraRow) rows.push(extraRow);
+  return rows;
 }
 
 function makeUniqueWrongNumbers(correct, offsets, count = 3) {
@@ -127,13 +209,13 @@ function makeUniqueWrongNumbers(correct, offsets, count = 3) {
 }
 
 // ===== มินิเกมรหัสเซฟแบบสุ่มเลขใหม่ทุกรอบ (จำไม่ได้แน่นอน!) =====
-function makeVaultSumPuzzle(bonusLabel = "+15% ทอง", numChoices = 4) {
-  const a = randInt(12, 39);
-  const b = randInt(11, 29);
-  const c = randInt(4, 15);
+function makeVaultSumPuzzle(bonusLabel = "+25% ทอง", numChoices = 5) {
+  const a = randInt(15, 48);
+  const b = randInt(13, 39);
+  const c = randInt(5, 19);
   const ans = a + b - c;
   const wrongCount = Math.max(2, numChoices - 1);
-  const wrongs = makeUniqueWrongNumbers(ans, [2, -2, 10, -10, 4, -4, 1, -1], wrongCount);
+  const wrongs = makeUniqueWrongNumbers(ans, [2, -2, 10, -10, 4, -4, 1, -1, 6], wrongCount);
   return {
     prompt: `กลอนตัวเลขก็อบลินสุ่มรหัสใหม่! จงกดเลขผลลัพธ์ของ **(${a} + ${b}) - ${c}** เพื่อปลดล็อก!`,
     choices: [
@@ -145,16 +227,16 @@ function makeVaultSumPuzzle(bonusLabel = "+15% ทอง", numChoices = 4) {
   };
 }
 
-function makeRuneSequencePuzzle(bonusLabel = "+15% ทอง", numChoices = 4) {
-  const start = randInt(3, 18);
-  const step = randInt(3, 9);
+function makeRuneSequencePuzzle(bonusLabel = "+25% ทอง", numChoices = 5) {
+  const start = randInt(4, 21);
+  const step = randInt(3, 11);
   const n1 = start;
   const n2 = start + step;
   const n3 = start + step * 2;
   const n4 = start + step * 3;
   const ans = start + step * 4;
   const wrongCount = Math.max(2, numChoices - 1);
-  const wrongs = makeUniqueWrongNumbers(ans, [step, -1, 2, -2, 3, -3, 5, -5], wrongCount);
+  const wrongs = makeUniqueWrongNumbers(ans, [step, -1, 2, -2, 3, -3, 5, -5, 4], wrongCount);
   return {
     prompt: `วงแหวนอักษรรูนหน้าตู้เซฟแสดงลำดับ **${n1} → ${n2} → ${n3} → ${n4} → ?** ต้องหมุนไปเลขใด?`,
     choices: [
@@ -163,6 +245,24 @@ function makeRuneSequencePuzzle(bonusLabel = "+15% ทอง", numChoices = 4) {
     ],
     passText: `หมุนวงรูนเลข ${ans} ตรงจังหวะ! เซฟเปิดกว้าง (${bonusLabel})!`,
     failText: `หมุนรูนผิดตำแหน่ง (ต้องเป็น ${ans}) กลไกดีดกลับส่งเสียงเตือน!`,
+  };
+}
+
+function makeVaultMultiplyPuzzle(bonusLabel = "+25% ทอง", numChoices = 5) {
+  const a = randInt(4, 12);
+  const b = randInt(3, 9);
+  const c = randInt(2, 11);
+  const ans = a * b + c;
+  const wrongCount = Math.max(2, numChoices - 1);
+  const wrongs = makeUniqueWrongNumbers(ans, [a, -a, b, -b, 2, -2, 4, -4], wrongCount);
+  return {
+    prompt: `รหัสล็อกสองชั้นของก็อบลิน! จงคำนวณ **(${a} × ${b}) + ${c}** ให้ถูกต้องเพื่อเปิดหีบ!`,
+    choices: [
+      { label: `🔐 ใส่รหัสลับเลข ${ans}`, correct: true },
+      ...wrongs.map((w) => ({ label: `🔐 ใส่รหัสลับเลข ${w}`, correct: false })),
+    ],
+    passText: `ไขรหัสลับ ${ans} ถูกต้องเป๊ะ! หีบทองคำเปิดออกกว้าง (${bonusLabel})!`,
+    failText: `ใส่รหัสผิด (คำตอบคือ ${ans}) กลอนดีดล็อกจนพลาดโบนัส!`,
   };
 }
 
@@ -201,10 +301,10 @@ const SOLO_HEISTS = {
     key: "quick",
     title: "⚡ ฉกเหรียญหน้าเคาน์เตอร์ (ด่วน)",
     noMinigame: true, // ไม่ต้องเล่นมินิเกม กดแล้ววัดดวงทันที!
-    successChance: 0.7,
-    minLoot: 100,
-    maxLoot: 220,
-    fine: 100,
+    successChance: 0.55,
+    minLoot: 350,
+    maxLoot: 750,
+    fine: 150,
     jailMinutes: 60, // จำคุก 1 ชั่วโมง
     bailCost: 500,
     reason: "แอบฉกเหรียญหน้าเคาน์เตอร์ธนาคารกริงกอตส์",
@@ -221,18 +321,18 @@ const SOLO_HEISTS = {
     key: "shallow",
     title: "🔦 ปล้นตู้นิรภัยชั้นตื้น",
     noMinigame: false,
-    baseChancePct: 50, // มินิเกม 1 ด่าน: ถูก +25% (=75%) / ผิด -15% (=35%)
-    passBonusPct: 25,
+    baseChancePct: 25, // มินิเกม 3 ด่าน × 5 ตัวเลือก: ถูก +15% / ผิด -15% (สูงสุด 70%!)
+    passBonusPct: 15,
     failPenaltyPct: 15,
-    minLoot: 300,
-    maxLoot: 600,
-    fine: 200,
+    minLoot: 1200,
+    maxLoot: 2400,
+    fine: 350,
     jailMinutes: 60, // จำคุก 1 ชั่วโมง
     bailCost: 1000,
     reason: "แอบบุกตู้นิรภัยชั้นตื้นของธนาคารกริงกอตส์",
     stages: [
       {
-        title: "🔦 ด่าน 1/1: แอบเปิดตู้นิรภัยชั้นตื้น",
+        title: "🔦 ด่าน 1/3: ลอบผ่านยามโถงชั้นตื้น",
         scenarios: [
           {
             prompt: "ก็อบลินยามถือตะเกียงกำลังเดินตรวจหน้าตู้ชั้นตื้นพอดี! คุณจะผ่านไปยังไง?",
@@ -241,31 +341,10 @@ const SOLO_HEISTS = {
               { label: "💡 ร่ายลูมอสส่องหน้าตะเกียงให้แสงกลบเงา", correct: false },
               { label: "🪄 ร่ายสะกดนิ่งใส่ยามจากระยะไกลกลางโถง", correct: false },
               { label: "🏃 วิ่งสับขาผ่านหน้ามันไปให้ไวที่สุด", correct: false },
+              { label: "🔔 โยนเหรียญใส่โคมไฟให้แตกเพื่อเบี่ยงความสนใจ", correct: false },
             ],
             passText: "ย่องผ่านยามมาหน้าตู้เซฟได้แบบเนียนกริบ!",
             failText: "ทำเสียงและแสงผิดสังเกตจนก็อบลินหันขวับมาเป่านกหวีด!",
-          },
-          {
-            prompt: "แม่กุญแจเวทหน้าตู้นิรภัยชั้นตื้นมีสายฟ้าแลบอ่อนๆ กันคนสะเดาะ!",
-            choices: [
-              { label: "🔑 ร่ายไฟไนต์ถอนมนตร์ก่อนแล้วค่อยสะเดาะด้วย Alohomora", correct: true },
-              { label: "🔓 ร่าย Alohomora ซ้ำรัวๆ ทับสายฟ้าโดยตรง", correct: false },
-              { label: "💧 เสกน้ำราดแม่กุญแจเพื่อดับประจุสายฟ้า", correct: false },
-              { label: "🧊 เสกน้ำแข็งคลุมแม่กุญแจแล้วทุบให้แตก", correct: false },
-            ],
-            passText: "ถอนมนตร์แล้วเปิดประตูเซฟออกได้ไร้เสียงเตือนภัย!",
-            failText: "โดนไฟฟ้าเวทดีดสะดุ้งจนเสียงเตือนภัยเบาๆ เริ่มดัง!",
-          },
-          {
-            prompt: "คว้าถุงเหรียญได้แล้ว แต่พื้นหน้าทางออกมีแผ่นกระดานส่งเสียงร้อง!",
-            choices: [
-              { label: "🪶 ร่ายคาถาตัวเบาแล้วก้าวเหยียบเฉพาะขอบหิน", correct: true },
-              { label: "🔇 ร่ายคาถาปิดเสียงใส่หูตัวเองแล้ววิ่งข้าม", correct: false },
-              { label: "🔥 เผาแผ่นกระดานให้ไหม้ก่อนเดินผ่าน", correct: false },
-              { label: "🦘 กระโดดตึงตังข้ามแผ่นกระดานไปเลย", correct: false },
-            ],
-            passText: "ย่องผ่านแผ่นกับดักออกมาได้อย่างเงียบเชียบ!",
-            failText: "กระดานกับดักร้องลั่นโถง ยามชั้นตื้นเริ่มวิ่งกรูมาดู!",
           },
           {
             prompt: "รูปภาพพ่อมดเฝ้าทางเดินหน้าตู้ชั้นตื้นกำลังจะหันมาเห็นเงาของคุณ!",
@@ -274,6 +353,7 @@ const SOLO_HEISTS = {
               { label: "🖼️ พูดจาติดสินบนรูปภาพด้วยเหรียญเกลเลียนปลอม", correct: false },
               { label: "✂️ ร่ายคาถาตัดผ้าใบกรอบรูปให้ขาดครึ่ง", correct: false },
               { label: "🔦 ส่องไฟใส่ตาในกรอบรูปให้มันหลับตา", correct: false },
+              { label: "🎭 แกล้งปลอมเสียงเป็นผู้อำนวยการธนาคารสั่งให้หันหลัง", correct: false },
             ],
             passText: "รูปภาพมองไม่เห็นในความมืด คุณย่องผ่านเข้าหน้าเซฟได้สบาย!",
             failText: "รูปภาพตะโกนฟ้องก็อบลินยามลั่นทางเดิน!",
@@ -285,9 +365,27 @@ const SOLO_HEISTS = {
               { label: "🔥 จุดคบไฟใกล้ประตูเพื่อกลบความร้อนตัว", correct: false },
               { label: "🧤 สวมถุงมือขนแกะหนาๆ แล้ววิ่งฝ่าหมอกเข้าไป", correct: false },
               { label: "💨 ร่ายคาถาลมพัดหมอกให้กระจายทั่วโถง", correct: false },
+              { label: "💧 สาดน้ำเย็นใส่หน้าตัวเองแล้ววิ่งพุ่งผ่านหมอก", correct: false },
             ],
-            passText: "หมอกตรวจจับไม่ทำงาน! คุณไขกลอนคว้าถุงเหรียญได้เรียบ!",
+            passText: "หมอกตรวจจับไม่ทำงาน! คุณประชิดหน้าตู้นิรภัยได้สำเร็จ!",
             failText: "หมอกเปลี่ยนเป็นสีแดงฉานส่งสัญญาณเตือนถึงห้องยาม!",
+          },
+        ],
+      },
+      {
+        title: "🔑 ด่าน 2/3: สะเดาะกลอน & ปลดกับดักเซฟ",
+        scenarios: [
+          {
+            prompt: "แม่กุญแจเวทหน้าตู้นิรภัยชั้นตื้นมีสายฟ้าแลบอ่อนๆ กันคนสะเดาะ!",
+            choices: [
+              { label: "🔑 ร่ายไฟไนต์ถอนมนตร์ก่อนแล้วค่อยสะเดาะด้วย Alohomora", correct: true },
+              { label: "🔓 ร่าย Alohomora ซ้ำรัวๆ ทับสายฟ้าโดยตรง", correct: false },
+              { label: "💧 เสกน้ำราดแม่กุญแจเพื่อดับประจุสายฟ้า", correct: false },
+              { label: "🧊 เสกน้ำแข็งคลุมแม่กุญแจแล้วทุบให้แตก", correct: false },
+              { label: "💥 ยิงคาถา Reducto ใส่แม่กุญแจให้หลุดทั้งบาน", correct: false },
+            ],
+            passText: "ถอนมนตร์แล้วเปิดประตูเซฟออกได้ไร้เสียงเตือนภัย!",
+            failText: "โดนไฟฟ้าเวทดีดสะดุ้งจนเสียงเตือนภัยเบาๆ เริ่มดัง!",
           },
           {
             prompt: "ลูกบิดตู้เซฟมีผงสีเรืองแสงเคลือบไว้ ถ้าแตะตรงๆ มือจะติดสีฟ้องยาม!",
@@ -296,6 +394,7 @@ const SOLO_HEISTS = {
               { label: "💦 ล้างผงสีออกด้วยคาถาเสกน้ำ Aguamenti", correct: false },
               { label: "🧥 ใช้ชายเสื้อคลุมจับลูกบิดแล้วรีบซุกเข้ากระเป๋า", correct: false },
               { label: "🔥 เป่าไฟไล่ผงเรืองแสงออกจากลูกบิด", correct: false },
+              { label: "🧲 ใช้แม่เหล็กดูดลูกบิดประตูให้หมุนเอง", correct: false },
             ],
             passText: "หมุนกลอนและลอยถุงเหรียญออกมาได้แบบไม่เปื้อนผงสีสักนิด!",
             failText: "ผงเรืองแสงฟุ้งติดเสื้อคลุมสว่างจ้าจนยามมองเห็นแต่ไกล!",
@@ -307,9 +406,28 @@ const SOLO_HEISTS = {
               { label: "⚡ ยิงคาถา Stupefy ใส่บานประตูให้เปิดผางทีเดียว", correct: false },
               { label: "🧲 ร่าย Accio กระชากกริ่งให้หลุดออกจากประตู", correct: false },
               { label: "🔨 เอาหินขัดบานพับแล้วค่อยๆ งัดประตูให้หัก", correct: false },
+              { label: "🧊 แช่แข็งทั้งบานประตูแล้วทุบกริ่งทิ้ง", correct: false },
             ],
             passText: "กริ่งเงียบสนิทแม้ประตูจะแง้มเปิด กวาดทองออกมาได้ชิลๆ!",
             failText: "กริ่งสั่นกราวเสียงดังก้องทั่วชั้นตื้น!",
+          },
+          () => makeVaultSumPuzzle("+15% โอกาส", 5),
+        ],
+      },
+      {
+        title: "🏃 ด่าน 3/3: ชิ่งหนีออกจากโถงชั้นตื้นพร้อมทอง!",
+        scenarios: [
+          {
+            prompt: "คว้าถุงเหรียญได้แล้ว แต่พื้นหน้าทางออกมีแผ่นกระดานส่งเสียงร้อง!",
+            choices: [
+              { label: "🪶 ร่ายคาถาตัวเบาแล้วก้าวเหยียบเฉพาะขอบหิน", correct: true },
+              { label: "🔇 ร่ายคาถาปิดเสียงใส่หูตัวเองแล้ววิ่งข้าม", correct: false },
+              { label: "🔥 เผาแผ่นกระดานให้ไหม้ก่อนเดินผ่าน", correct: false },
+              { label: "🦘 กระโดดตึงตังข้ามแผ่นกระดานไปเลย", correct: false },
+              { label: "🪄 เสกพรมมาปูทับแผ่นกระดานแล้ววิ่งสับตีนแตก", correct: false },
+            ],
+            passText: "ย่องผ่านแผ่นกับดักออกมาได้อย่างเงียบเชียบ!",
+            failText: "กระดานกับดักร้องลั่นโถง ยามชั้นตื้นเริ่มวิ่งกรูมาดู!",
           },
           {
             prompt: "ได้ถุงเหรียญแล้ว แต่เสียงฝีเท้ายามก็อบลินดังใกล้เข้ามาจากทางบันไดหลัก!",
@@ -318,9 +436,22 @@ const SOLO_HEISTS = {
               { label: "🎭 แกล้งนอนหมดสติอยู่กลางโถงรอให้ยามเดินข้ามไป", correct: false },
               { label: "🧪 ซดน้ำยาเพิ่มความเร็วแล้ววิ่งสวนยามขึ้นบันไดหลัก", correct: false },
               { label: "📦 มุดเข้าไปซ่อนในตู้เซฟที่เพิ่งงัดจนถึงเช้า", correct: false },
+              { label: "💡 ยิงแสงใส่บันไดแล้ววิ่งชนยามให้ล้ม", correct: false },
             ],
             passText: "ยามหลงกลวิ่งไปอีกฝั่ง คุณมุดช่องลับหนีพร้อมถุงเหรียญสำเร็จ!",
             failText: "ยามไม่หลงกลแถมหันมาเจอตัวคุณจังๆ กลางทางออก!",
+          },
+          {
+            prompt: "ประตูลับด้านหลังธนาคารมีอักษรรูนสแกนถุงทองที่ไม่ได้ลงทะเบียน!",
+            choices: [
+              { label: "👜 ยัดถุงทองเข้ากระเป๋าลูกปัดขยายพื้นที่ไร้ก้นที่กันมนตร์ตรวจจับ", correct: true },
+              { label: "🧥 เอาผ้าคลุมล่องหนห่อถุงทองแล้วเดินชูผ่านประตู", correct: false },
+              { label: "🔥 หลอมเหรียญทองเป็นก้อนกลมให้รูนจำไม่ได้", correct: false },
+              { label: "⚡ ยิงคาถาใส่เครื่องสแกนให้ช็อตดับกลางทางออก", correct: false },
+              { label: "🏃 โยนถุงทองข้ามประตูไปก่อนแล้วค่อยวิ่งตามออกไป", correct: false },
+            ],
+            passText: "ผ่านรูนสแกนออกไปสู่ตรอกไดแอกอนได้แบบไร้ร่องรอย!",
+            failText: "รูนสแกนร้องเตือนไฟสีแดงวาบหน้าประตูหลังธนาคาร!",
           },
         ],
       },
@@ -330,18 +461,21 @@ const SOLO_HEISTS = {
     key: "goblin",
     title: "💣 เจาะตู้เซฟก็อบลินชั้นลึก",
     noMinigame: false,
-    baseChancePct: 35, // มินิเกม 2 ด่าน: ถูก +20% ต่อด่าน (สูงสุด 75% + โบนัสทอง 15%!) / ผิด -10%
-    passBonusPct: 20,
-    failPenaltyPct: 10,
-    minLoot: 800,
-    maxLoot: 1500,
-    fine: 400,
+    baseChancePct: 15, // มินิเกม 4 ด่าน × 5 ตัวเลือก: ถูก +14% / ผิด -15% (สูงสุด 71% + โบนัสทอง 25%!)
+    passBonusPct: 14,
+    failPenaltyPct: 15,
+    lootBonusMult: 1.25,
+    lootBonusLabel: "+25% ทอง",
+    gemChance: 0.25,
+    minLoot: 3000,
+    maxLoot: 5500,
+    fine: 700,
     jailMinutes: 90, // จำคุก 1 ชั่วโมง 30 นาที
     bailCost: 2000,
     reason: "เจาะตู้เซฟก็อบลินชั้นลึกของธนาคารกริงกอตส์",
     stages: [
       {
-        title: "🚪 ด่าน 1/2: ลอบลงรถรางชั้นลึกกริงกอตส์",
+        title: "🚪 ด่าน 1/4: ลอบลงรถรางชั้นลึกกริงกอตส์",
         scenarios: [
           {
             prompt: "ก่อนลงรถรางชั้นลึก ก็อบลินตรวจบัตรประจำตัวลูกค้าอย่างเข้มงวด!",
@@ -355,17 +489,6 @@ const SOLO_HEISTS = {
             failText: "ก็อบลินจับพิรุธได้บางส่วน รีบส่งสัญญาณให้ยามชั้นล่าง!",
           },
           {
-            prompt: "ทางแยกรางรถไฟใต้ดินมี 3 ราง ต้องเลือกทางไหนไปห้องเซฟชั้นลึก?",
-            choices: [
-              { label: "🧭 ร่ายคาถาชี้ทิศและสังเกตรอยคบเพลิงสีทองของก็อบลิน", correct: true },
-              { label: "🔥 เลือกรางที่มืดที่สุดเพราะคิดว่าเป็นทางลับ", correct: false },
-              { label: "👂 เอาหูแนบรางฟังเสียงรถรางแล้วสับคันโยกตามเสียงดังสุด", correct: false },
-              { label: "🎲 สับคันโยกสุ่มรางกลางแล้วเร่งคันเร่งเต็มสปีด", correct: false },
-            ],
-            passText: "เลี้ยวเข้ารางลับถึงหน้าห้องเซฟชั้นลึกอย่างแม่นยำ!",
-            failText: "รถรางวิ่งผิดโค้งชนไม้กั้นเสียงดังสนั่น!",
-          },
-          {
             prompt: "คนขับรถรางก็อบลินเริ่มสงสัยว่าคุณไม่ใช่เจ้าของตู้ตัวจริงและเอื้อมมือไปจับคันเบรกฉุกเฉิน!",
             choices: [
               { label: "🌀 ร่าย Confundo ระดับต่ำให้มันหลงว่าตรวจสอบรหัสครบแล้ว", correct: true },
@@ -377,17 +500,6 @@ const SOLO_HEISTS = {
             failText: "คนขับดึงคันเบรกฉุกเฉินจนประกายไฟแลบทั้งราง!",
           },
           {
-            prompt: "อุโมงค์ชั้นลึกมีคบไฟเวทสีเขียวที่จับความเคลื่อนไหวของคนที่ไม่ใช่ก็อบลิน!",
-            choices: [
-              { label: "🕯️ ใช้ตัวดับแสง (Deluminator) ดูดเปลวไฟชั่วคราวแล้วย่องผ่าน", correct: true },
-              { label: "💧 ร่ายคาถาสาดน้ำดับคบไฟเวทมนตร์ทีละดวง", correct: false },
-              { label: "🛡️ กางเกราะ Protego เดินฝ่าแสงสีเขียวไปตรงๆ", correct: false },
-              { label: "🕶️ สวมผ้าคลุมสีดำทึบแล้วคลานต่ำใต้คบไฟ", correct: false },
-            ],
-            passText: "แสงคบไฟถูกดูดดับวูบ คุณลัดเลาะผ่านโถงตรวจจับไปได้ไร้ร่องรอย!",
-            failText: "คบไฟเวทลุกโชนเป็นสีแดงพร้อมเสียงสัญญาณเตือนภัย!",
-          },
-          {
             prompt: "ประตูลิฟต์หินลงชั้นเซฟก็อบลินต้องวางของมีค่าเพื่อชั่งน้ำหนักให้ตรงมาตรฐาน!",
             choices: [
               { label: "🪙 วางเหรียญเกลเลียนแท้ 3 เหรียญแล้วร่ายคาถาตรวจสมดุล", correct: true },
@@ -397,6 +509,33 @@ const SOLO_HEISTS = {
             ],
             passText: "ตาชั่งเวทรับรองน้ำหนักผ่านฉลุย ประตูลิฟต์เปิดลงสู่ชั้นเซฟทันที!",
             failText: "ตาชั่งจับได้ว่าของปลอม ลิฟต์สั่นและส่งสัญญาณแจ้งยาม!",
+          },
+        ],
+      },
+      {
+        title: "🕳️ ด่าน 2/4: ฝ่ากับดักอุโมงค์ชั้นลึก",
+        scenarios: [
+          {
+            prompt: "ทางแยกรางรถไฟใต้ดินมี 3 ราง ต้องเลือกทางไหนไปห้องเซฟชั้นลึก?",
+            choices: [
+              { label: "🧭 ร่ายคาถาชี้ทิศและสังเกตรอยคบเพลิงสีทองของก็อบลิน", correct: true },
+              { label: "🔥 เลือกรางที่มืดที่สุดเพราะคิดว่าเป็นทางลับ", correct: false },
+              { label: "👂 เอาหูแนบรางฟังเสียงรถรางแล้วสับคันโยกตามเสียงดังสุด", correct: false },
+              { label: "🎲 สับคันโยกสุ่มรางกลางแล้วเร่งคันเร่งเต็มสปีด", correct: false },
+            ],
+            passText: "เลี้ยวเข้ารางลับถึงหน้าห้องเซฟชั้นลึกอย่างแม่นยำ!",
+            failText: "รถรางวิ่งผิดโค้งชนไม้กั้นเสียงดังสนั่น!",
+          },
+          {
+            prompt: "อุโมงค์ชั้นลึกมีคบไฟเวทสีเขียวที่จับความเคลื่อนไหวของคนที่ไม่ใช่ก็อบลิน!",
+            choices: [
+              { label: "🕯️ ใช้ตัวดับแสง (Deluminator) ดูดเปลวไฟชั่วคราวแล้วย่องผ่าน", correct: true },
+              { label: "💧 ร่ายคาถาสาดน้ำดับคบไฟเวทมนตร์ทีละดวง", correct: false },
+              { label: "🛡️ กางเกราะ Protego เดินฝ่าแสงสีเขียวไปตรงๆ", correct: false },
+              { label: "🕶️ สวมผ้าคลุมสีดำทึบแล้วคลานต่ำใต้คบไฟ", correct: false },
+            ],
+            passText: "แสงคบไฟถูกดูดดับวูบ คุณลัดเลาะผ่านโถงตรวจจับไปได้ไร้ร่องรอย!",
+            failText: "คบไฟเวทลุกโชนเป็นสีแดงพร้อมเสียงสัญญาณเตือนภัย!",
           },
           {
             prompt: "ปลายทางรถรางมีสุนัขเวทมนตร์เฝ้าประตูทางเข้าโซนตู้เซฟชั้นลึกนอนขวางอยู่!",
@@ -412,7 +551,7 @@ const SOLO_HEISTS = {
         ],
       },
       {
-        title: "🔐 ด่าน 2/2: ถอดกลอนตู้เซฟก็อบลิน (+โบนัสทอง 15%!)",
+        title: "🔐 ด่าน 3/4: ถอดกลอนตู้เซฟก็อบลิน (+โบนัสทอง 25%!)",
         lootBonus: true,
         scenarios: [
           {
@@ -423,7 +562,7 @@ const SOLO_HEISTS = {
               { label: "💥 ร่ายระเบิดกัมปนาทใส่ขอบประตูให้รูนหลุด", correct: false },
               { label: "🔧 ใช้ชะแลงเหล็กงัดแผ่นรูนออกตรงๆ", correct: false },
             ],
-            passText: "วงรูนเรียงครบเปิดเซฟกว้าง! เจอหีบทองโบนัส (+15% ทอง)!",
+            passText: "วงรูนเรียงครบเปิดเซฟกว้าง! เจอหีบทองโบนัส (+25% ทอง)!",
             failText: "วงรูนดีดกลับพร้อมเสียงหวอดังลั่น พลาดหีบโบนัสไป!",
           },
           {
@@ -434,7 +573,7 @@ const SOLO_HEISTS = {
               { label: "👜 รีบกระชากถุงทองออกมาให้ไวก่อนลูกแก้วจะทันกลิ้ง", correct: false },
               { label: "🔥 ยิงคาถาทำลายลูกแก้วให้แตกก่อนมันจะส่งเสียง", correct: false },
             ],
-            passText: "ยกลูกแก้วออกได้เงียบกริบ กวาดทองก้อนใหญ่ได้ครบ (+15% ทอง)!",
+            passText: "ยกลูกแก้วออกได้เงียบกริบ กวาดทองก้อนใหญ่ได้ครบ (+25% ทอง)!",
             failText: "ลูกแก้วตกแตกส่งแสงสีแดงวาบทั่วห้องเซฟ!",
           },
           {
@@ -445,7 +584,7 @@ const SOLO_HEISTS = {
               { label: "🔥 หลอมรูกุญแจรูที่สองให้ละลายก่อนไขรูแรก", correct: false },
               { label: "🧊 อุดรูที่สองด้วยน้ำแข็งเพื่อหลอกกลไกให้คิดว่าไขแล้ว", correct: false },
             ],
-            passText: "กุญแจทั้งสองหมุนลงล็อกพร้อมกันเป๊ะ! เปิดเจอหีบทองเสริม (+15% ทอง)!",
+            passText: "กุญแจทั้งสองหมุนลงล็อกพร้อมกันเป๊ะ! เปิดเจอหีบทองเสริม (+25% ทอง)!",
             failText: "จังหวะไม่พร้อมกัน กลอนล็อกสำรองดีดดังปังจนพลาดหีบโบนัส!",
           },
           {
@@ -456,7 +595,7 @@ const SOLO_HEISTS = {
               { label: "🧲 ยืนหน้าประตูแล้วร่าย Accio ดึงหีบทองฝ่าเส้นใยออกมา", correct: false },
               { label: "🧤 สวมถุงมือธรรมดาแล้วค่อยๆ แหวกเส้นใยเข้าไปหยิบ", correct: false },
             ],
-            passText: "เห็นแนวเส้นใยชัดเจนทุกเส้น ลอดมือคีบหีบทองออกมาได้ครบ (+15% ทอง)!",
+            passText: "เห็นแนวเส้นใยชัดเจนทุกเส้น ลอดมือคีบหีบทองออกมาได้ครบ (+25% ทอง)!",
             failText: "เส้นใยเวทขาดส่งประกายไฟเตือนภัยดังทั่วชั้นลึก!",
           },
           {
@@ -467,11 +606,53 @@ const SOLO_HEISTS = {
               { label: "🔨 ทุบหีบให้แตกแล้วค่อยๆ กอบเหรียญใส่กระเป๋าเสื้อทีละกำ", correct: false },
               { label: "🌀 ร่ายคาถาหดขนาดใส่ตัวเองแล้วมุดเข้าไปขนทีละเหรียญ", correct: false },
             ],
-            passText: "หีบทองเบาหวิวเหมือนขนนก กวาดใส่กระเป๋าขยายพื้นที่ได้เกลี้ยง (+15% ทอง)!",
+            passText: "หีบทองเบาหวิวเหมือนขนนก กวาดใส่กระเป๋าขยายพื้นที่ได้เกลี้ยง (+25% ทอง)!",
             failText: "หีบหนักอึ้งลากครูดพื้นหินเสียงดังสนั่น พลาดหีบโบนัสไป!",
           },
-          () => makeVaultSumPuzzle("+15% ทอง"),
-          () => makeRuneSequencePuzzle("+15% ทอง"),
+          () => makeVaultSumPuzzle("+25% ทอง", 5),
+          () => makeRuneSequencePuzzle("+25% ทอง", 5),
+          () => makeVaultMultiplyPuzzle("+25% ทอง", 5),
+        ],
+      },
+      {
+        title: "🛤️ ด่าน 4/4: ซิ่งรถรางแหกวงล้อมชั้นลึกหนี!",
+        scenarios: [
+          {
+            prompt: "สัญญาณชั้นลึกเริ่มทำงาน! ก็อบลินสับประตูลูกกรงเหล็กลงมาขวางรางรถรางข้างหน้า!",
+            choices: [
+              { label: "💥 ร่าย Reducto เป่าข้อต่อกลไกด้านข้างประตูแล้วซิ่งลอดช่องเปิด!", correct: true },
+              { label: "🛑 เหยียบเบรกสุดแรงแล้วทิ้งรถรางเดินย้อนกลับขึ้นบันได", correct: false },
+              { label: "🔓 ร่าย Alohomora ใส่ลูกกรงเหล็กขณะรถรางวิ่ง 100 กม./ชม.", correct: false },
+              { label: "🧊 เสกน้ำแข็งเคลือบรางเพื่อให้รถรางไถลชนลูกกรงแรงขึ้น", correct: false },
+              { label: "🪄 เสกปีกให้รถรางบินข้ามเพดานอุโมงค์หิน", correct: false },
+            ],
+            passText: "ลูกกรงเหล็กค้างกลางอากาศ! รถรางพุ่งทะยานขึ้นสู่ชั้นบนสุดมันส์!",
+            failText: "รถรางเฉี่ยวลูกกรงจนเสียหลัก โดนยามชั้นบนไล่ตามประชิด!",
+          },
+          {
+            prompt: "รถรางของยามก็อบลิน 2 คันไล่กวดมาจากด้านหลังพร้อมยิงคาถาสกัด!",
+            choices: [
+              { label: "🌫️ โยนผงมืดเปรูใส่ด้านหลัง + สับรางสับหลอกด้วยคาถา Depulso!", correct: true },
+              { label: "🪙 โปรยทองคำที่เพิ่งปล้นมาทิ้งทั้งถุงเพื่อล่อยามหยุดเก็บ", correct: false },
+              { label: "🔥 หยุดรถรางกลางรางแล้วลงไปดวลคาถาตัวต่อตัวกับยามทั้ง 2 คัน", correct: false },
+              { label: "💧 เสกน้ำท่วมอุโมงค์หวังให้รถรางยามจมน้ำ", correct: false },
+              { label: "🎭 ตะโกนหลอกว่าธนาคารไฟไหม้เพื่อให้ยามกลับรถไปดับไฟ", correct: false },
+            ],
+            passText: "รถรางยามหลงเข้ารางตันท่ามกลางความมืด คุณพุ่งออกปากอุโมงค์พร้อมทองครบ!",
+            failText: "รถรางยามยังไล่จี้ท้ายติดๆ จนเกือบหนีไม่พ้น!",
+          },
+          {
+            prompt: "ถึงโถงหน้าธนาคารแล้ว แต่มือปราบมารตั้งจุดตรวจตรงประตูใหญ่ด้านหน้า!",
+            choices: [
+              { label: "🔥 โยนผงฟลูเข้าเตาผิงรับรองแขก VIP แล้วตะโกนจุดหมายหนีหายวับ!", correct: true },
+              { label: "🏃 วิ่งแบกหีบทองฝ่าด่านตรวจมือปราบมารออกไปตรงๆ", correct: false },
+              { label: "🌀 พยายามหายตัว (Apparate) ออกจากกลางโถงที่ติดเขตกันวาร์ป", correct: false },
+              { label: "🧥 แกล้งยืนเนียนต่อแถวแลกเงินทั้งที่ถือหีบทองของเซฟชั้นลึก", correct: false },
+              { label: "💥 โยนระเบิดควันใส่เจ้าหน้าที่แล้วปีนหน้าต่างกระจกที่ล็อกเวท", correct: false },
+            ],
+            passText: "เปลวไฟสีเขียวพุ่งวาบ! คุณวาร์ปหนีผ่านเครือข่ายฟลูพร้อมหีบทองสำเร็จ!",
+            failText: "มือปราบมารเห็นพิรุธทันและรีบยิงคาถาปิดเตาผิงสกัดไว้!",
+          },
         ],
       },
     ],
@@ -574,14 +755,15 @@ function buildSoloStagePayload(session) {
   const heist = SOLO_HEISTS[session.modeKey];
   const stage = heist.stages[session.stageIndex];
   const curChance = Math.max(
-    15,
-    Math.min(95, heist.baseChancePct + session.bonusPct)
+    10,
+    Math.min(85, heist.baseChancePct + session.bonusPct)
   );
   const logBlock =
     session.logs.length > 0
       ? `📋 **ผลงานที่ผ่านมา:**\n${session.logs.join("\n")}\n\n`
       : "";
-  const lootTag = session.lootBonus ? " • 💰 **โบนัสทอง +15%!**" : "";
+  const bonusLabel = heist.lootBonusLabel || "+25% ทอง";
+  const lootTag = session.lootBonus ? ` • 💰 **โบนัส ${bonusLabel}!**` : "";
 
   const embed = new EmbedBuilder()
     .setTitle(`${heist.title} — ${stage.title}`)
@@ -589,81 +771,92 @@ function buildSoloStagePayload(session) {
       `${logBlock}` +
         `🎯 **โอกาสสำเร็จตอนนี้:** **${curChance}%**${lootTag}\n` +
         `⚡ **สถานการณ์:** ${session.scenario.prompt}\n\n` +
+        `${formatChoicesList(session.choices)}\n\n` +
         `*(เลือกถูก **+${heist.passBonusPct}%** • เลือกผิด **-${heist.failPenaltyPct}%**)*`
     )
     .setColor(0xe67e22);
 
-  const rows = session.choices.map((ch, idx) =>
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`heist:soloact:${session.stageIndex}:${idx}`)
-        .setLabel(ch.label)
-        .setStyle(ButtonStyle.Primary)
-    )
+  const cancelRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("heist:cancel_solo")
+      .setLabel("ยกเลิกแผน (ไม่ติดคูลดาวน์)")
+      .setEmoji("❌")
+      .setStyle(ButtonStyle.Secondary)
   );
-  rows.push(
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("heist:cancel_solo")
-        .setLabel("ยกเลิกแผน (ไม่ติดคูลดาวน์)")
-        .setEmoji("❌")
-        .setStyle(ButtonStyle.Secondary)
-    )
+
+  const rows = buildLetterChoiceRows(
+    session.choices,
+    (idx) => `heist:soloact:${session.stageIndex}:${idx}`,
+    cancelRow
   );
 
   return { content: "", embeds: [embed], components: rows };
 }
 
+const ROB_TOTAL_STAGES = 2;
+const ROB_BASE_CHANCE_PCT = 20;
+const ROB_PASS_BONUS_PCT = 20;
+const ROB_FAIL_PENALTY_PCT = 15;
+
 function buildRobMinigamePayload(session) {
+  const curChance = Math.max(
+    10,
+    Math.min(75, ROB_BASE_CHANCE_PCT + (session.bonusPct || 0))
+  );
+  const logBlock =
+    session.logs?.length > 0
+      ? `📋 **ผลงานที่ผ่านมา:**\n${session.logs.join("\n")}\n\n`
+      : "";
+  const stageNum = (session.stageIndex || 0) + 1;
+
   const embed = new EmbedBuilder()
-    .setTitle("🥷 มินิเกมล้วงกระเป๋าเพื่อน — เลือกจังหวะลงมือ!")
+    .setTitle(`🥷 ล้วงกระเป๋าเพื่อน — ด่านที่ ${stageNum}/${ROB_TOTAL_STAGES}`)
     .setDescription(
-      `🎯 **เป้าหมาย:** <@${session.targetId}>\n` +
-        `🎲 **โอกาสพื้นฐาน:** **40%** *(เลือกถูก **+25% → 65%** • เลือกผิด **-15% → 25%**)*\n` +
-        `💥 **พิเศษ:** หากล้วงสำเร็จมีโอกาส **${Math.round(ROB_WIPEOUT_CHANCE * 100)}%** กวาดเงินติดตัวเหยื่อหายหมด **100%!** *(เงินฝากธนาคารปลอดภัย 100%)*\n\n` +
-        `⚡ **สถานการณ์:** ${session.scenario.prompt}`
+      `${logBlock}` +
+        `🎯 **เป้าหมาย:** <@${session.targetId}> | **โอกาสตอนนี้:** **${curChance}%** *(ถูก +${ROB_PASS_BONUS_PCT}% / ผิด -${ROB_FAIL_PENALTY_PCT}%)*\n` +
+        `💥 **พิเศษ:** สำเร็จฉก **15–25%** *(สูงสุด **2,000 G**)* + โอกาส **${Math.round(ROB_WIPEOUT_CHANCE * 100)}% กวาดหมดตัว 100%!**\n\n` +
+        `⚡ **สถานการณ์:** ${session.scenario.prompt}\n\n` +
+        `${formatChoicesList(session.choices)}`
     )
     .setColor(0xe67e22);
 
-  const rows = session.choices.map((ch, idx) =>
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`heist:robact:${idx}`)
-        .setLabel(ch.label)
-        .setStyle(ButtonStyle.Primary)
-    )
+  const cancelRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("heist:cancel_solo")
+      .setLabel("เปลี่ยนใจยกเลิก")
+      .setEmoji("❌")
+      .setStyle(ButtonStyle.Secondary)
   );
-  rows.push(
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("heist:cancel_solo")
-        .setLabel("เปลี่ยนใจยกเลิก")
-        .setEmoji("❌")
-        .setStyle(ButtonStyle.Secondary)
-    )
+
+  const rows = buildLetterChoiceRows(
+    session.choices,
+    (idx) => `heist:robact:${session.stageIndex || 0}:${idx}`,
+    cancelRow
   );
 
   return { content: "", embeds: [embed], components: rows };
 }
 
 const DRAGON_HEIST = {
-  title: "🐉 ปล้นห้องนิรภัยมังกร (แก๊ง 2–4 คน • โหมดตำนาน)",
-  minLootPerPerson: 1200,
-  maxLootPerPerson: 2500,
-  finePerPerson: 500,
+  title: "🐉 ปล้นห้องนิรภัยมังกร (แก๊ง 2–4 คน • โหมดตำนาน 6 ด่าน!)",
+  minLootPerPerson: 5000,
+  maxLootPerPerson: 10000,
+  lootBonusMult: 1.3,
+  gemChance: 0.4,
+  finePerPerson: 1000,
   jailMinutes: 120, // จำคุก 2 ชั่วโมง
   bailCost: 5000,
   reason: "ร่วมแก๊งบุกปล้นห้องนิรภัยมังกรกริงกอตส์",
-  // โอกาสพื้นฐานโหมดยากตามจำนวนคน (4 ด่าน × 5 ตัวเลือก • ผ่าน +12% / พลาด -15% • สูงสุด 66–80%!)
-  chanceBySize: { 2: 0.18, 3: 0.25, 4: 0.32 },
+  // โอกาสพื้นฐานโหมดโคตรยากตามจำนวนคน (6 ด่าน × 6 ตัวเลือก • ผ่าน +9% / พลาด -15% • สูงสุด 66–78%!)
+  chanceBySize: { 2: 0.12, 3: 0.18, 4: 0.24 },
 };
 
-// ===== มินิเกมปฏิบัติการปล้นห้องนิรภัยมังกร 4 ด่าน × 5 ตัวเลือก (ธีมแฮร์รี่ พอตเตอร์ ล้วนๆ!) =====
+// ===== มินิเกมปฏิบัติการปล้นห้องนิรภัยมังกร 6 ด่าน × 6 ตัวเลือก (ธีมแฮร์รี่ พอตเตอร์ ล้วนๆ!) =====
 const GANG_HEIST_STAGES = [
   {
     stageNum: 1,
-    title: "🚪 ด่านที่ 1/4: ลอบเข้ากริงกอตส์ & ฝ่ายามก็อบลิน",
-    passBonusPct: 12,
+    title: "🚪 ด่านที่ 1/6: ลอบเข้ากริงกอตส์ & ฝ่าเคาน์เตอร์ก็อบลิน",
+    passBonusPct: 9,
     failPenaltyPct: 15,
     lootBonus: false,
     scenarios: [
@@ -767,8 +960,57 @@ const GANG_HEIST_STAGES = [
   },
   {
     stageNum: 2,
-    title: "📜 ด่านที่ 2/4: บททดสอบศาสตร์เวท & โลกแฮร์รี่ พอตเตอร์",
-    passBonusPct: 12,
+    title: "🌊 ด่านที่ 2/6: ฝ่าอุโมงค์ชั้นลึก & กลไกน้ำตกหัวขโมย",
+    passBonusPct: 9,
+    failPenaltyPct: 15,
+    lootBonus: false,
+    scenarios: [
+      {
+        prompt: "รถรางดิ่งลงเหวชั้นลึกและกลไกน้ำตกหัวขโมยเปิดปล่อยน้ำมนตร์ชะล้างมนตร์ปลอมตัว!",
+        choices: [
+          { label: "🛡️ ร่วมกันร่ายม่าน Protego Maxima เหนือรถรางพร้อมชะลอความเร็วด้วย Arresto Momentum", correct: true },
+          { label: "🔥 ยิงคาถาเพลิงปีศาจ Fiendfyre ขึ้นเพดานเพื่อระเหยม่านน้ำตก", correct: false },
+          { label: "🚀 ดันคันเร่งจนมิดเพื่อให้รถรางพุ่งทะลุม่านน้ำตกเร็วที่สุด", correct: false },
+          { label: "🧥 ใช้ผ้าคลุมล่องหนผืนเดียวคลุมทั้งแก๊งหวังกันน้ำตกหัวขโมย", correct: false },
+          { label: "🌀 ร่ายคาถาหายตัวข้ามโค้งน้ำตกไปลงอีกฝั่งของราง", correct: false },
+          { label: "❄️ ร่าย Glacius แช่แข็งรถรางให้ไถลข้ามรางไปเอง", correct: false },
+        ],
+        passText: "ม่านพลังกันน้ำตกหัวขโมยได้อยู่หมัด! ทั้งแก๊งรอดลงสู่ชั้นลึกสุด!",
+        failText: "น้ำตกหัวขโมยสาดเปียกโชกจนร่างปลอมเสื่อมและรถรางเกือบตกราง!",
+      },
+      {
+        prompt: "ประตูกั้นอุโมงค์ชั้นลึกมี 'เครื่องสืบหาความจริง (Probity Probe)' 4 อันกวาดสแกนรางรถราง!",
+        choices: [
+          { label: "🌫️ โยนผงมืดเปรูดับเซ็นเซอร์แสง + ร่าย Silencio ปิดเสียงล้อรถรางแล่นผ่าน", correct: true },
+          { label: "⚡ ระดมยิง Stupefy ใส่เครื่องสืบหาความจริงทั้ง 4 อันพร้อมกัน", correct: false },
+          { label: "🪙 โปรยเหรียญเกลเลียนปลอมให้เครื่องสแกนสับสน", correct: false },
+          { label: "💥 ร่าย Bombarda ระเบิดเสาหินที่ติดเครื่องสแกนทิ้ง", correct: false },
+          { label: "🧪 พ่นน้ำยาสรรพรสใส่เครื่องสแกนให้มองเห็นเป็นก็อบลิน", correct: false },
+          { label: "🏃 กระโดดลงจากรถรางแล้วเดินเท้าเปล่าลอดใต้ราง", correct: false },
+        ],
+        passText: "ผ่านด่านเครื่องสืบหาความจริงไปได้ไร้เสียงเตือนแม้แต่นิดเดียว!",
+        failText: "เครื่องสืบหาความจริงส่งเสียงหวอสีแดงลั่นอุโมงค์ชั้นลึก!",
+      },
+      {
+        prompt: "ทางแยกอุโมงค์ใต้ดินมืดสนิท ไม่มีป้ายบอกทางไปห้องนิรภัยเลสแตรงจ์!",
+        choices: [
+          { label: "🧭 ร่าย Point Me ร่วมกับสังเกตกลิ่นกำมะถันและไอความร้อนของมังกรเฝ้าตู้นิรภัย", correct: true },
+          { label: "💡 จุด Lumos Maxima สว่างจ้าทั่วอุโมงค์เพื่อมองหาราง", correct: false },
+          { label: "🎲 โยนเหรียญเสี่ยงทายแล้วเลือกรางซ้ายสุด", correct: false },
+          { label: "📣 ตะโกนถามก็อบลินยามที่อยู่ด้านบนว่าตู้อยู่ทางไหน", correct: false },
+          { label: "🔥 ยิงลูกไฟนำทางเข้าไปในอุโมงค์ทั้ง 3 สายพร้อมกัน", correct: false },
+          { label: "🦉 ปล่อยนกฮูกบินลงไปสำรวจทางในอุโมงค์ใต้ดิน", correct: false },
+        ],
+        passText: "ตามรอยไอความร้อนมังกรมาถึงหน้าประตูชั้นลึกได้อย่างแม่นยำ!",
+        failText: "เลี้ยวผิดรางไปชนแผงกั้นหินจนยามชั้นลึกไหวตัว!",
+      },
+      () => makeVaultSumPuzzle("+9% โอกาส", 6),
+    ],
+  },
+  {
+    stageNum: 3,
+    title: "📜 ด่านที่ 3/6: บททดสอบศาสตร์เวท & โลกแฮร์รี่ พอตเตอร์",
+    passBonusPct: 9,
     failPenaltyPct: 15,
     lootBonus: false,
     scenarios: [
@@ -919,9 +1161,9 @@ const GANG_HEIST_STAGES = [
     ],
   },
   {
-    stageNum: 3,
-    title: "🔐 ด่านที่ 3/4: เจาะตู้นิรภัยเลสแตรงจ์ & คำสาปสมบัติ (+โบนัสทอง 20%!)",
-    passBonusPct: 12,
+    stageNum: 4,
+    title: "🔐 ด่านที่ 4/6: เจาะตู้นิรภัยเลสแตรงจ์ & คำสาปสมบัติ (+โบนัสทอง 30%!)",
+    passBonusPct: 9,
     failPenaltyPct: 15,
     lootBonus: true,
     scenarios: [
@@ -934,7 +1176,7 @@ const GANG_HEIST_STAGES = [
           { label: "💥 แปะระเบิดกัมปนาท Bombarda Maxima ที่บานพับประตู", correct: false },
           { label: "🔥 ใช้เพลิงปีศาจ Fiendfyre หลอมบานประตูให้เปิดออก", correct: false },
         ],
-        passText: "ประตูนิรภัยละลายเปิดกว้าง! เจอหีบทองคำโบนัสซ่อนอยู่ด้านใน (+20% ทอง)!",
+        passText: "ประตูนิรภัยละลายเปิดกว้าง! เจอหีบทองคำโบนัสซ่อนอยู่ด้านใน (+30% ทอง)!",
         failText: "ปลดกลอนพลาดจนประกายไฟแลบ เสียจังหวะเก็บหีบโบนัสไป!",
       },
       {
@@ -946,7 +1188,7 @@ const GANG_HEIST_STAGES = [
           { label: "🧊 เสกน้ำแข็งคลุมกองสมบัติแล้วใช้มือเปล่ากอบใส่กระเป๋า", correct: false },
           { label: "🔥 เผาคำสาปทิ้งด้วยคาถา Incendio ก่อนค่อยเข้าไปขนทอง", correct: false },
         ],
-        passText: "หลบคำสาปเจมินิโอ้-แฟลแกรนเต้ได้เนียนกริบ! กวาดทองโบนัสครบ (+20% ทอง)!",
+        passText: "หลบคำสาปเจมินิโอ้-แฟลแกรนเต้ได้เนียนกริบ! กวาดทองโบนัสครบ (+30% ทอง)!",
         failText: "สมบัติแตกลูกหลานร้อนจี๋ท่วมห้องจนต้องรีบถอย พลาดหีบโบนัส!",
       },
       {
@@ -958,7 +1200,7 @@ const GANG_HEIST_STAGES = [
           { label: "💨 ร่าย Depulso ผลักชั้นสมบัติให้ล้มลงมากองที่พื้น", correct: false },
           { label: "⚡ ยิงคาถา Confringo ใส่ถ้วยทองให้กระเด็นตกลงมา", correct: false },
         ],
-        passText: "เกี่ยวหีบสมบัติและถ้วยทองลงมาได้อย่างปลอดภัย รับโบนัสเต็มๆ (+20% ทอง)!",
+        passText: "เกี่ยวหีบสมบัติและถ้วยทองลงมาได้อย่างปลอดภัย รับโบนัสเต็มๆ (+30% ทอง)!",
         failText: "ชั้นสมบัติสั่นสะเทือนจนของร่วงแตกลูกหลานเต็มห้อง!",
       },
       {
@@ -970,7 +1212,7 @@ const GANG_HEIST_STAGES = [
           { label: "🏃 รีบมุดออกมาก่อนโดยทิ้งหีบโบนัสไว้ข้างใน", correct: false },
           { label: "🌀 ร่ายคาถาหายตัวพาทั้งแก๊งวาร์ปออกจากห้องนิรภัย", correct: false },
         ],
-        passText: "หยุดกลไกประตูทันเสี้ยววิ! แถมขนหีบโบนัสออกมาได้ครบ (+20% ทอง)!",
+        passText: "หยุดกลไกประตูทันเสี้ยววิ! แถมขนหีบโบนัสออกมาได้ครบ (+30% ทอง)!",
         failText: "เกือบโดนประตูหินปิดขัง ต้องทิ้งหีบทองโบนัสเพื่อมุดออกมา!",
       },
       {
@@ -982,7 +1224,7 @@ const GANG_HEIST_STAGES = [
           { label: "🪶 ลดน้ำหนักหีบให้เบาเป็นศูนย์แล้วค่อยๆ ยกขึ้นช้าๆ", correct: false },
           { label: "🧊 แช่แข็งแท่นชั่งทั้งแท่นให้แข็งทื่อแล้วคว้าหีบวิ่ง", correct: false },
         ],
-        passText: "แท่นชั่งนิ่งสนิทเหมือนเดิม! คว้าหีบเกลเลียนโบนัสมาได้ครบ (+20% ทอง)!",
+        passText: "แท่นชั่งนิ่งสนิทเหมือนเดิม! คว้าหีบเกลเลียนโบนัสมาได้ครบ (+30% ทอง)!",
         failText: "แท่นชั่งดีดตัวขึ้นส่งเสียงหวอดังลั่น พลาดหีบโบนัส!",
       },
       {
@@ -994,17 +1236,18 @@ const GANG_HEIST_STAGES = [
           { label: "⚡ ดวลคาถาปะทะตรงๆ กับดาบเหล็กของรูปปั้นผู้พิทักษ์", correct: false },
           { label: "🗣️ ตะโกนคำสั่ง Piertotum Locomotor ให้รูปปั้นหยุดเดิน", correct: false },
         ],
-        passText: "อัศวินเหล็กแข็งทื่อหยุดนิ่ง! ทั้งแก๊งกวาดหีบโบนัสได้เต็มกระเป๋า (+20% ทอง)!",
+        passText: "อัศวินเหล็กแข็งทื่อหยุดนิ่ง! ทั้งแก๊งกวาดหีบโบนัสได้เต็มกระเป๋า (+30% ทอง)!",
         failText: "อัศวินเหล็กฟาดดาบใส่พื้นเสียงดังสนั่น พลาดหีบโบนัสไป!",
       },
-      () => makeVaultSumPuzzle("+20% ทอง", 5),
-      () => makeRuneSequencePuzzle("+20% ทอง", 5),
+      () => makeVaultSumPuzzle("+30% ทอง", 6),
+      () => makeRuneSequencePuzzle("+30% ทอง", 6),
+      () => makeVaultMultiplyPuzzle("+30% ทอง", 6),
     ],
   },
   {
-    stageNum: 4,
-    title: "🐉 ด่านที่ 4/4: หนีมังกรขาวท้องเหล็กยูเครนแหกหลังคา!",
-    passBonusPct: 12,
+    stageNum: 5,
+    title: "⛓️ ด่านที่ 5/6: สยบมังกรขาวท้องเหล็กยูเครน & ปลดโซ่ตรวน!",
+    passBonusPct: 9,
     failPenaltyPct: 15,
     lootBonus: false,
     scenarios: [
@@ -1016,6 +1259,7 @@ const GANG_HEIST_STAGES = [
           { label: "🔦 ยิงแสง Lumos Maxima เข้าตามังกรที่เกือบมองไม่เห็น", correct: false },
           { label: "🛡️ กางเกราะ Protego ธรรมดารับเปลวไฟมังกร", correct: false },
           { label: "😴 ร่ายคาถานิทราใส่เกล็ดมังกรที่ต้านทานเวทมนตร์สูง", correct: false },
+          { label: "🥩 โยนเนื้อย่างล่อให้มังกรเดินหลีกทางออกไปเอง", correct: false },
         ],
         passText: "เสียงแคล็งเกอร์ทำให้มังกรชะงัก ทั้งแก๊งกระโดดขึ้นขี่หลังมังกรสำเร็จ!",
         failText: "มังกรโกรธพ่นไฟเฉียดหัวจนทั้งแก๊งต้องวิ่งหนีกระเจิง!",
@@ -1028,21 +1272,10 @@ const GANG_HEIST_STAGES = [
           { label: "🔥 เผาโซ่เหล็กด้วยคาถาไฟให้อ่อนตัวแล้วช่วยกันดึง", correct: false },
           { label: "🧊 แช่แข็งขาหลังมังกรให้หดเล็กลงเพื่อหลุดจากโซ่", correct: false },
           { label: "🔑 วิ่งไปแย่งกุญแจโซ่จากก็อบลินที่กำลังวิ่งหนี", correct: false },
+          { label: "🪄 ร่าย Wingardium Leviosa ยกเสาหินทั้งต้นบินตามมังกรไปด้วย", correct: false },
         ],
         passText: "โซ่ตรวนขาดสะบั้น! มังกรขาวกระพือปีกมหึมาทะยานขึ้นสู่โถงใหญ่!",
         failText: "ปลดโซ่ช้าเกินไปจนกองกำลังมือปราบมารและก็อบลินวิ่งกรูเข้ามาล้อม!",
-      },
-      {
-        prompt: "มือปราบมารและก็อบลินตั้งแถวปิดประตูหน้าโถงใหญ่กริงกอตส์ไว้ทุกทิศ!",
-        choices: [
-          { label: "🐉 บังคับมังกรขาวพุ่งทะลุหลังคากระจกโถงใหญ่หนีขึ้นสู่ท้องฟ้า!", correct: true },
-          { label: "💨 เสกหมอกควันแล้วควบมังกรพุ่งฝ่าแถวมือปราบมารออกประตูหน้า", correct: false },
-          { label: "🌀 พาทั้งแก๊งหายตัว (Apparate) ออกจากกลางโถงธนาคาร", correct: false },
-          { label: "🚪 กระโดดลงจากหลังมังกรแล้วเดินเนียนปะปนกับลูกค้าออกประตูหน้า", correct: false },
-          { label: "🔥 สั่งให้มังกรพ่นไฟปะทะกับมือปราบมารกลางโถงใหญ่", correct: false },
-        ],
-        passText: "มังกรขาวพังหลังคากระจกโถงใหญ่บินทะยานขึ้นฟ้ากลางตรอกไดแอกอนสุดอลังการ!",
-        failText: "โดนมือปราบมารยิงคาถาสกัดล้อมกรอบจนเกือบหนีไม่รอด!",
       },
       {
         prompt: "มังกรกำลังปีนไต่ขึ้นปล่องหินแคบๆ แต่หินย้อยเวทมนตร์ด้านบนกำลังถล่มลงมาขวางทาง!",
@@ -1052,9 +1285,32 @@ const GANG_HEIST_STAGES = [
           { label: "🔔 เขย่ากระดิ่งเหล็กให้มังกรหยุดบินกลางปล่องหินแคบ", correct: false },
           { label: "🛡️ กางเกราะคลุมหัวตัวเองแล้วปล่อยมังกรชนหินย้อยตรงๆ", correct: false },
           { label: "🪄 ร่าย Reparo ซ่อมเพดานหินย้อยให้ติดกลับขึ้นไปใหม่", correct: false },
+          { label: "🧊 แช่แข็งหินย้อยให้ใหญ่ขึ้นแล้วค่อยผลักออกข้างทาง", correct: false },
         ],
         passText: "หินย้อยแตกเป็นฝุ่นเปิดฟ้าสว่าง! มังกรพุ่งหลุดจากปล่องอุโมงค์สำเร็จ!",
         failText: "หินถล่มเฉียดปีกมังกรจนเสียจังหวะ เกือบโดนจับทัน!",
+      },
+    ],
+  },
+  {
+    stageNum: 6,
+    title: "🐉 ด่านที่ 6/6: แหกหลังคากริงกอตส์ & หนีมือปราบมาร!",
+    passBonusPct: 9,
+    failPenaltyPct: 15,
+    lootBonus: false,
+    scenarios: [
+      {
+        prompt: "มือปราบมารและก็อบลินตั้งแถวปิดประตูหน้าโถงใหญ่กริงกอตส์ไว้ทุกทิศ!",
+        choices: [
+          { label: "🐉 บังคับมังกรขาวพุ่งทะลุหลังคากระจกโถงใหญ่หนีขึ้นสู่ท้องฟ้า!", correct: true },
+          { label: "💨 เสกหมอกควันแล้วควบมังกรพุ่งฝ่าแถวมือปราบมารออกประตูหน้า", correct: false },
+          { label: "🌀 พาทั้งแก๊งหายตัว (Apparate) ออกจากกลางโถงธนาคาร", correct: false },
+          { label: "🚪 กระโดดลงจากหลังมังกรแล้วเดินเนียนปะปนกับลูกค้าออกประตูหน้า", correct: false },
+          { label: "🔥 สั่งให้มังกรพ่นไฟปะทะกับมือปราบมารกลางโถงใหญ่", correct: false },
+          { label: "💰 โยนหีบทองให้มือปราบมารช่วยกันถือแล้วค่อยวิ่งหนี", correct: false },
+        ],
+        passText: "มังกรขาวพังหลังคากระจกโถงใหญ่บินทะยานขึ้นฟ้ากลางตรอกไดแอกอนสุดอลังการ!",
+        failText: "โดนมือปราบมารยิงคาถาสกัดล้อมกรอบจนเกือบหนีไม่รอด!",
       },
       {
         prompt: "กลุ่มผู้คุมวิญญาณและมือปราบมารขี่ไม้กวาดไล่ตามหลังมังกรเหนือท้องฟ้าอังกฤษ!",
@@ -1064,6 +1320,7 @@ const GANG_HEIST_STAGES = [
           { label: "⚡ หันหลังยิง Stupefy ใส่ผู้คุมวิญญาณทีละตัวกลางอากาศ", correct: false },
           { label: "😂 ร่าย Riddikulus ใส่ผู้คุมวิญญาณเพื่อให้มันกลายเป็นตัวตลก", correct: false },
           { label: "🔥 บังคับมังกรบินวนกลับมาพ่นไฟใส่อาคารกระทรวงเวทมนตร์", correct: false },
+          { label: "🔦 ยิงแสง Lumos ใส่หน้าผู้คุมวิญญาณหวังให้มันแสบตา", correct: false },
         ],
         passText: "แสงผู้พิทักษ์สว่างจ้าสกัดผู้ไล่ล่า ก่อนทั้งแก๊งจะหายลับเข้ากลีบเมฆ!",
         failText: "คาถาไม่ได้ผลกับผู้คุมวิญญาณ โดนไล่ประชิดจนเกือบโดนรวบ!",
@@ -1076,6 +1333,7 @@ const GANG_HEIST_STAGES = [
           { label: "🏃 กระโดดลงน้ำตัวเปล่าแล้วค่อยร่าย Accio ดึงถุงทองจากหลังมังกร", correct: false },
           { label: "🐉 บังคับมังกรที่หมดแรงบินต่อไปจนถึงหน้าโรงเรียนฮอกวอตส์", correct: false },
           { label: "🧹 ร่าย Accio เรียกไม้กวาดจากหอพักฮอกวอตส์มารับกลางอากาศ", correct: false },
+          { label: "🪶 เสกปีกนกติดหลังทุกคนแล้วบินหนีลงหมู่บ้านฮอกส์มี้ด", correct: false },
         ],
         passText: "ร่อนลงทะเลสาบอย่างปลอดภัยพร้อมหีบทองครบทุกใบ หนีรอดระดับตำนาน!",
         failText: "กระแทกผิวน้ำแรงจนเสียหลักและถูกมือปราบมารตามรอยมาเจอ!",
@@ -1112,7 +1370,7 @@ function buildGangStagePayload(lobby) {
     lobby.stageLogs.length > 0
       ? `📋 **ความคืบหน้าที่ผ่านมา:**\n${lobby.stageLogs.join("\n")}\n\n`
       : "";
-  const lootNote = lobby.lootBonus ? " • 💰 **โบนัสทอง +20%!**" : "";
+  const lootNote = lobby.lootBonus ? " • 💰 **โบนัสทอง +30%!**" : "";
 
   const embed = new EmbedBuilder()
     .setTitle(`🐉 ปฏิบัติการปล้นนิรภัยมังกร — ${stageDef.title}`)
@@ -1122,20 +1380,17 @@ function buildGangStagePayload(lobby) {
         `━━━━━━━━━━━━━━━━━━━━\n` +
         `## 🎯 คิวรับหน้าที่ด่านนี้: <@${actor.id}> ⏳ (${stageSec} วิ!)\n` +
         `━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚡ **สถานการณ์:** ${lobby.currentScenario.prompt}`
+        `⚡ **สถานการณ์:** ${lobby.currentScenario.prompt}\n\n` +
+        `${formatChoicesList(lobby.currentChoices)}`
     )
     .setColor(0xc0392b)
     .setFooter({
-      text: `ด่าน ${stageDef.stageNum}/${totalStages} • 5 ตัวเลือก • ผ่าน +${stageDef.passBonusPct}% / พลาด -${stageDef.failPenaltyPct}% • หมดเวลา ${stageSec} วิสุ่มเลือกให้`,
+      text: `ด่าน ${stageDef.stageNum}/${totalStages} • ${lobby.currentChoices.length} ตัวเลือก • ผ่าน +${stageDef.passBonusPct}% / พลาด -${stageDef.failPenaltyPct}% • หมดเวลา ${stageSec} วิสุ่มเลือกให้`,
     });
 
-  const rows = lobby.currentChoices.map((ch, idx) =>
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`heist:gang:act:${lobby.id}:${lobby.stageIndex}:${idx}`)
-        .setLabel(ch.label)
-        .setStyle(ButtonStyle.Primary)
-    )
+  const rows = buildLetterChoiceRows(
+    lobby.currentChoices,
+    (idx) => `heist:gang:act:${lobby.id}:${lobby.stageIndex}:${idx}`
   );
 
   return {
@@ -1149,7 +1404,9 @@ function prepareGangStage(lobby, stageIndex) {
   const stageDef = GANG_HEIST_STAGES[stageIndex];
   const { scenario, choices } = pickScenarioAndChoices(
     stageDef.scenarios,
-    `gang:${lobby.hostId}:s${stageIndex}`
+    `gang:${lobby.hostId}:s${stageIndex}`,
+    6,
+    "gang"
   );
   lobby.stageIndex = stageIndex;
   lobby.currentScenario = scenario;
@@ -1181,7 +1438,8 @@ async function finishGangHeist(lobby, interaction = null) {
   const targetPct = getGangCurrentChancePct(lobby);
   const gangRollPct = randInt(1, 100);
   const success = gangRollPct <= targetPct;
-  const lootMult = lobby.lootBonus ? 1.2 : 1.0;
+  const lootMult = lobby.lootBonus ? DRAGON_HEIST.lootBonusMult || 1.3 : 1.0;
+  const totalStages = GANG_HEIST_STAGES.length;
 
   for (const uid of memberIds) {
     const u = getCrimeUser(crimeStats, uid);
@@ -1202,11 +1460,17 @@ async function finishGangHeist(lobby, interaction = null) {
       const loot = Math.round(baseLoot * lootMult);
       const uEco = getEconomyUser(eco, uid);
       uEco.galleons += loot;
+      let gemTag = "";
+      if (Math.random() < (DRAGON_HEIST.gemChance || 0.4)) {
+        if (!uEco.gems || typeof uEco.gems !== "object") uEco.gems = {};
+        uEco.gems.ruby = (uEco.gems.ruby || 0) + 1;
+        gemTag = ` + ${GEMS.ruby.emoji} **${GEMS.ruby.name} ×1!**`;
+      }
       const uCrime = getCrimeUser(crimeStats, uid);
       uCrime.heistsWon += 1;
       uCrime.totalStolen += loot;
       lootLines.push(
-        `• <@${uid}> รับส่วนแบ่ง **+${fmt(loot)} G** *(รวม ${fmt(uEco.galleons)} G)*`
+        `• <@${uid}> รับส่วนแบ่ง **+${fmt(loot)} G**${gemTag} *(รวม ${fmt(uEco.galleons)} G)*`
       );
     }
     saveEconomy(eco);
@@ -1218,9 +1482,9 @@ async function finishGangHeist(lobby, interaction = null) {
         new EmbedBuilder()
           .setTitle("🐉💰 ปล้นห้องนิรภัยมังกรสำเร็จระดับตำนาน!!")
           .setDescription(
-            `📋 **สรุปปฏิบัติการ 3 ด่าน:**\n${stageSummary}\n\n` +
-              `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*${lobby.lootBonus ? " • 💰 **โบนัสทองด่าน 2 (+20%)!**" : ""}\n` +
-              `แก๊ง ${memberIds.length} คนขี่มังกรขาวแหกหลังคาธนาคารกริงกอตส์หนีออกมาได้พร้อมทองเต็มกระเป๋า!!\n\n` +
+            `📋 **สรุปปฏิบัติการ ${totalStages} ด่าน:**\n${stageSummary}\n\n` +
+              `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*${lobby.lootBonus ? " • 💰 **โบนัสทองด่าน 4 (+30%)!**" : ""}\n` +
+              `แก๊ง ${memberIds.length} คนขี่มังกรขาวแหกหลังคาธนาคารกริงกอตส์หนีออกมาได้พร้อมสมบัติมหาศาล!!\n\n` +
               `${lootLines.join("\n")}\n\n` +
               "⏱️ *คูลดาวน์ปล้นธนาคาร: **10 นาที***"
           )
@@ -1255,7 +1519,7 @@ async function finishGangHeist(lobby, interaction = null) {
         new EmbedBuilder()
           .setTitle("🐉⛓️ ปล้นนิรภัยมังกรล้มเหลว! โดนรวบเข้าอัซคาบันยกแก๊ง!!")
           .setDescription(
-            `📋 **สรุปปฏิบัติการ 3 ด่าน:**\n${stageSummary}\n\n` +
+            `📋 **สรุปปฏิบัติการ ${totalStages} ด่าน:**\n${stageSummary}\n\n` +
               `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${gangRollPct}%** *(ต้อง ≤ ${targetPct}% — ไม่ผ่าน!)*\n` +
               `มังกรพ่นไฟดักทางหนีจนมือปราบมารบุกจับได้ครบทั้ง ${memberIds.length} คน!\n\n` +
               `${fineLines.join("\n")}\n\n` +
@@ -1299,7 +1563,7 @@ async function resolveGangStagePick(lobby, choiceIdx, interaction = null, timedO
     lobby.bonusPct = (lobby.bonusPct || 0) + stageDef.passBonusPct;
     if (stageDef.lootBonus) lobby.lootBonus = true;
     lobby.stageLogs.push(
-      `✅ **ด่าน ${stageDef.stageNum}** (<@${actor.id}>${timeoutTag}): ${lobby.currentScenario.passText} *(+${stageDef.passBonusPct}%${stageDef.lootBonus ? ", ทอง +20%" : ""})*`
+      `✅ **ด่าน ${stageDef.stageNum}** (<@${actor.id}>${timeoutTag}): ${lobby.currentScenario.passText} *(+${stageDef.passBonusPct}%${stageDef.lootBonus ? ", ทอง +30%" : ""})*`
     );
   } else {
     lobby.bonusPct = (lobby.bonusPct || 0) - stageDef.failPenaltyPct;
@@ -1332,14 +1596,14 @@ function buildHeistPanelPayload() {
   const embed = new EmbedBuilder()
     .setTitle("🏦 แหล่งซ่องสุมแก๊งปล้นกริงกอตส์ | Gringotts Heist")
     .setDescription(
-      "อยากรวยทางลัดก็เลือกแผนปล้นด้านล่างได้เลย! *(ถ้าพลาดโดนมือปราบมารรวบส่งเข้า **⛓️ คุกอัซคาบัน** ทันที!)*\n\n" +
-        "• ⚡ **ฉกหน้าเคาน์เตอร์ (ด่วน • ไม่ต้องเล่นมินิเกม!)** — โอกาส **70%** • ได้ `100–220 G` *(พลาดปรับ `100 G` + คุก `1 ชม.` • ประกัน `500 G`)*\n" +
-        "• 🔦 **ตู้นิรภัยชั้นตื้น (เดี่ยว • มินิเกม 1 ด่าน)** — โอกาส **35–75%** • ได้ `300–600 G` *(พลาดปรับ `200 G` + คุก `1 ชม.` • ประกัน `1,000 G`)*\n" +
-        "• 💣 **เจาะเซฟก็อบลิน (เดี่ยว • มินิเกม 2 ด่าน)** — โอกาส **15–75%** • ได้ `800–1,500 G` *(+โบนัสทอง 15%! / พลาดปรับ `400 G` + คุก `1 ชม. 30 นาที` • ประกัน `2,000 G`)*\n" +
-        "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน • โหมดยาก 4 ด่าน × 5 ตัวเลือก!)** — โอกาสสูงสุด **66–80%** *(ด่านละ 12 วิ • ปริศนาแฮร์รี่ พอตเตอร์!)* • รับคนละ `1,200–2,500 G` *(+โบนัสทอง 20%! / พลาดปรับ `500 G` + คุกยกแก๊ง `2 ชม.` • ประกันคนละ `5,000 G`)*\n" +
-        `• 🥷 **ล้วงกระเป๋าเพื่อน (มินิเกม 1 ด่าน)** — โอกาส **25–65%** • ฉก \`10–20%\` (สูงสุด \`600 G\`) **+ โอกาส ${Math.round(ROB_WIPEOUT_CHANCE * 100)}% 💥 กวาดเงินติดตัวหมดเกลี้ยง 100%!** *(พลาดจ่ายเหยื่อ \`250 G\` + คุก \`1 ชม.\`)*\n\n` +
-        "🔐 *คำเตือน: เงินสดที่ไม่ได้ฝากมีโอกาสโดนล้วงหายหมด! ฝากเก็บไว้ใน **#ธนาคารกริงกอตส์** ปลอดภัย 100% ไม่หายแน่นอน*\n" +
-        "⏱️ *คูลดาวน์ปล้นธนาคาร **10 นาที** • คูลดาวน์ล้วงกระเป๋าเพื่อน **15 นาที** (มีโล่กันโดนปล้นซ้ำ 30 นาที)*"
+      "อยากรวยทางลัดก็เลือกแผนปล้นด้านล่างได้เลย! *(โหมดยากพิเศษ หลายด่าน • ตัวเลือกเยอะ • รางวัลโคตรคุ้ม!)*\n\n" +
+        "• ⚡ **ฉกหน้าเคาน์เตอร์ (ด่วน • วัดดวงทันที)** — โอกาส **55%** • ได้ `350–750 G` *(พลาดปรับ `150 G` + คุก `1 ชม.` • ประกัน `500 G`)*\n" +
+        "• 🔦 **ตู้นิรภัยชั้นตื้น (เดี่ยว • 3 ด่าน × 5 ตัวเลือก)** — โอกาสสูงสุด **70%** • ได้ `1,200–2,400 G` *(พลาดปรับ `350 G` + คุก `1 ชม.` • ประกัน `1,000 G`)*\n" +
+        "• 💣 **เจาะเซฟก็อบลิน (เดี่ยว • 4 ด่าน × 5 ตัวเลือก)** — โอกาสสูงสุด **71%** • ได้ `3,000–5,500 G` *(+โบนัสทอง **25%** + ลุ้น 🟣/🔴 อัญมณี! / พลาดปรับ `700 G` + คุก `1 ชม. 30 นาที` • ประกัน `2,000 G`)*\n" +
+        "• 🐉 **นิรภัยมังกร (แก๊ง 2–4 คน • โคตรยาก 6 ด่าน × 6 ตัวเลือก!)** — โอกาสสูงสุด **66–78%** *(ด่านละ 10 วิ!)* • รับคนละ `5,000–10,000 G` *(+โบนัส **30%** สูงสุด `13,000 G/คน` + ลุ้น 🔴 ทับทิม 40%! / พลาดปรับ `1,000 G` + คุก `2 ชม.` • ประกัน `5,000 G`)*\n" +
+        `• 🥷 **ล้วงกระเป๋าเพื่อน (2 ด่าน × 5 ตัวเลือก)** — โอกาสสูงสุด **60%** • ฉก \`15–25%\` (สูงสุด \`2,000 G\`) **+ โอกาส ${Math.round(ROB_WIPEOUT_CHANCE * 100)}% 💥 กวาดหมดตัว 100%!** *(พลาดจ่ายเหยื่อ \`350 G\` + คุก \`1 ชม.\`)*\n\n` +
+        "🔐 *คำเตือน: เงินสดที่ไม่ได้ฝากมีโอกาสโดนล้วงหายหมด! ฝากเก็บไว้ใน **#ธนาคารกริงกอตส์** ปลอดภัย 100%*\n" +
+        "⏱️ *คูลดาวน์ปล้นธนาคาร **10 นาที** • คูลดาวน์ล้วงกระเป๋าเพื่อน **15 นาที** (โล่กันซ้ำ 30 นาที)*"
     )
     .setColor(0xc0392b);
 
@@ -1350,27 +1614,27 @@ function buildHeistPanelPayload() {
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("heist:solo:quick")
-      .setLabel("ฉกด่วน (ไม่ต้องเล่นเกม)")
+      .setLabel("ฉกด่วน (วัดดวง)")
       .setEmoji("⚡")
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId("heist:solo:shallow")
-      .setLabel("นิรภัยตื้น (1 ด่าน)")
+      .setLabel("นิรภัยตื้น (3 ด่าน)")
       .setEmoji("🔦")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("heist:solo:goblin")
-      .setLabel("เซฟก็อบลิน (2 ด่าน)")
+      .setLabel("เซฟก็อบลิน (4 ด่าน)")
       .setEmoji("💣")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId("heist:gang:create")
-      .setLabel("นิรภัยมังกร (แก๊ง)")
+      .setLabel("นิรภัยมังกร (6 ด่าน)")
       .setEmoji("🐉")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId("heist:rob:menu")
-      .setLabel("ล้วงกระเป๋า (1 ด่าน)")
+      .setLabel("ล้วงกระเป๋า (2 ด่าน)")
       .setEmoji("🥷")
       .setStyle(ButtonStyle.Secondary)
   );
@@ -1404,20 +1668,21 @@ function buildHeistPanelPayload() {
 function buildGangLobbyPayload(lobby) {
   const count = lobby.members.length;
   const chancePct = Math.round(
-    (DRAGON_HEIST.chanceBySize[Math.max(2, count)] || 0.18) * 100
+    (DRAGON_HEIST.chanceBySize[Math.max(2, count)] || 0.12) * 100
   );
-  const maxChance = Math.min(80, chancePct + GANG_HEIST_STAGES.length * 12);
+  const perStageBonus = GANG_HEIST_STAGES[0]?.passBonusPct || 9;
+  const maxChance = Math.min(80, chancePct + GANG_HEIST_STAGES.length * perStageBonus);
   const stageSec = Math.round(GANG_STAGE_TIMEOUT_MS / 1000);
   const memberLines = lobby.members.map(
     (m, i) => `${i + 1}. <@${m.id}>${m.id === lobby.hostId ? " *(หัวหน้าแก๊ง)*" : ""}`
   );
 
   const embed = new EmbedBuilder()
-    .setTitle(`🐉 รวมพลแก๊งปล้นห้องนิรภัยมังกร (${count}/${GANG_MAX_MEMBERS} คน • โหมดยาก!)`)
+    .setTitle(`🐉 รวมพลแก๊งปล้นห้องนิรภัยมังกร (${count}/${GANG_MAX_MEMBERS} คน • โหมดโคตรยาก!)`)
     .setDescription(
-      `💰 **เป้าหมาย:** กวาดทองคนละ **${fmt(DRAGON_HEIST.minLootPerPerson)}–${fmt(DRAGON_HEIST.maxLootPerPerson)} G** *(+โบนัสทอง **20%** ถ้าผ่านด่าน 3!)*\n` +
-        `🎮 **มินิเกมแฮร์รี่ พอตเตอร์ 4 ด่าน × 5 ตัวเลือก:** สลับคิวรับหน้าที่ทีละคน *(ด่านละ **${stageSec} วิ**)* — ผ่าน **+12%** / พลาด **-15%**\n` +
-        `🎯 **โอกาสเริ่มต้นตอนนี้:** **${count >= 2 ? `${chancePct}%` : "รอสมาชิกอย่างน้อย 2 คน"}** *(ผ่านครบ 4 ด่านพุ่งเป็น **${maxChance}%**!)*\n` +
+      `💰 **เป้าหมาย:** กวาดทองคนละ **${fmt(DRAGON_HEIST.minLootPerPerson)}–${fmt(DRAGON_HEIST.maxLootPerPerson)} G** *(+โบนัสทอง **30%** ถ้าผ่านด่าน 4 + ลุ้น 🔴 ทับทิม 40%!)*\n` +
+        `🎮 **มินิเกมแฮร์รี่ พอตเตอร์ ${GANG_HEIST_STAGES.length} ด่าน × 6 ตัวเลือก:** สลับคิวรับหน้าที่ทีละคน *(ด่านละ **${stageSec} วิ**)* — ผ่าน **+${perStageBonus}%** / พลาด **-15%**\n` +
+        `🎯 **โอกาสเริ่มต้นตอนนี้:** **${count >= 2 ? `${chancePct}%` : "รอสมาชิกอย่างน้อย 2 คน"}** *(ผ่านครบ ${GANG_HEIST_STAGES.length} ด่านพุ่งเป็น **${maxChance}%**!)*\n` +
         `⛓️ **ถ้าพลาด:** เสียค่าปรับคนละ **${fmt(DRAGON_HEIST.finePerPerson)} G** + เข้าคุกอัซคาบันยกแก๊ง **${formatMinutesLabel(DRAGON_HEIST.jailMinutes)}**!\n\n` +
         `🎭 **สมาชิกในแก๊ง:**\n${memberLines.join("\n")}\n\n` +
         "⏱️ *Lobby หมดอายุใน 2 นาที*"
@@ -1581,14 +1846,19 @@ async function handleHeistInteraction(interaction) {
       return true;
     }
 
-    // เริ่มมินิเกมล้วงกระเป๋าเพื่อน 1 ด่าน!
+    // เริ่มมินิเกมล้วงกระเป๋าเพื่อน 2 ด่าน × 5 ตัวเลือก!
     const { scenario, choices: shuffled } = pickScenarioAndChoices(
       ROB_MINIGAME_SCENARIOS,
-      `rob:${userId}`
+      `rob:${userId}:s0`,
+      5,
+      "rob"
     );
     const session = {
       kind: "rob",
       targetId: targetUser.id,
+      stageIndex: 0,
+      bonusPct: 0,
+      logs: [],
       scenario,
       choices: shuffled,
       createdAt: Date.now(),
@@ -1631,13 +1901,16 @@ async function handleHeistInteraction(interaction) {
     return true;
   }
 
-  // ===== ตัดสินผลมินิเกมล้วงกระเป๋าเพื่อน =====
+  // ===== ตัดสินผลมินิเกมล้วงกระเป๋าเพื่อน (2 ด่าน × 5 ตัวเลือก) =====
   if (action === "robact") {
-    const pickIdx = parseInt(parts[2], 10);
+    const hasStagePart = parts.length >= 4;
+    const expectedStage = hasStagePart ? parseInt(parts[2], 10) : 0;
+    const pickIdx = parseInt(hasStagePart ? parts[3] : parts[2], 10);
     const session = soloHeistSessions.get(userId);
     if (
       !session ||
       session.kind !== "rob" ||
+      (session.stageIndex || 0) !== expectedStage ||
       Date.now() - session.createdAt > SOLO_SESSION_TTL_MS
     ) {
       soloHeistSessions.delete(userId);
@@ -1648,10 +1921,38 @@ async function handleHeistInteraction(interaction) {
       });
       return true;
     }
-    soloHeistSessions.delete(userId);
 
-    const targetId = session.targetId;
     const picked = session.choices[pickIdx] || session.choices[0];
+    if (picked.correct) {
+      session.bonusPct = (session.bonusPct || 0) + ROB_PASS_BONUS_PCT;
+      session.logs.push(
+        `✅ **ด่าน ${(session.stageIndex || 0) + 1}:** ${session.scenario.passText} *(+${ROB_PASS_BONUS_PCT}%)*`
+      );
+    } else {
+      session.bonusPct = (session.bonusPct || 0) - ROB_FAIL_PENALTY_PCT;
+      session.logs.push(
+        `❌ **ด่าน ${(session.stageIndex || 0) + 1}:** ${session.scenario.failText} *(-${ROB_FAIL_PENALTY_PCT}%)*`
+      );
+    }
+
+    // ถ้ายังมีด่านต่อไป -> ไปด่านที่ 2!
+    if ((session.stageIndex || 0) + 1 < ROB_TOTAL_STAGES) {
+      session.stageIndex = (session.stageIndex || 0) + 1;
+      const { scenario: nextSc, choices: nextCh } = pickScenarioAndChoices(
+        ROB_MINIGAME_SCENARIOS,
+        `rob:${userId}:s${session.stageIndex}`,
+        5,
+        "rob"
+      );
+      session.scenario = nextSc;
+      session.choices = nextCh;
+      session.createdAt = Date.now();
+      await interaction.update(buildRobMinigamePayload(session));
+      return true;
+    }
+
+    soloHeistSessions.delete(userId);
+    const targetId = session.targetId;
 
     const crimeStats = loadCrimeStats();
     const thief = getCrimeUser(crimeStats, userId);
@@ -1686,10 +1987,11 @@ async function handleHeistInteraction(interaction) {
       return true;
     }
 
-    const targetPct = picked.correct ? 65 : 25;
-    const stageLine = picked.correct
-      ? `✅ **มินิเกมผ่าน (+25%):** ${session.scenario.passText}`
-      : `❌ **มินิเกมพลาด (-15%):** ${session.scenario.failText}`;
+    const targetPct = Math.max(
+      10,
+      Math.min(75, ROB_BASE_CHANCE_PCT + (session.bonusPct || 0))
+    );
+    const stageLine = session.logs.join("\n");
 
     thief.lastRob = now;
     thief.robsTotal += 1;
@@ -1703,10 +2005,10 @@ async function handleHeistInteraction(interaction) {
         // 💥 กวาดเงินติดตัวทั้งหมด 100%! (เงินที่ฝากไว้ใน bankBalance ปลอดภัย 100% ไม่ถูกแตะ!)
         actualStolen = victimEco.galleons;
       } else {
-        const pct = randInt(10, 20) / 100;
+        const pct = randInt(15, 25) / 100;
         const stolen = Math.max(
-          80,
-          Math.min(600, Math.floor(victimEco.galleons * pct))
+          150,
+          Math.min(2000, Math.floor(victimEco.galleons * pct))
         );
         actualStolen = Math.min(victimEco.galleons, stolen);
       }
@@ -1771,7 +2073,7 @@ async function handleHeistInteraction(interaction) {
       }
       if (onHeistPublicEvent) onHeistPublicEvent(interaction.channelId);
     } else {
-      const compPay = 250;
+      const compPay = 350;
       const thiefEco = getEconomyUser(eco, userId);
       const paid = Math.min(thiefEco.galleons, compPay);
       thiefEco.galleons -= paid;
@@ -1789,7 +2091,7 @@ async function handleHeistInteraction(interaction) {
                 `🎲 **ผลสุ่ม:** ทอยได้ **${robRollPct}%** *(ต้อง ≤ ${targetPct}% — ไม่ผ่าน!)*\n\n` +
                 `<@${targetId}> รู้ตัวทันและร่ายคาถาจับมัดส่งมือปราบมาร!\n` +
                 `💸 โดนยึดค่าทำขวัญให้เหยื่อ: **-${fmt(paid)} G** *(คงเหลือ **${fmt(thiefEco.galleons)} G**)*\n` +
-                `⛓️ ถูกส่งเข้า **คุกอัซคาบัน 1 ชั่วโมง** *(ค่าประกันตัว **350 G**)*`
+                `⛓️ ถูกส่งเข้า **คุกอัซคาบัน 1 ชั่วโมง** *(ค่าประกันตัว **500 G**)*`
             )
             .setColor(0xe74c3c),
         ],
@@ -1798,7 +2100,7 @@ async function handleHeistInteraction(interaction) {
 
       await sendToJail(interaction.client, userId, {
         minutes: 60,
-        bailCost: 350,
+        bailCost: 500,
         reason: `พยายามล้วงกระเป๋าเพื่อนแล้วโดนจับได้คาหนังคาเขา`,
         guildId: interaction.guildId || null,
       });
@@ -1840,8 +2142,11 @@ async function handleHeistInteraction(interaction) {
     if (picked.correct) {
       session.bonusPct += heist.passBonusPct;
       if (stageDef.lootBonus) session.lootBonus = true;
+      const bonusNote = stageDef.lootBonus
+        ? `, ${heist.lootBonusLabel || "ทอง +25%"}`
+        : "";
       session.logs.push(
-        `✅ **ด่าน ${session.stageIndex + 1}:** ${session.scenario.passText} *(+${heist.passBonusPct}%${stageDef.lootBonus ? ", ทอง +15%" : ""})*`
+        `✅ **ด่าน ${session.stageIndex + 1}:** ${session.scenario.passText} *(+${heist.passBonusPct}%${bonusNote})*`
       );
     } else {
       session.bonusPct -= heist.failPenaltyPct;
@@ -1857,7 +2162,9 @@ async function handleHeistInteraction(interaction) {
       const { scenario: nextScenario, choices: nextChoices } =
         pickScenarioAndChoices(
           nextStage.scenarios,
-          `solo:${userId}:${session.modeKey}:s${session.stageIndex}`
+          `solo:${userId}:${session.modeKey}:s${session.stageIndex}`,
+          5,
+          "solo"
         );
       session.scenario = nextScenario;
       session.choices = nextChoices;
@@ -1881,8 +2188,8 @@ async function handleHeistInteraction(interaction) {
     }
 
     const targetPct = Math.max(
-      15,
-      Math.min(95, heist.baseChancePct + session.bonusPct)
+      10,
+      Math.min(85, heist.baseChancePct + session.bonusPct)
     );
     const rollPct = randInt(1, 100);
     const success = rollPct <= targetPct;
@@ -1892,10 +2199,18 @@ async function handleHeistInteraction(interaction) {
 
     if (success) {
       const baseLoot = randInt(heist.minLoot, heist.maxLoot);
-      const loot = Math.round(baseLoot * (session.lootBonus ? 1.15 : 1.0));
+      const mult = session.lootBonus ? heist.lootBonusMult || 1.25 : 1.0;
+      const loot = Math.round(baseLoot * mult);
       const eco = loadEconomy();
       const userEco = getEconomyUser(eco, userId);
       userEco.galleons += loot;
+      let gemBonusText = "";
+      if (heist.gemChance && Math.random() < heist.gemChance) {
+        const gKey = Math.random() < 0.35 ? "ruby" : "amethyst";
+        if (!userEco.gems || typeof userEco.gems !== "object") userEco.gems = {};
+        userEco.gems[gKey] = (userEco.gems[gKey] || 0) + 1;
+        gemBonusText = `\n💎 **ของแถมจากตู้นิรภัย:** ${GEMS[gKey].emoji} **${GEMS[gKey].name} ×1!!**`;
+      }
       saveEconomy(eco);
 
       u.heistsWon += 1;
@@ -1908,9 +2223,9 @@ async function handleHeistInteraction(interaction) {
           new EmbedBuilder()
             .setTitle(`💰 ปล้นสำเร็จ!! ${heist.title}`)
             .setDescription(
-              `📋 **สรุปมินิเกม:**\n${session.logs.join("\n")}\n\n` +
-                `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${rollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*${session.lootBonus ? " • 💰 **โบนัสทอง +15%!**" : ""}\n\n` +
-                `💰 กวาดเหรียญมาได้: **+${fmt(loot)} G** *(ยอดรวม **${fmt(userEco.galleons)} G**)*\n` +
+              `📋 **สรุปมินิเกม (${heist.stages.length} ด่าน):**\n${session.logs.join("\n")}\n\n` +
+                `🎲 **ผลสุ่มตัดสิน:** ทอยได้ **${rollPct}%** *(ต้อง ≤ ${targetPct}% — ผ่าน!)*${session.lootBonus ? ` • 💰 **โบนัส ${heist.lootBonusLabel || "+25% ทอง"}!**` : ""}\n\n` +
+                `💰 กวาดเหรียญมาได้: **+${fmt(loot)} G** *(ยอดรวม **${fmt(userEco.galleons)} G**)*${gemBonusText}\n` +
                 `⏱️ คูลดาวน์ปล้นธนาคาร: **10 นาที**`
             )
             .setColor(0x2ecc71),
@@ -1980,10 +2295,10 @@ async function handleHeistInteraction(interaction) {
         new EmbedBuilder()
           .setTitle("🥷 ล้วงกระเป๋าเพื่อน — เลือกเป้าหมาย")
           .setDescription(
-            "เลือกเพื่อนที่ต้องการแอบล้วงกระเป๋าด้านล่าง *(จากนั้นเข้าสู่มินิเกม 1 ด่าน!)*:\n" +
-              `• เลือกถูกในมินิเกม: โอกาส **65%** | เลือกผิด: โอกาส **25%**\n` +
-              `• สำเร็จ: ฉกเงินติดตัว **10–20%** *(สูงสุด **600 G**)* **+ โอกาส ${Math.round(ROB_WIPEOUT_CHANCE * 100)}% 💥 กวาดเงินติดตัวเหยื่อหายหมด 100%!**\n` +
-              `• พลาด: เสียค่าทำขวัญให้เหยื่อ **250 G** + เข้าคุกอัซคาบัน **1 ชั่วโมง**\n` +
+            "เลือกเพื่อนที่ต้องการแอบล้วงกระเป๋าด้านล่าง *(จากนั้นเข้าสู่มินิเกม 2 ด่าน × 5 ตัวเลือก!)*:\n" +
+              `• โอกาสเริ่มต้น **20%** • ตอบถูก **+20%** / ตอบผิด **-15%** *(สูงสุด **60%**)*\n` +
+              `• สำเร็จ: ฉกเงินติดตัว **15–25%** *(สูงสุด **2,000 G**)* **+ โอกาส ${Math.round(ROB_WIPEOUT_CHANCE * 100)}% 💥 กวาดเงินติดตัวเหยื่อหายหมด 100%!**\n` +
+              `• พลาด: เสียค่าทำขวัญให้เหยื่อ **350 G** + เข้าคุกอัซคาบัน **1 ชั่วโมง** *(ประกัน 500 G)*\n` +
               `• 🔐 เงินที่เป้าหมายฝากไว้ในธนาคารปลอดภัย **100%** (ปล้นได้เฉพาะเงินติดตัวตั้งแต่ **${fmt(ROB_MIN_TARGET_GOLD)} G** ขึ้นไป)`
           )
           .setColor(0xe67e22),
@@ -2017,12 +2332,14 @@ async function handleHeistInteraction(interaction) {
       return true;
     }
 
-    // ถ้ามีมินิเกม (shallow 1 ด่าน / goblin 2 ด่าน) -> เด้งมินิเกมด่านแรกเลย!
+    // ถ้ามีมินิเกม (shallow 3 ด่าน / goblin 4 ด่าน) -> เด้งมินิเกมด่านแรกเลย!
     if (!heist.noMinigame) {
       const firstStage = heist.stages[0];
       const { scenario, choices } = pickScenarioAndChoices(
         firstStage.scenarios,
-        `solo:${userId}:${modeKey}:s0`
+        `solo:${userId}:${modeKey}:s0`,
+        5,
+        "solo"
       );
       const session = {
         kind: "solo",
