@@ -6,6 +6,7 @@ const {
   MessageFlags,
 } = require("discord.js");
 const { SHOP_ITEMS } = require("./shop");
+const { SKILLS } = require("./skills");
 const { sendToHospital, getHospitalChannelId } = require("./hospital");
 const { addMoney, removeMoney } = require("./bank");
 const {
@@ -36,6 +37,7 @@ const {
   applyDotOnTurnStart,
   pickAutoSpell,
   executeSpellEffect,
+  executeSignatureSpellInPvp,
 } = require("./pvp");
 
 const LOBBY_TIMEOUT_MS = 120_000; // รอรวมทีม 2 นาที
@@ -182,6 +184,8 @@ function createTeamEntity(teamKey, rawMembers, mode) {
       wandName: profile.wandName,
       wandDmg: profile.wandDmg,
       wandCrit: profile.wandCrit,
+      sigSkill: profile.sigSkill,
+      sigUsed: false,
       maxStamina: profile.maxStamina,
     };
   });
@@ -489,6 +493,23 @@ function buildTeamBattleComponents(match, matchId) {
   );
 
   const rows = [handRow];
+
+  // แถวสกิลประจำตัว PvP ของคนถึงตา (Signature Skill — คนละ 1 ครั้ง/แมตช์)
+  const sig = activeMember.sigSkill ? SKILLS[activeMember.sigSkill] : null;
+  if (sig && !activeMember.sigUsed) {
+    const costLabel =
+      sig.pvpCost < 0 ? `+${Math.abs(sig.pvpCost)}` : `-${sig.pvpCost}`;
+    rows.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`team:sig:${matchId}`)
+          .setLabel(`⭐ สกิลประจำตัว: ${sig.name} (${costLabel}) [1]`)
+          .setEmoji(sig.emoji)
+          .setStyle(ButtonStyle.Primary)
+          .setDisabled(sig.pvpCost > 0 && activeTeam.stamina < sig.pvpCost)
+      )
+    );
+  }
 
   // แถว 2: น้ำยาจากกระเป๋าของคนถึงตา (เติมให้หลอดรวมของทีม ไม่เสียเทิร์น)
   const potionButtons = [];
@@ -1085,6 +1106,91 @@ async function handleTeamInteraction(interaction) {
 
       await interaction.update({
         embeds: [buildTeamBattleEmbed(match, log)],
+        components: buildTeamBattleComponents(match, id),
+      });
+      resetTeamTurnTimeout(id, interaction.message);
+    } finally {
+      if (activeTeamBattles.has(id)) match.busy = false;
+    }
+    return true;
+  }
+
+  // ใช้สกิลประจำตัว PvP ของสมาชิกที่ถึงตา (คนละ 1 ครั้ง/แมตช์)
+  if (type === "sig") {
+    const sig = activeMember.sigSkill ? SKILLS[activeMember.sigSkill] : null;
+    if (!sig || activeMember.sigUsed) {
+      return interaction.reply({
+        content: "❌ มึงใช้สกิลประจำตัวในแมตช์นี้ไปแล้วเพื่อน!",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    if (sig.pvpCost > 0 && attackerTeam.stamina < sig.pvpCost) {
+      return interaction.reply({
+        content: `แรงทีมไม่พอใช้ **${sig.name}** (ต้องใช้ ${sig.pvpCost} แรง)`,
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    if (match.turnTimer) clearTimeout(match.turnTimer);
+    match.turnToken += 1;
+    match.busy = true;
+    match.message = interaction.message;
+
+    try {
+      attackerTeam.missedTurns = 0;
+      activeMember.sigUsed = true;
+      const logs = [];
+      executeSignatureSpellInPvp(
+        activeMember.sigSkill,
+        attackerTeam,
+        defenderTeam,
+        logs
+      );
+
+      if (defenderTeam.hp <= 0) {
+        await finishTeamMatch(
+          (payload) => interaction.update(payload),
+          id,
+          attackerTeam.key,
+          logs.join("\n")
+        );
+        return true;
+      }
+
+      if (defenderTeam.burn > 0) {
+        defenderTeam.hp = Math.max(0, defenderTeam.hp - 7);
+        defenderTeam.burn -= 1;
+        logs.push(`🔥 ${defenderTeam.name} โดนไฟไหม้ **-7 เลือด**`);
+      }
+      if (defenderTeam.bleed > 0) {
+        defenderTeam.hp = Math.max(0, defenderTeam.hp - 10);
+        defenderTeam.bleed -= 1;
+        logs.push(`🩸 ${defenderTeam.name} เสียเลือดต่อเนื่อง **-10 เลือด**`);
+      }
+      if (defenderTeam.hp <= 0) {
+        await finishTeamMatch(
+          (payload) => interaction.update(payload),
+          id,
+          attackerTeam.key,
+          logs.join("\n")
+        );
+        return true;
+      }
+
+      let nextTeamKey = defenderTeam.key;
+      if (defenderTeam.stun > 0) {
+        defenderTeam.stun -= 1;
+        logs.push(`🧊 ${defenderTeam.name} โดนแช่แข็ง! ข้ามเทิร์นทันที!`);
+        nextTeamKey = attackerTeam.key;
+      }
+      match.turnTeam = nextTeamKey;
+      match.turnCount += 1;
+      const nextTeam = nextTeamKey === "A" ? match.teamA : match.teamB;
+      match.activeMember = pickNextMember(nextTeam);
+      drawRandomSpells(nextTeam, 3);
+
+      await interaction.update({
+        embeds: [buildTeamBattleEmbed(match, logs.join("\n"))],
         components: buildTeamBattleComponents(match, id),
       });
       resetTeamTurnTimeout(id, interaction.message);

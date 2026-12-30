@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node bot.js",
     "dev": "node --watch bot.js",
-    "check": "node --check bot.js && node --check pvp.js && node --check teamPvp.js && node --check shop.js && node --check bank.js && node --check vault.js && node --check work.js && node --check casino.js && node --check mining.js && node --check jail.js && node --check heist.js && node --check stamina.js && node --check hospital.js && node --check dungeon.js && node --check storage.js"
+    "check": "node --check bot.js && node --check pvp.js && node --check teamPvp.js && node --check shop.js && node --check bank.js && node --check vault.js && node --check work.js && node --check casino.js && node --check mining.js && node --check jail.js && node --check heist.js && node --check stamina.js && node --check hospital.js && node --check skills.js && node --check dungeon.js && node --check storage.js"
   },
   "keywords": [
     "discord",

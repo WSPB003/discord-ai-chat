@@ -340,6 +340,9 @@ function getRpgUser(stats, userId) {
       visitedBy: {},
       hpBuff: 0,
       lastFreeNap: 0,
+      learnedSkills: ["slash", "heavy", "shield", "heal"],
+      dungeonLoadout: ["slash", "heavy", "shield", "heal"],
+      pvpSignature: "slash",
     };
   }
   const u = stats[userId];
@@ -355,6 +358,15 @@ function getRpgUser(stats, userId) {
   if (!u.visitedBy || typeof u.visitedBy !== "object") u.visitedBy = {};
   if (typeof u.hpBuff !== "number") u.hpBuff = 0;
   if (typeof u.lastFreeNap !== "number") u.lastFreeNap = 0;
+  if (!Array.isArray(u.learnedSkills) || u.learnedSkills.length === 0) {
+    u.learnedSkills = ["slash", "heavy", "shield", "heal"];
+  }
+  if (!Array.isArray(u.dungeonLoadout) || u.dungeonLoadout.length === 0) {
+    u.dungeonLoadout = ["slash", "heavy", "shield", "heal"];
+  }
+  if (typeof u.pvpSignature !== "string" || !u.pvpSignature) {
+    u.pvpSignature = "slash";
+  }
   return u;
 }
 

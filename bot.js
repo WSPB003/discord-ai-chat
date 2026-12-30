@@ -115,6 +115,12 @@ const {
   cleanupDungeonOnShutdown,
 } = require("./dungeon");
 const {
+  isSkillCommand,
+  buildSkillPanelPayload,
+  handleSkillCommand,
+  handleSkillInteraction,
+} = require("./skills");
+const {
   DATA_DIR,
   START_GALLEONS,
   loadPanels,
@@ -812,6 +818,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
   const hospitalChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
   const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
+  const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
   await syncPanelMessage(
     readyClient,
     process.env.PVP_CHANNEL_ID?.trim(),
@@ -904,6 +911,14 @@ client.once(Events.ClientReady, async (readyClient) => {
       buildDungeonPanelPayload()
     );
   }
+  if (skillChannelId) {
+    await syncPanelMessage(
+      readyClient,
+      skillChannelId,
+      "skill",
+      buildSkillPanelPayload()
+    );
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -922,6 +937,7 @@ client.on(Events.MessageCreate, async (message) => {
   const jailChannelId = process.env.JAIL_CHANNEL_ID?.trim();
   const hospitalChannelId = process.env.HOSPITAL_CHANNEL_ID?.trim();
   const dungeonChannelId = process.env.DUNGEON_CHANNEL_ID?.trim();
+  const skillChannelId = process.env.SKILL_CHANNEL_ID?.trim();
 
   // ===== คำสั่งแอดมินรีเซ็ตเงิน/ของ/ข้อมูลทั้งหมดก่อนเปิดเซิร์ฟจริง (!resetall / !reseteco / !resetuser) =====
   const firstWord = trimmedLower.split(/\s+/)[0];
@@ -1140,6 +1156,16 @@ client.on(Events.MessageCreate, async (message) => {
       );
       return;
     }
+    if (skillChannelId && message.channelId === skillChannelId) {
+      await syncPanelMessage(
+        client,
+        skillChannelId,
+        "skill",
+        buildSkillPanelPayload(),
+        { forceRepost: true }
+      );
+      return;
+    }
   }
 
   // ล็อกคำสั่งมินิเกมทั้งหมดหากผู้ใช้กำลังติดคุกอัซคาบัน
@@ -1292,8 +1318,41 @@ client.on(Events.MessageCreate, async (message) => {
         () => buildDungeonPanelPayload(),
         1800
       );
+    } else if (skillChannelId && message.channelId === skillChannelId) {
+      scheduleStickyPanel(
+        "skill",
+        skillChannelId,
+        () => buildSkillPanelPayload(),
+        1800
+      );
     }
   };
+
+  // จัดการห้องสมุด & ศูนย์เรียนสกิล (!skill / !สกิล / !คาถา / !ห้องสมุด) แยกห้องตาม SKILL_CHANNEL_ID
+  if (isSkillCommand(message.content)) {
+    if (skillChannelId && message.channelId !== skillChannelId) {
+      const targetChannelId = process.env.TARGET_CHANNEL_ID?.trim();
+      if (
+        !targetChannelId ||
+        message.channelId === targetChannelId ||
+        message.channelId === pvpChannelId ||
+        message.channelId === dungeonChannelId ||
+        message.channelId === shopChannelId
+      ) {
+        await message.reply({
+          content: `จะเรียนคาถาหรือจัดสมุดสกิลไปห้อง <#${skillChannelId}> นู่นเพื่อน`,
+          allowedMentions: SAFE_ALLOWED_MENTIONS,
+        });
+      }
+      return;
+    }
+
+    await handleSkillCommand(message).catch((err) => {
+      console.error("[Skill Command Error]", err);
+    });
+    maybeStickyShopOrBank();
+    return;
+  }
 
   // จัดการระบบห้องพยาบาล (!hospital / !ห้องพยาบาล และคำสั่งแอดมิน !heal / !รักษา ใช้ได้ทุกห้อง)
   if (isHospitalCommand(message.content)) {
@@ -1628,7 +1687,8 @@ client.on(Events.MessageCreate, async (message) => {
     (heistChannelId && message.channelId === heistChannelId) ||
     (jailChannelId && message.channelId === jailChannelId) ||
     (hospitalChannelId && message.channelId === hospitalChannelId) ||
-    (dungeonChannelId && message.channelId === dungeonChannelId)
+    (dungeonChannelId && message.channelId === dungeonChannelId) ||
+    (skillChannelId && message.channelId === skillChannelId)
   ) {
     maybeStickyShopOrBank();
   } else if (pvpChannelId && message.channelId === pvpChannelId) {
@@ -1840,6 +1900,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (handledHospital) return;
     const handledDungeon = await handleDungeonInteraction(interaction);
     if (handledDungeon) return;
+    const handledSkill = await handleSkillInteraction(interaction);
+    if (handledSkill) return;
     const handledStamina = await handleStaminaInteraction(interaction);
     if (handledStamina) return;
     const handledHeist = await handleHeistInteraction(interaction);
