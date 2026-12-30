@@ -153,7 +153,8 @@ const PICKAXES = {
 
 const PICKAXE_ORDER = ["wood", "iron", "silver", "goblin"];
 
-// ===== ตารางตีบวกอัปเกรดไม้กายสิทธิ์ (+1 ถึง +5) =====
+// ===== ตารางตีบวกอัปเกรดไม้กายสิทธิ์ (+1 ถึง +10) =====
+// failWeights: สัดส่วนเมื่อตีบวกพลาด -> stay (อยู่ที่เดิม) / drop (ลดลง 1 ขั้น) / reset (ไม้แตกกลับ +0 — ไม้ไม่หายจากคลัง!)
 const WAND_UPGRADE_LEVELS = {
   1: {
     level: 1,
@@ -162,6 +163,7 @@ const WAND_UPGRADE_LEVELS = {
     goldCost: 100,
     gems: { quartz: 3 },
     chance: 1.0,
+    failWeights: { stay: 100, drop: 0, reset: 0 },
   },
   2: {
     level: 2,
@@ -170,6 +172,7 @@ const WAND_UPGRADE_LEVELS = {
     goldCost: 200,
     gems: { emerald: 3 },
     chance: 0.85,
+    failWeights: { stay: 50, drop: 35, reset: 15 },
   },
   3: {
     level: 3,
@@ -178,6 +181,7 @@ const WAND_UPGRADE_LEVELS = {
     goldCost: 400,
     gems: { sapphire: 3 },
     chance: 0.7,
+    failWeights: { stay: 50, drop: 35, reset: 15 },
   },
   4: {
     level: 4,
@@ -186,6 +190,7 @@ const WAND_UPGRADE_LEVELS = {
     goldCost: 700,
     gems: { amethyst: 2, sapphire: 2 },
     chance: 0.5,
+    failWeights: { stay: 50, drop: 35, reset: 15 },
   },
   5: {
     level: 5,
@@ -194,10 +199,65 @@ const WAND_UPGRADE_LEVELS = {
     goldCost: 1200,
     gems: { ruby: 2, amethyst: 2 },
     chance: 0.35,
+    failWeights: { stay: 35, drop: 40, reset: 25 },
+  },
+  6: {
+    level: 6,
+    bonusDmg: 16,
+    bonusStamina: 6,
+    goldCost: 1800,
+    gems: { ruby: 2, amethyst: 3 },
+    chance: 0.28,
+    failWeights: { stay: 35, drop: 40, reset: 25 },
+  },
+  7: {
+    level: 7,
+    bonusDmg: 20,
+    bonusStamina: 8,
+    goldCost: 2600,
+    gems: { ruby: 3, amethyst: 3 },
+    chance: 0.22,
+    failWeights: { stay: 35, drop: 40, reset: 25 },
+  },
+  8: {
+    level: 8,
+    bonusDmg: 25,
+    bonusStamina: 10,
+    goldCost: 3600,
+    gems: { ruby: 4, amethyst: 3 },
+    chance: 0.16,
+    failWeights: { stay: 20, drop: 40, reset: 40 },
+  },
+  9: {
+    level: 9,
+    bonusDmg: 31,
+    bonusStamina: 12,
+    goldCost: 5000,
+    gems: { ruby: 5, amethyst: 4 },
+    chance: 0.12,
+    failWeights: { stay: 20, drop: 40, reset: 40 },
+  },
+  10: {
+    level: 10,
+    bonusDmg: 38,
+    bonusStamina: 15,
+    goldCost: 7500,
+    gems: { ruby: 6, amethyst: 5 },
+    chance: 0.08,
+    failWeights: { stay: 20, drop: 40, reset: 40 },
   },
 };
 
-const MAX_WAND_UPGRADE = 5;
+const MAX_WAND_UPGRADE = 10;
+
+function rollUpgradeFailOutcome(cfg) {
+  const fw = cfg?.failWeights || { stay: 35, drop: 40, reset: 25 };
+  const total = fw.stay + fw.drop + fw.reset;
+  const r = Math.random() * total;
+  if (r < fw.stay) return "stay";
+  if (r < fw.stay + fw.drop) return "drop";
+  return "reset";
+}
 
 function fmt(n) {
   return Math.floor(Number(n) || 0).toLocaleString();
@@ -428,13 +488,19 @@ function buildUpgradeShopPanelPayload() {
   const embed = new EmbedBuilder()
     .setTitle("⚒️ ร้านค้าอัปเกรด & แท่นตีบวกฮอกวอตส์ | Hogwarts Upgrade Forge")
     .setDescription(
-      "ศูนย์รวมอัปเกรดอุปกรณ์พ่อมดแม่มด — ซื้อ/อัปเกรด **🛠️ ที่ขุดแร่** และ **✨ ตีบวกไม้กายสิทธิ์ (`+1` ถึง `+5`)** ที่นี่ที่เดียว!\n\n" +
-        "**✨ ตีบวกไม้กายสิทธิ์ (ใช้อัญมณีจากเหมือง + ค่าช่าง — ⚠️ พลาดไม้แตก! ไม้ไม่หายแต่รีเซ็ตกลับเป็น `+0`):**\n" +
-        "• `+1` (100%): 🪨 ควอตซ์×3 + `100 G` ➜ ดาเมจ **+2**\n" +
-        "• `+2` (85%): 🟢 มรกต×3 + `200 G` ➜ ดาเมจ **+4**\n" +
-        "• `+3` (70%): 🔵 ไพลิน×3 + `400 G` ➜ ดาเมจ **+6**\n" +
-        "• `+4` (50%): 🟣 อเมทิสต์×2 + 🔵 ไพลิน×2 + `700 G` ➜ ดาเมจ **+9**\n" +
-        "• `+5` (35% MAX): 🔴 ทับทิม×2 + 🟣 อเมทิสต์×2 + `1,200 G` ➜ ดาเมจ **+12** + แรงเริ่ม **+5**\n\n" +
+      "ศูนย์รวมอัปเกรดอุปกรณ์พ่อมดแม่มด — ซื้อ/อัปเกรด **🛠️ ที่ขุดแร่** และ **✨ ตีบวกไม้กายสิทธิ์ (`+1` ถึง `+10`)** ที่นี่ที่เดียว!\n\n" +
+        "**✨ ตีบวกไม้กายสิทธิ์ (`+1` ➜ `+10` • ไม้ไม่หายจากคลัง แต่พลาดมีโอกาสคงเดิม / ลด -1 / แตกกลับ `+0`!):**\n" +
+        "• `+1` (100%): 🪨×3 + `100 G` ➜ ดาเมจ **+2**\n" +
+        "• `+2` (85%): 🟢×3 + `200 G` ➜ ดาเมจ **+4**\n" +
+        "• `+3` (70%): 🔵×3 + `400 G` ➜ ดาเมจ **+6**\n" +
+        "• `+4` (50%): 🟣×2 🔵×2 + `700 G` ➜ ดาเมจ **+9**\n" +
+        "• `+5` (35%): 🔴×2 🟣×2 + `1,200 G` ➜ ดาเมจ **+12** + แรงเริ่ม **+5**\n" +
+        "• `+6` (28%): 🔴×2 🟣×3 + `1,800 G` ➜ ดาเมจ **+16** + แรงเริ่ม **+6**\n" +
+        "• `+7` (22%): 🔴×3 🟣×3 + `2,600 G` ➜ ดาเมจ **+20** + แรงเริ่ม **+8**\n" +
+        "• `+8` (16%): 🔴×4 🟣×3 + `3,600 G` ➜ ดาเมจ **+25** + แรงเริ่ม **+10**\n" +
+        "• `+9` (12%): 🔴×5 🟣×4 + `5,000 G` ➜ ดาเมจ **+31** + แรงเริ่ม **+12**\n" +
+        "• `+10` (8% 👑 MAX): 🔴×6 🟣×5 + `7,500 G` ➜ ดาเมจ **+38** + แรงเริ่ม **+15**\n" +
+        "⚠️ *ตั้งแต่ `+5` ขึ้นไปโอกาสติดลดลงเรื่อยๆ — เมื่อพลาดสุ่ม 3 แบบ: 🛡️ คงเดิม / 📉 ลด -1 ขั้น / 💥 แตกกลับ `+0` (ไม้ไม่หาย!)*\n\n" +
         "**🛠️ ซื้อ & อัปเกรดที่ขุดแร่ (4 ระดับ — ยิ่งสูงยิ่งประหยัดสเตมิน่า!):**\n" +
         "• 🪵 ไม้ (`200 G` • `⚡8`) → ⛏️ เหล็ก (`600 G` • `⚡6`) → 🥈 เงิน (`1,500 G` • `⚡4`) → 👑 ก็อบลิน (`3,500 G` • `⚡2`)"
     )
@@ -730,7 +796,7 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
 
   if (!nextCfg) {
     upgradeDetails =
-      "🏆 **ไม้นี้ตีบวกเต็มระดับสูงสุด (+5 MAX) แล้ว!**\n" +
+      `🏆 **ไม้นี้ตีบวกเต็มระดับสูงสุด (+${MAX_WAND_UPGRADE} MAX) แล้ว!**\n` +
       `✨ พลังรวมในลานประลอง: **ดาเมจ +${info.totalDmg}**` +
       (info.bonusCrit > 0
         ? ` | **คริ +${Math.round(info.bonusCrit * 100)}%**`
@@ -745,12 +811,14 @@ function buildUpgradeWandView(userId, selectedWandKey = null, notice = "") {
     const stNote =
       nextCfg.bonusStamina > 0 ? ` + **แรงเริ่ม +${nextCfg.bonusStamina}**` : "";
 
+    const fw = nextCfg.failWeights;
     const riskNote =
       nextCfg.chance >= 1
         ? "การันตีติด 100%!"
-        : "⚠️ พลาดไม้แตก! ไม้ไม่หายแต่รีเซ็ตกลับ `+0`";
+        : `⚠️ ถ้าพลาดสุ่ม: 🛡️ คงเดิม **${fw.stay}%** • 📉 ลด -1 **${fw.drop}%** • 💥 แตกกลับ \`+0\` **${fw.reset}%** *(ไม้ไม่หาย!)*`;
     upgradeDetails =
-      `🔮 **ตีบวกขึ้นระดับ \`+${nextLvl}\`** *(โอกาสสำเร็จ **${Math.round(nextCfg.chance * 100)}%** • ${riskNote})*\n` +
+      `🔮 **ตีบวกขึ้นระดับ \`+${nextLvl}\`** *(โอกาสสำเร็จ **${Math.round(nextCfg.chance * 100)}%**)*\n` +
+      `${riskNote}\n` +
       `📈 พลังที่จะได้: ดาเมจ **+${info.totalDmg} ➜ +${nextTotalDmg}**${stNote}\n\n` +
       `📦 **วัตถุดิบที่ต้องใช้:**\n` +
       `${formatGemRequirements(nextCfg.gems, ecoUser.gems)}\n` +
@@ -1148,7 +1216,11 @@ async function handleMineInteraction(interaction) {
 
     if (!cfg) {
       await interaction.update(
-        buildUpgradeWandView(userId, targetKey, "🏆 ไม้ด้ามนี้ตีบวกเต็ม +5 แล้ว!")
+        buildUpgradeWandView(
+          userId,
+          targetKey,
+          `🏆 ไม้ด้ามนี้ตีบวกเต็ม +${MAX_WAND_UPGRADE} แล้ว!`
+        )
       );
       return true;
     }
@@ -1175,12 +1247,20 @@ async function handleMineInteraction(interaction) {
     mUser.upgradesAttempted += 1;
 
     const succeeded = Math.random() <= cfg.chance;
+    let failOutcome = null; // "stay" | "drop" | "reset"
     if (succeeded) {
       ecoUser.wandUpgrades[targetKey] = nextLvl;
       mUser.upgradesSucceeded += 1;
     } else {
-      // พลาด = ไม้แตก! ไม้ไม่หายจากคลัง แต่ระดับตีบวกรีเซ็ตกลับเป็น +0 ต้องเริ่มบวกใหม่
-      ecoUser.wandUpgrades[targetKey] = 0;
+      failOutcome = rollUpgradeFailOutcome(cfg);
+      if (failOutcome === "reset") {
+        // 💥 ไม้แตก! รีเซ็ตกลับเป็น +0 (ไม้ไม่หายจากคลัง)
+        ecoUser.wandUpgrades[targetKey] = 0;
+      } else if (failOutcome === "drop") {
+        // 📉 พลังร้าว! ลดลง 1 ขั้น
+        ecoUser.wandUpgrades[targetKey] = Math.max(0, curLvl - 1);
+      }
+      // "stay" -> คงระดับเดิมไว้ไม่เปลี่ยนแปลง
     }
 
     saveEconomy(eco);
@@ -1191,25 +1271,47 @@ async function handleMineInteraction(interaction) {
       targetKey === TRAINING_WAND_KEY ? null : targetKey
     );
 
-    const notice = succeeded
-      ? `🎉 **ตีบวกสำเร็จ!!** **${updatedInfo.displayName}** เปล่งประกายพลังเวท! *(ดาเมจรวม **+${updatedInfo.totalDmg}**${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม **+${updatedInfo.bonusStamina}**` : ""})*`
-      : `💥💔 **ไม้แตก!! ตีบวกขึ้น +${nextLvl} พลาด!** พลังเวทแตกสลาย อัญมณีหายหมด และ **${updatedInfo.baseName}** *(เดิม +${curLvl})* ถูกรีเซ็ตกลับเป็น **+0**! *(ไม้ไม่หายจากคลัง — เริ่มตีบวกใหม่ตั้งแต่ +0 ได้เลยเพื่อน!)*`;
+    let notice = "";
+    if (succeeded) {
+      const maxBadge = nextLvl >= MAX_WAND_UPGRADE ? " 👑 **MAX!!**" : "";
+      notice = `🎉 **ตีบวกสำเร็จ!!** **${updatedInfo.displayName}**${maxBadge} เปล่งประกายพลังเวท! *(ดาเมจรวม **+${updatedInfo.totalDmg}**${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม **+${updatedInfo.bonusStamina}**` : ""})*`;
+    } else if (failOutcome === "stay") {
+      notice = `🛡️ **ตีบวกขึ้น +${nextLvl} พลาด — แต่รอดหวุดหวิด!** อัญมณีสลายไป แต่ **${updatedInfo.displayName}** **ยังคงอยู่ที่ระดับ \`+${curLvl}\` เหมือนเดิม!**`;
+    } else if (failOutcome === "drop") {
+      notice = `📉 **ตีบวกขึ้น +${nextLvl} พลาด — พลังเวทร้าว!** ระดับตีบวกของ **${updatedInfo.baseName}** **ลดลง 1 ขั้น** จาก \`+${curLvl}\` เหลือ **\`+${updatedInfo.upgradeLevel}\`**! *(ไม้ไม่หายจากคลัง)*`;
+    } else {
+      notice = `💥💔 **ไม้แตก!! ตีบวกขึ้น +${nextLvl} พลาด!** พลังเวทแตกสลาย อัญมณีหายหมด และ **${updatedInfo.baseName}** *(เดิม +${curLvl})* ถูกรีเซ็ตกลับเป็น **\`+0\`**! *(ไม้ไม่หายจากคลัง — เริ่มตีบวกใหม่ตั้งแต่ +0 ได้เลยเพื่อน!)*`;
+    }
 
     await interaction.update(buildUpgradeWandView(userId, targetKey, notice));
 
-    // ประกาศทั้งห้องเมื่อตีบวกติด +4/+5 หรือเมื่อตีบวกพลาดจนไม้แตกรีเซ็ตกลับ +0!
-    if (succeeded && nextLvl >= 4) {
+    // ประกาศทั้งห้องเมื่อตีบวกติด +5 ขึ้นไป หรือเมื่อพลาดจนไม้แตกกลับ +0 / ลดขั้นระดับสูง!
+    if (succeeded && nextLvl >= 5) {
+      const crown =
+        nextLvl >= MAX_WAND_UPGRADE
+          ? "👑🌌 **ตำนานจุติ!! ตีบวกเต็ม +10 MAX!!**"
+          : nextLvl >= 8
+            ? "🔥✨ **ตีบวกระดับตำนานติด!!**"
+            : "✨🔥 **ตีบวกติดระดับสูง!!**";
       await interaction.channel
         ?.send(
-          `✨🔥 **ตีบวกติดระดับเทพ!!** <@${userId}> อัปเกรด **${updatedInfo.displayName}** สำเร็จ! *(ดาเมจรวม +${updatedInfo.totalDmg}${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม +${updatedInfo.bonusStamina}` : ""})*`
+          `${crown} <@${userId}> อัปเกรด **${updatedInfo.displayName}** สำเร็จ! *(ดาเมจรวม +${updatedInfo.totalDmg}${updatedInfo.bonusStamina > 0 ? ` | แรงเริ่ม +${updatedInfo.bonusStamina}` : ""})*`
         )
         .catch(() => {});
       if (onUpgradePublicEvent) onUpgradePublicEvent(interaction.channelId);
       if (onMiningPublicEvent) onMiningPublicEvent(interaction.channelId);
-    } else if (!succeeded && curLvl >= 1) {
+    } else if (!succeeded && curLvl >= 1 && failOutcome === "reset") {
       await interaction.channel
         ?.send(
           `💥💔 **เสียงไม้แตกดังลั่นร้าน!!** <@${userId}> ตีบวก **${updatedInfo.baseName}** (\`+${curLvl} ➜ +${nextLvl}\`) พลาด! ไม้ไม่หายแต่พลังรีเซ็ตกลับเป็น **+0** แล้ว!`
+        )
+        .catch(() => {});
+      if (onUpgradePublicEvent) onUpgradePublicEvent(interaction.channelId);
+      if (onMiningPublicEvent) onMiningPublicEvent(interaction.channelId);
+    } else if (!succeeded && curLvl >= 5 && failOutcome === "drop") {
+      await interaction.channel
+        ?.send(
+          `📉😬 **พลังเวทร้าว!** <@${userId}> ตีบวก **${updatedInfo.baseName}** (\`+${curLvl} ➜ +${nextLvl}\`) พลาด! ระดับลดลงเหลือ **+${updatedInfo.upgradeLevel}**!`
         )
         .catch(() => {});
       if (onUpgradePublicEvent) onUpgradePublicEvent(interaction.channelId);
