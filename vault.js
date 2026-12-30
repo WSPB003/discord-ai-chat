@@ -12,6 +12,7 @@ const {
   loadEconomy,
   saveEconomy,
   getEconomyUser,
+  flushAllCaches,
   loadRpgStats,
   saveRpgStats,
   getRpgUser,
@@ -424,20 +425,22 @@ function buildVaultView(userId, displayName, notice = "") {
   const wandText = wands.length
     ? truncateField(
         wands
-          .map(([k]) => {
+          .map(([k, qty]) => {
             const wInfo = getWandEffectiveInfo(user, k);
             const activeTag = user.equippedWand === k ? " **[ถือ]**" : "";
+            const qtyTag = qty > 1 ? ` ×${qty}` : "";
             const bParts = [];
-            if (wInfo.totalDmg > 0) bParts.push(`ดาเมจ +${wInfo.totalDmg}`);
+            if (wInfo.totalDmg > 0) bParts.push(`DMG +${wInfo.totalDmg}`);
             if (wInfo.bonusCrit > 0) {
               bParts.push(`คริ +${Math.round(wInfo.bonusCrit * 100)}%`);
             }
             if (wInfo.bonusStamina > 0) {
-              bParts.push(`แรง +${wInfo.bonusStamina}`);
+              bParts.push(`MP +${wInfo.bonusStamina}`);
             }
-            return `• **${wInfo.displayName}**${activeTag} — ${bParts.length > 0 ? bParts.join(" | ") : "พื้นฐาน"}`;
+            return `• **${wInfo.displayName}**${qtyTag}${activeTag}${bParts.length > 0 ? ` *(${bParts.join(", ")})*` : ""}`;
           })
-          .join("\n")
+          .join("\n"),
+        700
       )
     : "*ยังไม่มีไม้กายสิทธิ์*";
 
@@ -454,21 +457,22 @@ function buildVaultView(userId, displayName, notice = "") {
         gearEntries
           .map(([k, qty]) => {
             const it = SHOP_ITEMS[k];
-            const eqTag = isGearEquipped(k, it) ? " **[สวมใส่]**" : "";
+            const eqTag = isGearEquipped(k, it) ? " **[สวม]**" : "";
             return `• **${it.name}**${eqTag}${qty > 1 ? ` ×${qty}` : ""}`;
           })
-          .join("\n")
+          .join("\n"),
+        700
       )
-    : "*ยังไม่มีชุดเกราะ / แหวน / สร้อย / กำไล (เปิดหาได้จาก 🎁 กล่องสุ่ม!)*";
+    : "*ยังไม่มีเกราะ / แหวน / สร้อย / กำไล*";
 
   const activeEggLines = [
     ...actives.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty}`),
-    ...eggs.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty} *(ฟักใน #สัตว์เลี้ยง!)*`),
+    ...eggs.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty}`),
     ...foods.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty}`),
   ];
   const activeText = activeEggLines.length
-    ? truncateField(activeEggLines.join("\n"))
-    : "*ยังไม่มีไอเทมพิเศษ / ไข่สัตว์ / อาหารสัตว์*";
+    ? truncateField(activeEggLines.join("\n"), 700)
+    : "*ยังไม่มีไอเทมกดใช้ / ไข่สัตว์ / อาหาร*";
 
   const gemItems = GEM_ORDER.filter((gKey) => (user.gems?.[gKey] || 0) > 0);
   const gemText = gemItems.length
@@ -477,7 +481,7 @@ function buildVaultView(userId, displayName, notice = "") {
           const g = GEMS[gKey];
           return `${g.emoji} **${g.name}** ×${user.gems[gKey]}`;
         })
-        .join(" • ")
+        .join("\n")
     : "*ยังไม่มีอัญมณี*";
 
   const potionScrollLines = [
@@ -486,37 +490,29 @@ function buildVaultView(userId, displayName, notice = "") {
     ...customEntries.map(([name, qty]) => `• 🏆 **${name}** ×${qty}`),
   ];
   const suppliesText = potionScrollLines.length
-    ? truncateField(potionScrollLines.join("\n"))
+    ? truncateField(potionScrollLines.join("\n"), 700)
     : "*ยังไม่มีน้ำยา / ม้วนคาถา / ของสะสม*";
 
-  const header = notice ? `${notice}\n\n` : "";
+  const header = notice ? `> ${notice}\n\n` : "";
   const embed = new EmbedBuilder()
-    .setTitle(`📦 คลังเก็บของของ ${displayName}`)
+    .setTitle(`📦 คลังเก็บของ • ${displayName}`)
     .setDescription(
       `${header}` +
-        `🪄 ไม้: ${equippedLine}\n` +
-        `🛡️ เกราะ (${eqSum.armors.length}/${EQUIP_SLOT_CONFIG.armor.max}): ${armorLine}\n` +
-        `💍 แหวน (${eqSum.rings.length}/${EQUIP_SLOT_CONFIG.ring.max}): ${ringLine} | 📿 สร้อย (${eqSum.necklaces.length}/${EQUIP_SLOT_CONFIG.necklace.max}): ${neckLine}\n` +
-        `🪬 กำไล (${eqSum.bracelets.length}/${EQUIP_SLOT_CONFIG.bracelet.max}): ${braceLine}${totalGearLine}\n` +
-        `💰 เงินสด: **${user.galleons.toLocaleString()} G** • 🔐 ฝากธนาคาร: **${(user.bankBalance || 0).toLocaleString()} G** • 💧 แรงเริ่ม: **${maxSt}/100**` +
-        `${formatActiveBuffsLine(user.buffs)}\n` +
-        `📊 ความจุคลัง: **${usedSlots}/${MAX_VAULT_SLOTS} ช่อง**`
+        `🪄 **ไม้:** ${equippedLine}\n` +
+        `🛡️ **เกราะ (${eqSum.armors.length}/${EQUIP_SLOT_CONFIG.armor.max}):** ${armorLine}\n` +
+        `💍 **แหวน (${eqSum.rings.length}/${EQUIP_SLOT_CONFIG.ring.max}):** ${ringLine}\n` +
+        `📿 **สร้อย (${eqSum.necklaces.length}/${EQUIP_SLOT_CONFIG.necklace.max}):** ${neckLine}\n` +
+        `🪬 **กำไล (${eqSum.bracelets.length}/${EQUIP_SLOT_CONFIG.bracelet.max}):** ${braceLine}${totalGearLine}\n\n` +
+        `💰 เงินสด: **${user.galleons.toLocaleString()} G** • 🔐 ธนาคาร: **${(user.bankBalance || 0).toLocaleString()} G**\n` +
+        `💧 แรงเริ่ม: **${maxSt}/100** • 📊 คลัง: **${usedSlots}/${MAX_VAULT_SLOTS} ช่อง**` +
+        `${formatActiveBuffsLine(user.buffs)}`
     )
     .addFields(
       { name: `🪄 ไม้กายสิทธิ์ (${wands.length})`, value: wandText },
-      { name: `🛡️💍 เกราะ & เครื่องประดับ (${gearEntries.length})`, value: armorText },
-      {
-        name: `✨ ไอเทมกดใช้ / ไข่สัตว์ / อาหาร (${activeEggLines.length})`,
-        value: activeText,
-      },
-      {
-        name: `🧪 น้ำยา / ม้วนคาถา / ของสะสม (${potionScrollLines.length})`,
-        value: suppliesText,
-      },
-      {
-        name: `💎 อัญมณีจากเหมือง (${gemItems.length} ชนิด)`,
-        value: gemText,
-      }
+      { name: `🛡️ เกราะ & เครื่องประดับ (${gearEntries.length})`, value: armorText },
+      { name: `✨ ไอเทมกดใช้ / ไข่ / อาหาร (${activeEggLines.length})`, value: activeText },
+      { name: `🧪 น้ำยา / ม้วนคาถา / ของสะสม (${potionScrollLines.length})`, value: suppliesText },
+      { name: `💎 อัญมณีเหมือง (${gemItems.length} ชนิด)`, value: gemText }
     )
     .setColor(0x3498db);
 
@@ -543,7 +539,7 @@ function buildVaultView(userId, displayName, notice = "") {
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("vault:equip")
-          .setPlaceholder("🪄 เลือกสลับไม้กายสิทธิ์...")
+          .setPlaceholder("🪄 สลับไม้กายสิทธิ์")
           .addOptions(equipOptions)
       )
     );
@@ -554,7 +550,7 @@ function buildVaultView(userId, displayName, notice = "") {
     const gearOptions = gearEntries.slice(0, 21).map(([key]) => {
       const item = SHOP_ITEMS[key];
       const equippedNow = isGearEquipped(key, item);
-      const tag = equippedNow ? " [สวมอยู่ • กดเพื่อถอด]" : "";
+      const tag = equippedNow ? " [สวม • กดถอด]" : "";
       return {
         label: `${item.name}${tag}`.slice(0, 100),
         description: item.desc.slice(0, 100),
@@ -570,13 +566,13 @@ function buildVaultView(userId, displayName, notice = "") {
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("vault:equip_armor")
-          .setPlaceholder("🛡️💍 สวมใส่ / ถอด เกราะ • แหวน • สร้อย • กำไล (ใส่ได้ช่องละ 2 ชิ้น!)")
+          .setPlaceholder("🛡️ สวม/ถอด เกราะ & ประดับ (ช่องละ 2)")
           .addOptions(gearOptions.slice(0, 25))
       )
     );
   }
 
-  // แถว 3: เมนูกดใช้ไอเทมพิเศษ (21 ไอเทมจากกล่องสุ่ม!)
+  // แถว 3: เมนูกดใช้ไอเทมพิเศษ
   if (actives.length > 0) {
     const useOptions = actives.slice(0, 25).map(([key, qty]) => {
       const item = SHOP_ITEMS[key];
@@ -591,7 +587,7 @@ function buildVaultView(userId, displayName, notice = "") {
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("vault:use_active")
-          .setPlaceholder("✨ กดใช้ไอเทมพิเศษ / บัฟ / เปิดถุงรางวัล...")
+          .setPlaceholder("✨ กดใช้ไอเทม / บัฟ / เปิดถุง")
           .addOptions(useOptions)
       )
     );
@@ -603,7 +599,7 @@ function buildVaultView(userId, displayName, notice = "") {
       const item = SHOP_ITEMS[key];
       const refund = item ? Math.floor(item.price * 0.5) : 0;
       return {
-        label: `ขาย ${item?.name || key} (+${refund} G) [มี ${qty}]`.slice(
+        label: `ขาย ${item?.name || key} (+${refund} G) [×${qty}]`.slice(
           0,
           100
         ),
@@ -616,20 +612,20 @@ function buildVaultView(userId, displayName, notice = "") {
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId("vault:sell")
-          .setPlaceholder("💸 ขายไอเทมคืนร้าน 1 ชิ้น (ได้คืน 50%)...")
+          .setPlaceholder("💸 ขายของคืนร้าน 1 ชิ้น (คืน 50%)")
           .addOptions(sellOptions)
       )
     );
   }
 
-  // แถว 3: ปุ่มส่งของให้เพื่อน + รีเฟรช
+  // แถวสุดท้าย: ปุ่มส่งของให้เพื่อน + รีเฟรช
   const actionRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("vault:gift_start")
       .setLabel("ส่งของให้เพื่อน")
       .setEmoji("🎁")
       .setStyle(ButtonStyle.Success)
-      .setDisabled(usedSlots === 0),
+      .setDisabled(usedSlots === 0 && gemItems.length === 0),
     new ButtonBuilder()
       .setCustomId("vault:refresh")
       .setLabel("รีเฟรชคลัง")
@@ -708,16 +704,10 @@ async function handleVaultCommand(message) {
 
     if (cmd === "!additem") {
       if (shopItem) {
-        if (shopItem.type === "wand") {
-          targetUser.inventory[lowerKey] = 1;
-          saveEconomy(data);
-          return message.reply(
-            `👑 เสก **${shopItem.name}** เข้าคลังให้ <@${target.id}> เรียบร้อย!`
-          );
-        }
         targetUser.inventory[lowerKey] =
           (targetUser.inventory[lowerKey] || 0) + qty;
         saveEconomy(data);
+        flushAllCaches();
         return message.reply(
           `👑 เสก **${shopItem.name}** ×${qty} เข้าคลังให้ <@${target.id}> เรียบร้อย! (รวม ×${targetUser.inventory[lowerKey]})`
         );
@@ -727,6 +717,7 @@ async function handleVaultCommand(message) {
       targetUser.customItems[rawName] =
         (targetUser.customItems[rawName] || 0) + qty;
       saveEconomy(data);
+      flushAllCaches();
       return message.reply(
         `👑 เสกไอเทมพิเศษ **${rawName}** ×${qty} เข้าคลังให้ <@${target.id}> เรียบร้อย! (รวม ×${targetUser.customItems[rawName]})`
       );
@@ -766,7 +757,13 @@ async function handleVaultCommand(message) {
   }
 }
 
-function buildGiftItemPickerView(senderId, targetId, targetName, page = 0) {
+function buildGiftItemPickerView(
+  senderId,
+  targetId,
+  targetName,
+  page = 0,
+  notice = ""
+) {
   const data = loadEconomy();
   const user = getEconomyUser(data, senderId);
   const { shopEntries, customEntries } = getVaultEntries(user);
@@ -775,9 +772,10 @@ function buildGiftItemPickerView(senderId, targetId, targetName, page = 0) {
   for (const [key, qty] of shopEntries) {
     const item = SHOP_ITEMS[key];
     options.push({
-      label: `${item?.name || key} [มี ${qty}]`.slice(0, 100),
-      description: "ส่งให้เพื่อน 1 ชิ้น",
+      label: `${item?.name || key} [×${qty}]`.slice(0, 100),
+      description: "กดเพื่อส่งให้เพื่อน 1 ชิ้น",
       value: `shop:${key}`,
+      display: `• **${item?.name || key}** ×${qty}`,
     });
   }
   for (const gKey of GEM_ORDER) {
@@ -785,17 +783,19 @@ function buildGiftItemPickerView(senderId, targetId, targetName, page = 0) {
     if (qty > 0 && GEMS[gKey]) {
       const g = GEMS[gKey];
       options.push({
-        label: `${g.emoji} ${g.name} [มี ${qty}]`.slice(0, 100),
-        description: "ส่งอัญมณีให้เพื่อน 1 เม็ด",
+        label: `${g.emoji} ${g.name} [×${qty}]`.slice(0, 100),
+        description: "กดเพื่อส่งอัญมณีให้เพื่อน 1 เม็ด",
         value: `gem:${gKey}`,
+        display: `• ${g.emoji} **${g.name}** ×${qty}`,
       });
     }
   }
   for (const [name, qty] of customEntries) {
     options.push({
-      label: `🎁 ${name} [มี ${qty}]`.slice(0, 100),
-      description: "ส่งไอเทมพิเศษให้เพื่อน 1 ชิ้น",
+      label: `🎁 ${name} [×${qty}]`.slice(0, 100),
+      description: "กดเพื่อส่งไอเทมพิเศษ 1 ชิ้น",
       value: `custom:${name.slice(0, 90)}`,
+      display: `• 🏆 **${name}** ×${qty}`,
     });
   }
 
@@ -812,59 +812,85 @@ function buildGiftItemPickerView(senderId, targetId, targetName, page = 0) {
   const displayTarget = targetName
     ? `**${targetName}** (<@${targetId}>)`
     : `<@${targetId}>`;
-  const pageHint =
-    totalPages > 1
-      ? ` — **หน้า ${safePage + 1}/${totalPages}** *(ทั้งหมด ${options.length} รายการ)*`
-      : ` *(ทั้งหมด ${options.length} รายการ)*`;
+  const noticeBlock = notice ? `> ${notice}\n\n` : "";
+  const listPreview = truncateField(
+    pageOptions.map((o) => o.display).join("\n"),
+    1600
+  );
+
+  const embed = new EmbedBuilder()
+    .setTitle(
+      `🎁 ส่งของให้เพื่อน${totalPages > 1 ? ` (หน้า ${safePage + 1}/${totalPages})` : ""}`
+    )
+    .setDescription(
+      `${noticeBlock}👤 **ผู้รับ:** ${displayTarget}\n` +
+        `📦 **รายการในคลังหน้านี้ (${start + 1}–${start + pageOptions.length} จาก ${options.length}):**\n` +
+        `${listPreview}`
+    )
+    .setColor(notice.startsWith("❌") || notice.startsWith("⚠️") ? 0xe74c3c : 0x2ecc71)
+    .setFooter({ text: "เลือกของจากเมนูกดส่งทีละ 1 ชิ้นได้เลย (ส่งเสร็จของหักทันที!)" });
 
   const selectRow = new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
-      .setCustomId(`vault:gift_item:${targetId}`)
+      .setCustomId(`vault:gift_item:${targetId}:${safePage}`)
       .setPlaceholder(
-        `เลือกไอเทมที่จะส่ง${totalPages > 1 ? ` (หน้า ${safePage + 1}/${totalPages})` : ""}...`.slice(
-          0,
-          100
-        )
+        `🎁 เลือกของที่จะส่ง${totalPages > 1 ? ` (${safePage + 1}/${totalPages})` : ""}`
       )
-      .addOptions(pageOptions)
+      .addOptions(
+        pageOptions.map(({ label, description, value }) => ({
+          label,
+          description,
+          value,
+        }))
+      )
   );
 
-  const navRow = new ActionRowBuilder();
+  const components = [selectRow];
   if (totalPages > 1) {
-    navRow.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`vault:gift_page:${targetId}:${safePage - 1}`)
-        .setLabel("หน้าก่อน")
-        .setEmoji("◀️")
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(safePage <= 0),
-      new ButtonBuilder()
-        .setCustomId(`vault:gift_page_info:${safePage}`)
-        .setLabel(`หน้า ${safePage + 1}/${totalPages}`)
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(true),
-      new ButtonBuilder()
-        .setCustomId(`vault:gift_page:${targetId}:${safePage + 1}`)
-        .setLabel("หน้าถัดไป")
-        .setEmoji("▶️")
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(safePage >= totalPages - 1)
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`vault:gift_page:${targetId}:${safePage - 1}`)
+          .setLabel("ก่อนหน้า")
+          .setEmoji("◀️")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(safePage <= 0),
+        new ButtonBuilder()
+          .setCustomId(`vault:gift_page_info:${safePage}`)
+          .setLabel(`${safePage + 1} / ${totalPages}`)
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(true),
+        new ButtonBuilder()
+          .setCustomId(`vault:gift_page:${targetId}:${safePage + 1}`)
+          .setLabel("ถัดไป")
+          .setEmoji("▶️")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(safePage >= totalPages - 1)
+      )
     );
   }
-  navRow.addComponents(
-    new ButtonBuilder()
-      .setCustomId("vault:refresh")
-      .setLabel("ยกเลิก / กลับหน้าคลัง")
-      .setEmoji("⬅️")
-      .setStyle(ButtonStyle.Secondary)
+
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("vault:gift_start")
+        .setLabel("เปลี่ยนผู้รับ")
+        .setEmoji("👥")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId("vault:refresh")
+        .setLabel("กลับหน้าคลัง")
+        .setEmoji("⬅️")
+        .setStyle(ButtonStyle.Secondary)
+    )
   );
 
   return {
     empty: false,
     payload: {
-      content: `🎁 กำลังจะส่งของให้ ${displayTarget}${pageHint}\nเลือกไอเทมจากเมนูด้านล่างเลย:`,
-      embeds: [],
-      components: [selectRow, navRow],
+      content: "",
+      embeds: [embed],
+      components,
     },
   };
 }
@@ -911,8 +937,13 @@ async function handleVaultInteraction(interaction) {
           .setStyle(ButtonStyle.Secondary)
       );
       await interaction.update({
-        content: "🎁 เลือกเพื่อนที่ต้องการส่งของให้จากเมนูด้านล่างเลย:",
-        embeds: [],
+        content: "",
+        embeds: [
+          new EmbedBuilder()
+            .setTitle("🎁 ส่งของให้เพื่อน")
+            .setDescription("เลือกเพื่อนที่ต้องการส่งของให้จากเมนูด้านล่างได้เลยครับ")
+            .setColor(0x2ecc71),
+        ],
         components: [row, backRow],
       });
       return true;
@@ -1113,7 +1144,9 @@ async function handleVaultInteraction(interaction) {
 
     // ส่งไอเทมให้เพื่อน
     if (interaction.customId.startsWith("vault:gift_item:")) {
-      const targetId = interaction.customId.split(":")[2];
+      const idParts = interaction.customId.split(":");
+      const targetId = idParts[2];
+      const currentPage = parseInt(idParts[3], 10) || 0;
       const selected = interaction.values[0];
       const sepIdx = selected.indexOf(":");
       const kind = selected.slice(0, sepIdx);
@@ -1129,15 +1162,15 @@ async function handleVaultInteraction(interaction) {
         const item = SHOP_ITEMS[itemId];
         if (!item || !(sender.inventory[itemId] > 0)) {
           notice = "❌ ไม่มีไอเทมนี้ในคลังแล้วเพื่อน";
-        } else if (item.type === "wand" && (receiver.inventory[itemId] || 0) > 0) {
-          notice = `⚠️ เพื่อนมี **${item.name}** อยู่แล้ว ส่งซ้ำไม่ได้นะ`;
         } else {
           sender.inventory[itemId] -= 1;
-          if (sender.inventory[itemId] <= 0) delete sender.inventory[itemId];
+          const left = sender.inventory[itemId];
+          if (left <= 0) delete sender.inventory[itemId];
           unequipItemIfDepleted(sender, itemId);
           receiver.inventory[itemId] = (receiver.inventory[itemId] || 0) + 1;
           saveEconomy(data);
-          notice = `🎁 ส่ง **${item.name}** ×1 ให้ <@${targetId}> เรียบร้อย!`;
+          flushAllCaches();
+          notice = `✅ ส่ง **${item.name}** ×1 ให้ <@${targetId}> เรียบร้อย! *(เหลือในคลัง: ×${Math.max(0, left)})*`;
           publicMsg = `🎁 <@${interaction.user.id}> ส่ง **${item.name}** ×1 ให้ <@${targetId}>!`;
         }
       } else if (kind === "gem") {
@@ -1146,11 +1179,13 @@ async function handleVaultInteraction(interaction) {
           notice = "❌ ไม่มีอัญมณีชนิดนี้ในคลังแล้วเพื่อน";
         } else {
           sender.gems[itemId] -= 1;
-          if (sender.gems[itemId] <= 0) delete sender.gems[itemId];
+          const left = sender.gems[itemId];
+          if (left <= 0) delete sender.gems[itemId];
           if (!receiver.gems || typeof receiver.gems !== "object") receiver.gems = {};
           receiver.gems[itemId] = (receiver.gems[itemId] || 0) + 1;
           saveEconomy(data);
-          notice = `🎁 ส่ง ${gem.emoji} **${gem.name}** ×1 ให้ <@${targetId}> เรียบร้อย!`;
+          flushAllCaches();
+          notice = `✅ ส่ง ${gem.emoji} **${gem.name}** ×1 ให้ <@${targetId}> เรียบร้อย! *(เหลือในคลัง: ×${Math.max(0, left)})*`;
           publicMsg = `🎁 <@${interaction.user.id}> ส่ง ${gem.emoji} **${gem.name}** ×1 ให้ <@${targetId}>!`;
         }
       } else if (kind === "custom") {
@@ -1158,23 +1193,37 @@ async function handleVaultInteraction(interaction) {
           notice = "❌ ไม่มีไอเทมพิเศษนี้ในคลังแล้วเพื่อน";
         } else {
           sender.customItems[itemId] -= 1;
-          if (sender.customItems[itemId] <= 0) delete sender.customItems[itemId];
+          const left = sender.customItems[itemId];
+          if (left <= 0) delete sender.customItems[itemId];
           receiver.customItems[itemId] =
             (receiver.customItems[itemId] || 0) + 1;
           saveEconomy(data);
-          notice = `🎁 ส่งไอเทมพิเศษ **${itemId}** ×1 ให้ <@${targetId}> เรียบร้อย!`;
+          flushAllCaches();
+          notice = `✅ ส่งไอเทมพิเศษ **${itemId}** ×1 ให้ <@${targetId}> เรียบร้อย! *(เหลือในคลัง: ×${Math.max(0, left)})*`;
           publicMsg = `🎁 <@${interaction.user.id}> ส่งไอเทมพิเศษ **${itemId}** ×1 ให้ <@${targetId}>!`;
         }
+      }
+
+      // อัปเดตหน้าต่างส่งของทันที (ก่อนส่งประกาศในห้อง เพื่อไม่ให้ timeout และเห็นของหายจากคลังทันที!)
+      const nextView = buildGiftItemPickerView(
+        interaction.user.id,
+        targetId,
+        "",
+        currentPage,
+        notice
+      );
+      if (nextView.empty) {
+        await interaction.update({
+          content: "",
+          ...buildVaultView(interaction.user.id, displayName, notice),
+        });
+      } else {
+        await interaction.update(nextView.payload);
       }
 
       if (publicMsg) {
         await interaction.channel?.send(publicMsg).catch(() => {});
       }
-
-      await interaction.update({
-        content: "",
-        ...buildVaultView(interaction.user.id, displayName, notice),
-      });
       return true;
     }
   }

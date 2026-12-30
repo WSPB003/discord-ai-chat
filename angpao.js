@@ -255,18 +255,18 @@ function buildItemPickerView(userId, notice = "", page = 0) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`angpao:item_page:${safePage - 1}`)
-          .setLabel("หน้าก่อน")
+          .setLabel("ก่อนหน้า")
           .setEmoji("◀️")
           .setStyle(ButtonStyle.Secondary)
           .setDisabled(safePage <= 0),
         new ButtonBuilder()
           .setCustomId(`angpao:item_page_info:${safePage}`)
-          .setLabel(`หน้า ${safePage + 1}/${totalPages}`)
+          .setLabel(`${safePage + 1} / ${totalPages}`)
           .setStyle(ButtonStyle.Secondary)
           .setDisabled(true),
         new ButtonBuilder()
           .setCustomId(`angpao:item_page:${safePage + 1}`)
-          .setLabel("หน้าถัดไป")
+          .setLabel("ถัดไป")
           .setEmoji("▶️")
           .setStyle(ButtonStyle.Secondary)
           .setDisabled(safePage >= totalPages - 1)
