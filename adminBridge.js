@@ -20,6 +20,7 @@ const { LOOT_POOLS, setGachaLocked } = require("./gacha");
 const { SHOP_ITEMS } = require("./shop");
 const {
   PET_SPECIES,
+  FOOD_KEYS,
   BARN_UPGRADE_COSTS,
   getPetDisplayName,
   getPetPower,
@@ -31,6 +32,143 @@ const GACHA_ITEM_KEYS = new Set(Object.values(LOOT_POOLS).flat());
 const GACHA_WAND_KEYS = new Set(
   [...GACHA_ITEM_KEYS].filter((k) => SHOP_ITEMS[k]?.type === "wand")
 );
+
+const PET_FOOD_KEY_SET = new Set(FOOD_KEYS || []);
+const PET_EGG_KEY_SET = new Set(
+  Object.entries(SHOP_ITEMS)
+    .filter(([, it]) => it?.type === "egg")
+    .map(([k]) => k)
+);
+
+function executeResetAllPets({ dryRun = false } = {}) {
+  const eco = loadEconomy();
+  const petStats = loadPetStats();
+
+  const allUserIds = new Set([
+    ...Object.keys(eco || {}),
+    ...Object.keys(petStats || {}),
+  ]);
+
+  const affected = [];
+  let totalPetsRemoved = 0;
+  let totalFoodsRemoved = 0;
+  let totalEggsRemoved = 0;
+  let totalBarnsReset = 0;
+  let totalRefunded = 0;
+
+  for (const uid of allUserIds) {
+    const u = eco[uid];
+    const pUser = petStats[uid];
+    if (!u && !pUser) continue;
+
+    const removedPets = [];
+    let petRefund = 0;
+    if (pUser && Array.isArray(pUser.pets) && pUser.pets.length > 0) {
+      for (const pet of pUser.pets) {
+        const sp = PET_SPECIES[pet.species];
+        const price = Number(sp?.shopPrice) || 0;
+        petRefund += price;
+        removedPets.push({
+          name: getPetDisplayName(pet),
+          species: sp?.name || pet.species,
+          price,
+        });
+      }
+    }
+
+    const prevBarnSlots = Number(pUser?.barnSlots) || 3;
+    let barnRefund = 0;
+    if (prevBarnSlots > 3) {
+      for (let s = 4; s <= prevBarnSlots; s++) {
+        barnRefund += BARN_UPGRADE_COSTS[s] || 0;
+      }
+    }
+
+    const removedFoods = [];
+    let foodRefund = 0;
+    const removedEggs = [];
+    if (u?.inventory && typeof u.inventory === "object") {
+      for (const [k, qty] of Object.entries(u.inventory)) {
+        if (qty <= 0) continue;
+        if (PET_FOOD_KEY_SET.has(k)) {
+          const item = SHOP_ITEMS[k];
+          const cost = (Number(item?.price) || 0) * qty;
+          foodRefund += cost;
+          removedFoods.push({ key: k, name: item?.name || k, qty, cost });
+        } else if (PET_EGG_KEY_SET.has(k)) {
+          const item = SHOP_ITEMS[k];
+          removedEggs.push({ key: k, name: item?.name || k, qty });
+        }
+      }
+    }
+
+    if (
+      removedPets.length === 0 &&
+      barnRefund === 0 &&
+      removedFoods.length === 0 &&
+      removedEggs.length === 0
+    ) {
+      continue;
+    }
+
+    const refund = petRefund + barnRefund + foodRefund;
+    totalRefunded += refund;
+    totalPetsRemoved += removedPets.length;
+    totalFoodsRemoved += removedFoods.reduce((s, f) => s + f.qty, 0);
+    totalEggsRemoved += removedEggs.reduce((s, e) => s + e.qty, 0);
+    if (prevBarnSlots > 3) totalBarnsReset += 1;
+
+    if (!dryRun) {
+      const targetEco = u || getEconomyUser(eco, uid);
+      for (const f of removedFoods) delete targetEco.inventory[f.key];
+      for (const e of removedEggs) delete targetEco.inventory[e.key];
+      targetEco.galleons = (Number(targetEco.galleons) || 0) + refund;
+
+      if (pUser) {
+        pUser.pets = [];
+        pUser.activeCompanionId = null;
+        pUser.showcasePetId = null;
+        pUser.barnSlots = 3;
+      }
+    }
+
+    const curWallet = Number(u?.galleons) || 0;
+    affected.push({
+      userId: uid,
+      petsRemoved: removedPets.map((p) => p.name),
+      petRefund,
+      prevBarnSlots,
+      barnRefund,
+      foodsRemoved: removedFoods.map((f) => `${f.name}×${f.qty}`),
+      foodRefund,
+      eggsRemoved: removedEggs.map((e) => `${e.name}×${e.qty}`),
+      refund,
+      newWallet: dryRun ? curWallet + refund : (Number(eco[uid]?.galleons) || 0),
+    });
+  }
+
+  if (!dryRun) {
+    saveEconomy(eco);
+    savePetStats(petStats);
+    flushAllCaches();
+    console.log(
+      `[Admin CLI] RESET ALL PETS: ${affected.length} users, -${totalPetsRemoved} pets, -${totalFoodsRemoved} foods, -${totalEggsRemoved} eggs, ${totalBarnsReset} barns reset, +${totalRefunded} G refunded`
+    );
+  }
+
+  return {
+    ok: true,
+    action: "resetpets",
+    dryRun,
+    usersCount: affected.length,
+    totalPetsRemoved,
+    totalFoodsRemoved,
+    totalEggsRemoved,
+    totalBarnsReset,
+    totalRefunded,
+    affected,
+  };
+}
 
 function executeGachaRollback({ refundPerPull = 2500, dryRun = false } = {}) {
   const rate = Math.max(0, Math.floor(Number(refundPerPull) || 0));
@@ -269,6 +407,11 @@ function handleAdminAction(payload) {
       status: 200,
       body: { ok: true, action: "pets", single: false, users },
     };
+  }
+
+  if (action === "resetpets") {
+    const res = executeResetAllPets({ dryRun: Boolean(payload?.dryRun) });
+    return { status: 200, body: res };
   }
 
   if (action === "rollbackgacha") {

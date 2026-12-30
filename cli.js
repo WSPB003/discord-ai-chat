@@ -17,6 +17,7 @@ Usage (run inside the Railway Console / Shell where bot.js is running):
   node cli.js addlv <userId> <amount>            Add adventurer levels
   node cli.js setfloor <userId> <1-30>           Unlock dungeon floor (1-30)
   node cli.js pets [userId]                      Inspect all pets (or a specific user's pets)
+  node cli.js resetpets [--dry-run]              Reset ALL pets/barns/pet foods/eggs for everyone & refund purchase cost
   node cli.js rollbackgacha [--dry-run] [rate]   Reclaim ALL Gacha items/eggs/rare pets & refund (default 2500 G/pull)
   node cli.js gachaclose                         Lock/close Mystery Box system
   node cli.js gachaopen                          Unlock/open Mystery Box system
@@ -44,6 +45,7 @@ const validActions = new Set([
   "addlv",
   "setfloor",
   "pets",
+  "resetpets",
   "rollbackgacha",
   "gachaclose",
   "gachaopen",
@@ -69,6 +71,9 @@ if (
     action: "pets",
     userId: args[1] ? String(args[1]).trim() : "",
   };
+} else if (action === "resetpets") {
+  const dryRun = args.includes("--dry-run") || args.includes("--preview");
+  reqPayload = { action: "resetpets", dryRun };
 } else if (action === "rollbackgacha") {
   const dryRun = args.includes("--dry-run") || args.includes("--preview");
   const numArg = args.slice(1).find((a) => /^\d+$/.test(a));
@@ -171,6 +176,29 @@ const req = http.request(
                 );
               }
             }
+          }
+        } else if (data.action === "resetpets") {
+          const modeLabel = data.dryRun
+            ? "🔍 [DRY-RUN PREVIEW — ยังไม่ได้ลบจริง]"
+            : "🧹 [RESET สัตว์เลี้ยงทั้งหมดทุกคน สำเร็จ!!]";
+          console.log(
+            `${modeLabel}\n` +
+              `   ผู้เล่นที่ได้รับผลกระทบ: ${data.usersCount} คน\n` +
+              `   สัตว์เลี้ยงที่ลบทั้งหมด: ${data.totalPetsRemoved} ตัว\n` +
+              `   อาหารสัตว์ที่ดึงคืน: ${data.totalFoodsRemoved} ชิ้น\n` +
+              `   ไข่สัตว์ที่ดึงคืน: ${data.totalEggsRemoved} ฟอง\n` +
+              `   คอกสัตว์ที่รีเซ็ตกลับ 3 ช่อง: ${data.totalBarnsReset} คน\n` +
+              `   ยอดเงินคืนรวม (ค่าซื้อสัตว์ + อาหาร + ขยายคอก): +${fmt(data.totalRefunded)} G`
+          );
+          for (const row of data.affected || []) {
+            const parts = [];
+            if (row.petsRemoved.length) parts.push(`สัตว์: ${row.petsRemoved.join(", ")} (+${fmt(row.petRefund)} G)`);
+            if (row.prevBarnSlots > 3) parts.push(`คอก ${row.prevBarnSlots}->3 (+${fmt(row.barnRefund)} G)`);
+            if (row.foodsRemoved.length) parts.push(`อาหาร: ${row.foodsRemoved.join(", ")} (+${fmt(row.foodRefund)} G)`);
+            if (row.eggsRemoved.length) parts.push(`ไข่: ${row.eggsRemoved.join(", ")}`);
+            console.log(
+              `   - User ${row.userId}: คืนรวม +${fmt(row.refund)} G (ยอดใหม่ ${fmt(row.newWallet)} G) | ${parts.join(" | ")}`
+            );
           }
         } else if (data.action === "rollbackgacha") {
           const modeLabel = data.dryRun ? "🔍 [DRY-RUN PREVIEW — ยังไม่ได้ลบจริง]" : "🧹 [ROLLBACK GACHA + คอกสัตว์ สำเร็จ!!]";
