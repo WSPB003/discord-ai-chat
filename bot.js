@@ -178,6 +178,7 @@ const {
   handleFortuneCommand,
   handleFortuneInteraction,
   setOnFortunePublicEvent,
+  setFortuneAIHandler,
 } = require("./fortune");
 const {
   DATA_DIR,
@@ -524,7 +525,7 @@ function pickAvailableKeyIndex(triedIndices) {
   return { index: earliestIdx, waitMs: Math.max(0, earliestUntil - now) };
 }
 
-async function callAI(messages) {
+async function callAI(messages, { systemPrompt = SYSTEM_PROMPT, temperature = 0.7 } = {}) {
   const baseUrl = (process.env.AI_BASE_URL || "").replace(/\/$/, "");
   const url = `${baseUrl}/chat/completions`;
   const maxPasses = 2;
@@ -551,8 +552,8 @@ async function callAI(messages) {
 
       const payload = {
         model: process.env.AI_MODEL,
-        temperature: 0.7,
-        messages: [SYSTEM_PROMPT, ...messages],
+        temperature,
+        messages: [systemPrompt, ...messages],
       };
 
       if (supportsReasoningEffort) {
@@ -977,6 +978,29 @@ setOnPotionPublicEvent((channelId) => {
 setOnFortunePublicEvent((channelId) => {
   if (!channelId || !hasChannelId(getAllChannelRaws().fortune, channelId)) return;
   scheduleStickyPanel("fortune", channelId, () => buildFortunePanelPayload(), 1800);
+});
+setFortuneAIHandler(async ({ question, card, reversed, displayName }) => {
+  const posText = reversed ? "กลับหัว (Reversed)" : "ตั้งตรง (Upright)";
+  const seerPrompt = {
+    role: "system",
+    content: [
+      "คุณคือหมอดูไพ่ทาโรต์ประจำหอคอยพยากรณ์ฮอกวอตส์ (ภาษาไทยเป็นธรรมชาติ อ่านง่าย แม่นยำ และตรงประเด็นที่สุด)",
+      "กติกาสำคัญ:",
+      "1. ต้องตอบให้ตรงกับคำถามของผู้ถามแบบเจาะจง 100% ห้ามตอบกว้างๆ หรือหลุดไปเรื่องอื่นที่ไม่เกี่ยวกับคำถาม",
+      "2. เชื่อมโยงความหมายของไพ่ทาโรต์ที่จับได้และตำแหน่งไพ่ (ตั้งตรง/กลับหัว) เข้ากับคำถามของผู้ถามอย่างชัดเจน",
+      "3. เขียนกระชับ ชัดเจน 3–4 บรรทัด แบ่งเป็น: คำตอบตรงประเด็น + คำแนะนำที่เอาไปใช้ได้จริง",
+      "4. ใช้ภาษาไทยสุภาพเป็นกันเอง น่าเชื่อถือ ห้ามมีแท็ก <think> หรือข้อความนอกเรื่อง",
+    ].join("\n"),
+  };
+  const userMsg = {
+    role: "user",
+    content:
+      `ผู้ถาม: ${displayName}\n` +
+      `คำถามที่อยากดูดวง: "${question}"\n` +
+      `ไพ่ที่จับได้: ${card.num}. ${card.name} (${posText})\n` +
+      `ช่วยทำนายตอบคำถามนี้ให้ตรงประเด็นที่สุดครับ`,
+  };
+  return callAI([userMsg], { systemPrompt: seerPrompt, temperature: 0.75 });
 });
 
 async function syncAllPanels(targetClient, { forceRepost = false } = {}) {
