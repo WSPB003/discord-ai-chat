@@ -246,6 +246,16 @@ function pickRarityForBox(box, currentPity) {
   return { rarity: box.rates[0].rarity, wasPity: false };
 }
 
+function rollFreeBoxDrop(boxKey = "ssr_box") {
+  const box = GACHA_BOXES[boxKey] || GACHA_BOXES.ssr_box;
+  const { rarity } = pickRarityForBox(box, 0);
+  const pool = getPoolForBoxRarity(box.key, rarity);
+  const itemKey = pool[randInt(0, pool.length - 1)];
+  const item = SHOP_ITEMS[itemKey];
+  const rarityInfo = RARITIES[rarity] || RARITIES.epic;
+  return { itemKey, item, rarity, rarityInfo };
+}
+
 function rollBoxItem(boxKey, userId) {
   if (isGachaLocked()) {
     return { ok: false, error: GACHA_LOCKED_NOTICE };
@@ -675,6 +685,7 @@ module.exports = {
   isGachaLocked,
   setGachaLocked,
   rollBoxItem,
+  rollFreeBoxDrop,
   isGachaCommand,
   buildGachaMenuView,
   handleGachaCommand,

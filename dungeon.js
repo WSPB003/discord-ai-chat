@@ -13,11 +13,13 @@ const {
   loadEconomy,
   saveEconomy,
   getEconomyUser,
+  flushAllCaches,
   loadRpgStats,
   saveRpgStats,
   getRpgUser,
 } = require("./storage");
 const { SHOP_ITEMS, getArmorEffectiveInfo, getEquipmentBonusSummary } = require("./shop");
+const { rollFreeBoxDrop } = require("./gacha");
 const { GEMS, getWandEffectiveInfo } = require("./mining");
 const {
   triggerCompanionSkillInDungeon,
@@ -236,8 +238,14 @@ function getFloorSpec(floor) {
   );
 
   const staminaCost = f <= 10 ? 15 : f <= 20 ? 20 : 25;
-  const goldMin = Math.round((55 + f * 36) * (isBoss ? 1.55 : 1.0) * rewardGoldMult);
-  const goldMax = Math.round((90 + f * 52) * (isBoss ? 1.65 : 1.0) * rewardGoldMult);
+  const goldMin =
+    f >= 30
+      ? 300000
+      : Math.round((55 + f * 36) * (isBoss ? 1.55 : 1.0) * rewardGoldMult);
+  const goldMax =
+    f >= 30
+      ? 450000
+      : Math.round((90 + f * 52) * (isBoss ? 1.65 : 1.0) * rewardGoldMult);
   const xpReward = Math.round((30 + f * 11) * (isBoss ? 1.55 : 1.0) * rewardXpMult);
 
   const hospitalSeverity = f >= 20 ? "heavy" : f >= 11 ? "medium" : "light";
@@ -443,6 +451,19 @@ function grantDungeonVictoryRewards(userId, spec) {
     }
   }
 
+  // 5) 👑 รางวัลพิชิตบอสชั้น 30: การันตีสุ่มของจากหีบต้องห้าม SSR 1 ชิ้นทันที!
+  if (spec.floor >= 30) {
+    const rolled = rollFreeBoxDrop("ssr_box");
+    if (rolled?.itemKey) {
+      ecoUser.inventory[rolled.itemKey] =
+        (ecoUser.inventory[rolled.itemKey] || 0) + 1;
+      const itemLabel = rolled.item?.name || rolled.itemKey;
+      drops.push(
+        `👑 **ของสุ่มหีบต้องห้าม SSR:** ${rolled.rarityInfo.emoji} **[${rolled.rarityInfo.label}] ${itemLabel}** ×1!!`
+      );
+    }
+  }
+
   // เช็กบัฟเทียนแห่งปัญญา (EXP×2)
   const usedExpCandle = Boolean(ecoUser.buffs?.expDouble);
   if (usedExpCandle) {
@@ -450,6 +471,7 @@ function grantDungeonVictoryRewards(userId, spec) {
   }
 
   saveEconomy(eco);
+  if (spec.floor >= 30) flushAllCaches();
 
   // EXP + เลเวลอัป + ปลดล็อกชั้นถัดไป
   const finalXp = spec.xpReward * (usedExpCandle ? 2 : 1);
@@ -714,7 +736,7 @@ function buildFloorPickerPayload(userId, mode, zoneIdx) {
     const nmTag = spec.isNightmare ? " [×2💀]" : "";
     options.push({
       label: `ชั้น ${f}${spec.isBoss ? " [BOSS 🔥]" : ""}${nmTag} — ${spec.enemyName.replace(/^[^\s]+\s/, "")}`.slice(0, 100),
-      description: `HP ${fmt(spec.baseHp)} • ATK ${spec.minDmg}-${spec.maxDmg} • รางวัล ${fmt(spec.goldMin)}-${fmt(spec.goldMax)}G / +${spec.xpReward}XP`.slice(0, 100),
+      description: `HP ${fmt(spec.baseHp)} • ATK ${spec.minDmg}-${spec.maxDmg} • ${fmt(spec.goldMin)}-${fmt(spec.goldMax)}G${spec.floor >= 30 ? " + หีบSSR×1" : ""}`.slice(0, 100),
       value: String(f),
       emoji: spec.isBoss ? "💀" : spec.isNightmare ? "🔥" : zone.emoji,
     });
@@ -2460,7 +2482,7 @@ function buildPartyLobbyPayload(party) {
     .setDescription(
       clampEmbedDesc(
         `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isAbyssBoss ? "\n🌌 **บอสอเวจีชั้น 25+:** ดูดเลือด • เกราะเวท & เกราะสะท้อน 30% • สกิลตำนาน • 🧠 บังคับจิตใจตีกันเอง • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง (20% HP)!**" : spec.isNightmare ? "\n💀 **โหมดนรกชั้น 20+:** เลือด & ดาเมจ ×2 • สกิลตีหมู่ AoE 4 ท่า + คลั่ง • รางวัลเงิน ×2 / EXP ×1.8!" : ""}\n` +
-          `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**\n\n` +
+          `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**${spec.floor >= 30 ? " + 👑 **สุ่มของหีบต้องห้าม SSR ×1!**" : ""}\n\n` +
           `⚔️ **สมาชิกในตี้ (${party.members.length} คน):**\n${lines.join("\n")}\n\n` +
           "⏱️ *รอเพื่อนเข้าร่วม (กี่คนก็ได้!) แล้วให้หัวตี้กด **🚀 บุกดันเจี้ยน!** (หมดอายุใน 2 นาที)*"
       )
