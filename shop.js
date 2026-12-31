@@ -811,6 +811,35 @@ const SHOP_ITEMS = {
     desc: "หีบ SSR เท่านั้น! กดฟักเป็น 🐉 มังกรจักรพรรดิ (ตีบอสแรงมหาศาล + กางเกราะป้องกันทั้งทีม!)",
   },
 
+  // ===== 🎁 กล่องสุ่มเวทมนตร์แบบซื้อเก็บเข้าคลัง (ส่งให้เพื่อน / ใส่อั่งเปา / เปิดภายหลังได้ • ขายคืนร้านไม่ได้) =====
+  box_student: {
+    name: "📦 กล่องนักเรียนฮอกวอตส์ (กล่องเก็บ)",
+    type: "gacha_box",
+    boxKey: "student_box",
+    shopHidden: true,
+    noSell: true,
+    price: 4000,
+    desc: "เปิดลุ้นของได้จากคลังหรือหน้ากล่องสุ่ม! (ส่งให้เพื่อน / ใส่อั่งเปาได้ • ขายคืนร้านไม่ได้)",
+  },
+  box_wizard: {
+    name: "🔮 กล่องพ่อมดชั้นสูง (กล่องเก็บ)",
+    type: "gacha_box",
+    boxKey: "wizard_box",
+    shopHidden: true,
+    noSell: true,
+    price: 10000,
+    desc: "เปิดลุ้นของได้จากคลังหรือหน้ากล่องสุ่ม! (ส่งให้เพื่อน / ใส่อั่งเปาได้ • ขายคืนร้านไม่ได้)",
+  },
+  box_ssr: {
+    name: "👑 หีบต้องห้าม SSR (กล่องเก็บ)",
+    type: "gacha_box",
+    boxKey: "ssr_box",
+    shopHidden: true,
+    noSell: true,
+    price: 100000,
+    desc: "การันตี Epic+ • เปิดลุ้นของได้จากคลังหรือหน้ากล่องสุ่ม! (ส่งให้เพื่อน / ใส่อั่งเปาได้ • ขายคืนร้านไม่ได้)",
+  },
+
   // ===== 🍖 อาหารสัตว์เลี้ยง 3 เกรด (ซื้อได้ที่เมนูสัตว์ใน #ตรอกไดแอกอน เท่านั้น!) =====
   food_basic: {
     name: "🌾 ขนมสัตว์วิเศษ",
@@ -1221,9 +1250,10 @@ function buildBagView(userId, displayName, notice = "") {
     );
   }
 
-  // เมนูเลือกขายไอเทมคืนร้าน 50% (ทีละ 1 ชิ้น)
-  if (entries.length > 0) {
-    const sellOptions = entries.slice(0, 25).map(([key, qty]) => {
+  // เมนูเลือกขายไอเทมคืนร้าน 50% (ทีละ 1 ชิ้น • ไม่รวมไอเทมที่ห้ามขายคืน)
+  const sellableEntries = entries.filter(([k]) => !SHOP_ITEMS[k]?.noSell);
+  if (sellableEntries.length > 0) {
+    const sellOptions = sellableEntries.slice(0, 25).map(([key, qty]) => {
       const item = SHOP_ITEMS[key];
       const refund = item ? Math.floor(item.price * 0.5) : 0;
       return {
@@ -1438,6 +1468,11 @@ async function handleShopCommand(message) {
         "❓ กดปุ่ม **🎒 กระเป๋า / ใส่ไม้ / ขาย** ด้านบนได้เลย หรือพิมพ์ `!sell <รหัสไอเทม> [จำนวน]`"
       );
     }
+    if (item.noSell) {
+      return message.reply(
+        `❌ **${item.name}** ขายคืนร้านไม่ได้ครับ *(เปิดลุ้นรางวัล ส่งให้เพื่อน หรือใส่อั่งเปาได้เลย!)*`
+      );
+    }
     const owned = user.inventory[itemKey] || 0;
     if (owned < qty) {
       return message.reply(
@@ -1631,6 +1666,8 @@ async function handleShopInteraction(interaction) {
 
       if (!item || !(user.inventory[itemKey] > 0)) {
         notice = "❌ ไม่มีไอเทมนี้ในกระเป๋าแล้วเพื่อน";
+      } else if (item.noSell) {
+        notice = `❌ **${item.name}** ขายคืนร้านไม่ได้ครับ *(เปิดลุ้นรางวัล ส่งให้เพื่อน หรือใส่อั่งเปาได้เลย!)*`;
       } else {
         const refund = Math.floor(item.price * 0.5);
         user.inventory[itemKey] -= 1;

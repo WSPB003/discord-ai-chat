@@ -418,6 +418,8 @@ function buildVaultView(userId, displayName, notice = "") {
   const GEAR_TYPES = new Set(["armor", "ring", "necklace", "bracelet"]);
   const wands = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "wand");
   const gearEntries = shopEntries.filter(([k]) => GEAR_TYPES.has(SHOP_ITEMS[k]?.type));
+  const gachaBoxes = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "gacha_box");
+  const totalStoredBoxes = gachaBoxes.reduce((s, [, qty]) => s + qty, 0);
   const actives = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "active");
   const eggs = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "egg");
   const foods = shopEntries.filter(([k]) => SHOP_ITEMS[k]?.type === "pet_food");
@@ -470,13 +472,14 @@ function buildVaultView(userId, displayName, notice = "") {
     : "*ยังไม่มีเกราะ / แหวน / สร้อย / กำไล*";
 
   const activeEggLines = [
+    ...gachaBoxes.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty}`),
     ...actives.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty}`),
     ...eggs.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty}`),
     ...foods.map(([k, qty]) => `• **${SHOP_ITEMS[k].name}** ×${qty}`),
   ];
   const activeText = activeEggLines.length
     ? truncateField(activeEggLines.join("\n"), 700)
-    : "*ยังไม่มีไอเทมกดใช้ / ไข่สัตว์ / อาหาร*";
+    : "*ยังไม่มีไอเทมกดใช้ / กล่องสุ่ม / ไข่สัตว์ / อาหาร*";
 
   const gemItems = GEM_ORDER.filter((gKey) => (user.gems?.[gKey] || 0) > 0);
   const gemText = gemItems.length
@@ -606,9 +609,10 @@ function buildVaultView(userId, displayName, notice = "") {
     );
   }
 
-  // แถว 4: เมนูขายไอเทมคืนร้าน 50% (ใส่เมื่อยังมีช่อง ActionRow เหลือ)
-  if (shopEntries.length > 0 && components.length < 4) {
-    const sellOptions = shopEntries.slice(0, 25).map(([key, qty]) => {
+  // แถว 4: เมนูขายไอเทมคืนร้าน 50% (ไม่รวมของที่ห้ามขายคืน • ใส่เมื่อยังมีช่อง ActionRow เหลือ)
+  const sellableEntries = shopEntries.filter(([k]) => !SHOP_ITEMS[k]?.noSell);
+  if (sellableEntries.length > 0 && components.length < 4) {
+    const sellOptions = sellableEntries.slice(0, 25).map(([key, qty]) => {
       const item = SHOP_ITEMS[key];
       const refund = item ? Math.floor(item.price * 0.5) : 0;
       return {
@@ -631,9 +635,19 @@ function buildVaultView(userId, displayName, notice = "") {
     );
   }
 
-  // แถวสุดท้าย: ปุ่มส่งของให้เพื่อน + ถอดทั้งหมด + รีเฟรช
+  // แถวสุดท้าย: ปุ่มเปิดกล่องสุ่มในคลัง (ถ้ามี) + ส่งของให้เพื่อน + ถอดทั้งหมด + รีเฟรช
   const hasAnyEquipped = Boolean(user.equippedWand) || hasAnyEquippedGear;
-  const actionRow = new ActionRowBuilder().addComponents(
+  const actionRow = new ActionRowBuilder();
+  if (totalStoredBoxes > 0) {
+    actionRow.addComponents(
+      new ButtonBuilder()
+        .setCustomId("gacha:stash_open_menu")
+        .setLabel(`เปิดกล่องสุ่ม (${totalStoredBoxes})`)
+        .setEmoji("🎲")
+        .setStyle(ButtonStyle.Primary)
+    );
+  }
+  actionRow.addComponents(
     new ButtonBuilder()
       .setCustomId("vault:gift_start")
       .setLabel("ส่งของให้เพื่อน")
@@ -1483,6 +1497,8 @@ async function handleVaultInteraction(interaction) {
 
       if (!item || !(user.inventory[itemKey] > 0)) {
         notice = "❌ ไม่มีไอเทมนี้ในคลังแล้วเพื่อน";
+      } else if (item.noSell) {
+        notice = `❌ **${item.name}** ขายคืนร้านไม่ได้ครับ *(เปิดลุ้นรางวัล ส่งให้เพื่อน หรือใส่อั่งเปาได้เลย!)*`;
       } else {
         const refund = Math.floor(item.price * 0.5);
         user.inventory[itemKey] -= 1;

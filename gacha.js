@@ -7,12 +7,16 @@ const {
   ButtonStyle,
   EmbedBuilder,
   MessageFlags,
+  ModalBuilder,
   PermissionFlagsBits,
+  TextInputBuilder,
+  TextInputStyle,
 } = require("discord.js");
 const {
   loadEconomy,
   saveEconomy,
   getEconomyUser,
+  flushAllCaches,
   loadPanels,
   savePanels,
 } = require("./storage");
@@ -175,6 +179,7 @@ const ALL_GACHA_ITEM_KEYS = [
 const GACHA_BOXES = {
   student_box: {
     key: "student_box",
+    invKey: "box_student",
     emoji: "📦",
     name: "กล่องนักเรียนฮอกวอตส์",
     price: 4000,
@@ -190,6 +195,7 @@ const GACHA_BOXES = {
   },
   wizard_box: {
     key: "wizard_box",
+    invKey: "box_wizard",
     emoji: "🔮",
     name: "กล่องพ่อมดชั้นสูง",
     price: 10000,
@@ -205,6 +211,7 @@ const GACHA_BOXES = {
   },
   ssr_box: {
     key: "ssr_box",
+    invKey: "box_ssr",
     emoji: "👑",
     name: "หีบต้องห้าม SSR",
     price: 100000,
@@ -217,6 +224,28 @@ const GACHA_BOXES = {
     desc: "การันตีขั้นต่ำ 🟣 Epic+ (ไม่มี Common/Rare!) • Pity 30 • ☠️ ไม้เอลเดอร์ยมทูต + 👑 มังกรจักรพรรดิ!",
   },
 };
+
+const BOX_INV_KEYS = {
+  student_box: "box_student",
+  wizard_box: "box_wizard",
+  ssr_box: "box_ssr",
+};
+
+const BOX_ORDER = ["student_box", "wizard_box", "ssr_box"];
+const MAX_STASH_BUY_QTY = 50;
+const MAX_STASH_OPEN_QTY = 10;
+
+function getStoredBoxCounts(user) {
+  const counts = {};
+  let total = 0;
+  for (const boxKey of BOX_ORDER) {
+    const invKey = BOX_INV_KEYS[boxKey];
+    const qty = Math.max(0, Number(user?.inventory?.[invKey]) || 0);
+    counts[boxKey] = qty;
+    total += qty;
+  }
+  return { counts, total };
+}
 
 function fmt(n) {
   return Math.floor(Number(n) || 0).toLocaleString();
@@ -292,6 +321,7 @@ function rollBoxItem(boxKey, userId) {
 
   user.inventory[itemKey] = (user.inventory[itemKey] || 0) + 1;
   saveEconomy(eco);
+  flushAllCaches();
 
   return {
     ok: true,
@@ -304,6 +334,109 @@ function rollBoxItem(boxKey, userId) {
     galleonsLeft: user.galleons,
     pityNow: user.gachaPity,
     totalPulls: user.gachaPulls,
+  };
+}
+
+function buyBoxToInventory(boxKey, userId, requestedQty = 1) {
+  if (isGachaLocked()) {
+    return { ok: false, error: GACHA_LOCKED_NOTICE };
+  }
+  const box = GACHA_BOXES[boxKey];
+  if (!box || !box.invKey) return { ok: false, error: "❌ ไม่พบกล่องสุ่มนี้" };
+
+  const qty = Math.floor(Number(requestedQty));
+  if (!Number.isFinite(qty) || qty < 1 || qty > MAX_STASH_BUY_QTY) {
+    return {
+      ok: false,
+      error: `❌ กรุณาระบุจำนวนตั้งแต่ **1 ถึง ${MAX_STASH_BUY_QTY} กล่อง** ครับ`,
+    };
+  }
+
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+  const totalCost = box.price * qty;
+
+  if (user.galleons < totalCost) {
+    return {
+      ok: false,
+      error: `❌ เงินไม่พอซื้อ ${box.emoji} **${box.name}** ×${qty} *(ต้องใช้ **${fmt(totalCost)} G** • มี **${fmt(user.galleons)} G**)*`,
+    };
+  }
+
+  user.galleons -= totalCost;
+  user.inventory[box.invKey] = (user.inventory[box.invKey] || 0) + qty;
+  saveEconomy(eco);
+  flushAllCaches();
+
+  return {
+    ok: true,
+    box,
+    invKey: box.invKey,
+    qty,
+    totalCost,
+    ownedNow: user.inventory[box.invKey],
+    galleonsLeft: user.galleons,
+  };
+}
+
+function openStoredBox(boxKey, userId, requestedQty = 1) {
+  if (isGachaLocked()) {
+    return { ok: false, error: GACHA_LOCKED_NOTICE };
+  }
+  const box = GACHA_BOXES[boxKey];
+  if (!box || !box.invKey) return { ok: false, error: "❌ ไม่พบกล่องสุ่มนี้" };
+
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+  const owned = Math.max(0, Number(user.inventory?.[box.invKey]) || 0);
+  if (owned <= 0) {
+    return {
+      ok: false,
+      error: `❌ ไม่มี ${box.emoji} **${box.name}** เก็บไว้ในคลังเลยเพื่อน!`,
+    };
+  }
+
+  const qty = Math.min(
+    MAX_STASH_OPEN_QTY,
+    owned,
+    Math.max(1, Math.floor(Number(requestedQty) || 1))
+  );
+
+  user.inventory[box.invKey] = owned - qty;
+  if (user.inventory[box.invKey] <= 0) delete user.inventory[box.invKey];
+
+  const results = [];
+  for (let i = 0; i < qty; i++) {
+    user.gachaPulls = (user.gachaPulls || 0) + 1;
+    const { rarity, wasPity } = pickRarityForBox(box, user.gachaPity || 0);
+    if (box.usesPity) {
+      if (rarity === "ssr" || rarity === "mythic") {
+        user.gachaPity = 0;
+      } else {
+        user.gachaPity = (user.gachaPity || 0) + 1;
+      }
+    }
+    const pool = getPoolForBoxRarity(boxKey, rarity);
+    const itemKey = pool[randInt(0, pool.length - 1)];
+    const item = SHOP_ITEMS[itemKey];
+    const hadBefore = (user.inventory[itemKey] || 0) > 0;
+    user.inventory[itemKey] = (user.inventory[itemKey] || 0) + 1;
+    results.push({ rarity, wasPity, itemKey, item, hadBefore });
+  }
+
+  saveEconomy(eco);
+  flushAllCaches();
+
+  return {
+    ok: true,
+    box,
+    invKey: box.invKey,
+    count: qty,
+    results,
+    storedLeft: user.inventory[box.invKey] || 0,
+    galleonsLeft: user.galleons,
+    pityNow: user.gachaPity || 0,
+    totalPulls: user.gachaPulls || 0,
   };
 }
 
@@ -322,20 +455,27 @@ function buildGachaMenuView(userId, notice = "") {
   const user = getEconomyUser(eco, userId);
   const banner = buildGachaBannerAttachment();
   const header = notice ? `${notice}\n\n` : "";
+  const stored = getStoredBoxCounts(user);
+  const storedLine =
+    stored.total > 0
+      ? `🎒 **กล่องที่เก็บไว้ในคลัง (${stored.total} กล่อง):** 📦 ×${stored.counts.student_box} • 🔮 ×${stored.counts.wizard_box} • 👑 ×${stored.counts.ssr_box}\n`
+      : "";
 
   const embed = new EmbedBuilder()
     .setTitle("🎁 คลังกล่องสุ่มเวทมนตร์ตรอกไดแอกอน | Hogwarts Mystery Vault")
     .setDescription(
-      `${header}💰 เงินสดของคุณ: **${fmt(user.galleons)} G** | 🎯 Pity หีบต้องห้าม: **${user.gachaPity}/${SSR_PITY_LIMIT}** *(เปิดไปแล้ว ${fmt(user.gachaPulls)} ครั้ง)*\n\n` +
+      `${header}💰 เงินสดของคุณ: **${fmt(user.galleons)} G** | 🎯 Pity หีบต้องห้าม: **${user.gachaPity}/${SSR_PITY_LIMIT}** *(เปิดไปแล้ว ${fmt(user.gachaPulls)} ครั้ง)*\n` +
+        `${storedLine}\n` +
         `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ${GACHA_BOXES.student_box.desc}\n` +
         `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ${GACHA_BOXES.wizard_box.desc}\n` +
         `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
         `✨ **ของรางวัลลิมิเต็ดที่มีเอฟเฟกต์จริงทุกชิ้น:**\n` +
         `• 💍📿🪬 **9 เครื่องประดับถาวร (+Max MP!):** ระดับ Epic ออกได้ทั้ง 3 กล่อง • ระดับ SSR/Mythic เฉพาะหีบแสน!\n` +
-        `• 🪄 **14 ไม้กายสิทธิ์ลิมิเต็ด** *(ตั้งแต่ Common ยัน ☠️ ไม้เอลเดอร์แห่งยมทูต +42 ดาเมจ +35% เจาะเกราะ + ดูดเลือด!)*\n` +
+        `• 🪄 **14 ไม้กายสิทธิ์ลิมิเต็ด** *(ตั้งแต่ Common ยัน ☠️ ไม้เอลเดอร์แห่งยมทูต +45 ดาเมจ +35% เจาะเกราะ + ดูดเลือด!)*\n` +
         `• 🛡️ **12 เสื้อคลุม & ชุดเกราะเวทมนตร์** *(สูงสุด 👻 ผ้าคลุมล่องหนยมทูต +95 HP +65 MP ลดดาเมจ -18% ตีแรง +15%!)*\n` +
         `• 💎 **อัญมณีตีบวกติด 100% (ออกได้ทั้ง 3 กล่อง!)** • 🗡️ **รูนเจาะเกราะ** • 🩸 **ขวดตัดดูดเลือด** • 💥 **น้ำยาตีแรง +45%!**\n` +
-        `• 🥚 **ไข่สัตว์หายาก 4 ชนิด & ไข่สัตว์ในตำนาน 3 ชนิด** *(ฟีนิกซ์ / บาซิลิสก์ / มังกร!)*`
+        `• 🥚 **ไข่สัตว์หายาก & ไข่สัตว์ในตำนาน** *(ฟีนิกซ์ / บาซิลิสก์ / มังกร / 👑 มังกรจักรพรรดิ!)*\n` +
+        `• 🛒 *เลือกกด **เปิดทันที** ด้านล่าง หรือ **ซื้อกล่องเก็บเข้าคลัง** ไว้เปิดทีหลัง / ส่งให้เพื่อน / ใส่อั่งเปาก็ได้!*`
     )
     .setColor(0x9b59b6);
 
@@ -346,19 +486,19 @@ function buildGachaMenuView(userId, notice = "") {
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("gacha:open:student_box")
-      .setLabel(`กล่องนักเรียน (${fmt(GACHA_BOXES.student_box.price)} G)`)
+      .setLabel(`เปิดทันที: นักเรียน (${fmt(GACHA_BOXES.student_box.price)} G)`)
       .setEmoji("📦")
       .setStyle(ButtonStyle.Primary)
       .setDisabled(user.galleons < GACHA_BOXES.student_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:wizard_box")
-      .setLabel(`กล่องพ่อมด (${fmt(GACHA_BOXES.wizard_box.price)} G)`)
+      .setLabel(`เปิดทันที: พ่อมด (${fmt(GACHA_BOXES.wizard_box.price)} G)`)
       .setEmoji("🔮")
       .setStyle(ButtonStyle.Success)
       .setDisabled(user.galleons < GACHA_BOXES.wizard_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:ssr_box")
-      .setLabel(`หีบต้องห้าม SSR (${fmt(GACHA_BOXES.ssr_box.price)} G)`)
+      .setLabel(`เปิดทันที: หีบ SSR (${fmt(GACHA_BOXES.ssr_box.price)} G)`)
       .setEmoji("👑")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(user.galleons < GACHA_BOXES.ssr_box.price)
@@ -366,13 +506,27 @@ function buildGachaMenuView(userId, notice = "") {
 
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
+      .setCustomId("gacha:stash_buy_menu")
+      .setLabel("ซื้อเก็บเข้าคลัง")
+      .setEmoji("🛒")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("gacha:stash_open_menu")
+      .setLabel(
+        stored.total > 0
+          ? `เปิดกล่องในคลัง (${stored.total})`
+          : "เปิดกล่องในคลัง"
+      )
+      .setEmoji("🎁")
+      .setStyle(stored.total > 0 ? ButtonStyle.Success : ButtonStyle.Secondary),
+    new ButtonBuilder()
       .setCustomId("gacha:rates")
-      .setLabel("ดูอัตราออก & รายชื่อของ")
+      .setLabel("อัตราออก")
       .setEmoji("📜")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("vault:menu:open")
-      .setLabel("เปิดคลังเก็บของ")
+      .setLabel("คลังเก็บของ")
       .setEmoji("📦")
       .setStyle(ButtonStyle.Secondary)
   );
@@ -382,6 +536,208 @@ function buildGachaMenuView(userId, notice = "") {
     components: [row1, row2],
     files: banner ? [banner.attachment] : [],
   };
+}
+
+function buildStashBuyMenuView(userId, notice = "") {
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+  const stored = getStoredBoxCounts(user);
+  const header = notice ? `${notice}\n\n` : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle("🛒 ซื้อกล่องสุ่มเก็บเข้าคลัง (Stash Mystery Boxes)")
+    .setDescription(
+      `${header}💰 เงินสดของคุณ: **${fmt(user.galleons)} G**\n` +
+        `🎒 **กล่องในคลังตอนนี้:** 📦 ×${stored.counts.student_box} • 🔮 ×${stored.counts.wizard_box} • 👑 ×${stored.counts.ssr_box}\n\n` +
+        `เลือกชนิดกล่องที่ต้องการซื้อเก็บเข้าคลังด้านล่าง *(เก็บไว้เปิดเองทีหลัง, เปิดรวดเดียว ×5/×10, ส่งให้เพื่อน, หรือใส่อั่งเปาได้เลย! — ขายคืนร้านไม่ได้)*`
+    )
+    .setColor(0x3498db);
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("gacha:stash_buy_pick:student_box")
+      .setLabel(`กล่องนักเรียน (${fmt(GACHA_BOXES.student_box.price)} G)`)
+      .setEmoji("📦")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(user.galleons < GACHA_BOXES.student_box.price),
+    new ButtonBuilder()
+      .setCustomId("gacha:stash_buy_pick:wizard_box")
+      .setLabel(`กล่องพ่อมด (${fmt(GACHA_BOXES.wizard_box.price)} G)`)
+      .setEmoji("🔮")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(user.galleons < GACHA_BOXES.wizard_box.price),
+    new ButtonBuilder()
+      .setCustomId("gacha:stash_buy_pick:ssr_box")
+      .setLabel(`หีบ SSR (${fmt(GACHA_BOXES.ssr_box.price)} G)`)
+      .setEmoji("👑")
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(user.galleons < GACHA_BOXES.ssr_box.price)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("gacha:stash_open_menu")
+      .setLabel(
+        stored.total > 0
+          ? `เปิดกล่องในคลัง (${stored.total})`
+          : "เปิดกล่องในคลัง"
+      )
+      .setEmoji("🎁")
+      .setStyle(stored.total > 0 ? ButtonStyle.Success : ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("gacha:menu")
+      .setLabel("กลับหน้ากล่องสุ่ม")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row1, row2], files: [] };
+}
+
+function buildStashBuyQtyView(userId, boxKey, notice = "") {
+  const box = GACHA_BOXES[boxKey];
+  if (!box) return buildStashBuyMenuView(userId, "❌ ไม่พบกล่องสุ่มนี้");
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+  const owned = Math.max(0, Number(user.inventory?.[box.invKey]) || 0);
+  const maxAfford = Math.min(MAX_STASH_BUY_QTY, Math.floor(user.galleons / box.price));
+  const header = notice ? `${notice}\n\n` : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🛒 เลือกจำนวนซื้อเก็บ: ${box.emoji} ${box.name}`)
+    .setDescription(
+      `${header}💰 **ราคาต่อกล่อง:** **${fmt(box.price)} G** *(เงินสดของคุณ: **${fmt(user.galleons)} G**)*\n` +
+        `🎒 **มีเก็บในคลังตอนนี้:** **×${owned} กล่อง**\n` +
+        `🔢 **ซื้อได้สูงสุดตอนนี้:** **${maxAfford} กล่อง** *(สูงสุด ${MAX_STASH_BUY_QTY} กล่อง/ครั้ง)*\n\n` +
+        `เลือกจำนวนที่ต้องการซื้อเก็บเข้าคลัง หรือกด **✏️ พิมพ์จำนวนเอง** ได้เลยครับ`
+    )
+    .setColor(0x2ecc71);
+
+  const qtyRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`gacha:stash_buy_qty:${boxKey}:1`)
+      .setLabel(`ซื้อ ×1 (${fmt(box.price)} G)`)
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(maxAfford < 1),
+    new ButtonBuilder()
+      .setCustomId(`gacha:stash_buy_qty:${boxKey}:5`)
+      .setLabel(`ซื้อ ×5 (${fmt(box.price * 5)} G)`)
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(maxAfford < 5),
+    new ButtonBuilder()
+      .setCustomId(`gacha:stash_buy_qty:${boxKey}:10`)
+      .setLabel(`ซื้อ ×10 (${fmt(box.price * 10)} G)`)
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(maxAfford < 10)
+  );
+
+  const ctrlRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`gacha:stash_buy_modal:${boxKey}`)
+      .setLabel("พิมพ์จำนวนเอง")
+      .setEmoji("✏️")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(maxAfford < 1),
+    new ButtonBuilder()
+      .setCustomId("gacha:stash_buy_menu")
+      .setLabel("เลือกกล่องอื่น")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("gacha:stash_open_menu")
+      .setLabel("ไปเปิดกล่องในคลัง")
+      .setEmoji("🎁")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(owned <= 0)
+  );
+
+  return { embeds: [embed], components: [qtyRow, ctrlRow], files: [] };
+}
+
+function buildStashOpenMenuView(userId, notice = "") {
+  const eco = loadEconomy();
+  const user = getEconomyUser(eco, userId);
+  const stored = getStoredBoxCounts(user);
+  const header = notice ? `${notice}\n\n` : "";
+
+  const lines = BOX_ORDER.map((bk) => {
+    const b = GACHA_BOXES[bk];
+    const qty = stored.counts[bk];
+    return `${b.emoji} **${b.name}:** ${qty > 0 ? `**×${qty} กล่อง**` : "*ไม่มีในคลัง*"}`;
+  });
+
+  const embed = new EmbedBuilder()
+    .setTitle("🎁 เปิดกล่องสุ่มที่เก็บไว้ในคลัง")
+    .setDescription(
+      `${header}🎯 Pity หีบต้องห้าม: **${user.gachaPity || 0}/${SSR_PITY_LIMIT}** | 💰 เงินสด: **${fmt(user.galleons)} G**\n\n` +
+        `${lines.join("\n")}\n\n` +
+        (stored.total > 0
+          ? "กดเลือกเปิดทีละ **×1** *(มีอนิเมชันลุ้นเต็มรูปแบบ)* หรือเปิดรวดเดียว **×5 / ×10** ได้เลย!"
+          : "ยังไม่มีกล่องสุ่มเก็บไว้ในคลังเลย! กด **🛒 ซื้อกล่องเก็บเข้าคลัง** เพื่อซื้อเก็บไว้ก่อนได้เลย")
+    )
+    .setColor(stored.total > 0 ? 0xf1c40f : 0x95a5a6);
+
+  const components = [];
+  for (const bk of BOX_ORDER) {
+    const qty = stored.counts[bk];
+    if (qty <= 0) continue;
+    const b = GACHA_BOXES[bk];
+    const shortName =
+      bk === "student_box" ? "นักเรียน" : bk === "wizard_box" ? "พ่อมด" : "หีบ SSR";
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`gacha:stash_open:${bk}:1`)
+        .setLabel(`เปิด ${shortName} ×1`)
+        .setEmoji(b.emoji)
+        .setStyle(bk === "ssr_box" ? ButtonStyle.Danger : ButtonStyle.Primary)
+    );
+    if (qty >= 5) {
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`gacha:stash_open:${bk}:5`)
+          .setLabel("เปิด ×5")
+          .setStyle(ButtonStyle.Success)
+      );
+    }
+    if (qty >= 10) {
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`gacha:stash_open:${bk}:10`)
+          .setLabel("เปิด ×10")
+          .setStyle(ButtonStyle.Success)
+      );
+    } else if (qty >= 2 && qty !== 5) {
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`gacha:stash_open:${bk}:${qty}`)
+          .setLabel(`เปิดทั้งหมด (×${qty})`)
+          .setStyle(ButtonStyle.Success)
+      );
+    }
+    components.push(row);
+  }
+
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("gacha:stash_buy_menu")
+        .setLabel("ซื้อกล่องเก็บเพิ่ม")
+        .setEmoji("🛒")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId("gacha:menu")
+        .setLabel("หน้ากล่องสุ่ม")
+        .setEmoji("🎁")
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId("vault:menu:open")
+        .setLabel("คลังเก็บของ")
+        .setEmoji("📦")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return { embeds: [embed], components, files: [] };
 }
 
 function buildGachaRatesView() {
@@ -476,17 +832,71 @@ async function handleGachaCommand(message) {
 }
 
 async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
-  if (!interaction.isButton()) return false;
-  if (!interaction.customId.startsWith("gacha:")) return false;
+  if (!interaction.customId?.startsWith("gacha:")) return false;
 
   const userId = interaction.user.id;
   const parts = interaction.customId.split(":");
   const action = parts[1];
+
+  // Modal Submit: พิมพ์จำนวนซื้อกล่องเก็บเข้าคลังเอง
+  if (
+    interaction.isModalSubmit() &&
+    action === "stash_buy_modal_submit"
+  ) {
+    const boxKey = parts[2];
+    const respond = async (payload) => {
+      if (interaction.isFromMessage?.()) {
+        await interaction.update({ ...payload, attachments: [] });
+      } else {
+        await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+      }
+    };
+
+    if (isGachaLocked()) {
+      await respond({
+        content: GACHA_LOCKED_NOTICE,
+        embeds: [],
+        components: [],
+        files: [],
+      });
+      return true;
+    }
+
+    const raw = (interaction.fields.getTextInputValue("box_qty") || "").trim();
+    const qty = parseInt(raw.replace(/,/g, ""), 10);
+    const res = buyBoxToInventory(boxKey, userId, qty);
+    if (!res.ok) {
+      await respond(buildStashBuyQtyView(userId, boxKey, res.error));
+      return true;
+    }
+
+    await respond(
+      buildStashBuyQtyView(
+        userId,
+        boxKey,
+        `✅ ซื้อ ${res.box.emoji} **${res.box.name}** ×${res.qty} เก็บเข้าคลังเรียบร้อย! *(จ่าย -${fmt(res.totalCost)} G • ในคลังตอนนี้ ×${res.ownedNow} กล่อง)*`
+      )
+    );
+    return true;
+  }
+
+  if (!interaction.isButton()) return false;
+
   const isFromEphemeral = interaction.message?.flags?.has(
     MessageFlags.Ephemeral
   );
 
-  if (isGachaLocked() && (action === "menu" || action === "open")) {
+  if (
+    isGachaLocked() &&
+    (action === "menu" ||
+      action === "open" ||
+      action === "stash_buy_menu" ||
+      action === "stash_buy_pick" ||
+      action === "stash_buy_qty" ||
+      action === "stash_buy_modal" ||
+      action === "stash_open_menu" ||
+      action === "stash_open")
+  ) {
     const lockedPayload = {
       content: GACHA_LOCKED_NOTICE,
       embeds: [],
@@ -510,6 +920,317 @@ async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
       await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
     }
     return true;
+  }
+
+  if (action === "stash_buy_menu") {
+    const payload = buildStashBuyMenuView(userId);
+    if (isFromEphemeral) {
+      await interaction.update({ ...payload, attachments: [] });
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
+  if (action === "stash_buy_pick") {
+    const boxKey = parts[2];
+    const payload = buildStashBuyQtyView(userId, boxKey);
+    if (isFromEphemeral) {
+      await interaction.update({ ...payload, attachments: [] });
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
+  if (action === "stash_buy_modal") {
+    const boxKey = parts[2];
+    const box = GACHA_BOXES[boxKey];
+    if (!box) return true;
+    const eco = loadEconomy();
+    const user = getEconomyUser(eco, userId);
+    const maxAfford = Math.min(
+      MAX_STASH_BUY_QTY,
+      Math.floor(user.galleons / box.price)
+    );
+    const modal = new ModalBuilder()
+      .setCustomId(`gacha:stash_buy_modal_submit:${boxKey}`)
+      .setTitle(`ซื้อ ${box.name}`.slice(0, 45))
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId("box_qty")
+            .setLabel(`จำนวนที่ต้องการซื้อเก็บ (1 - ${Math.max(1, maxAfford)})`)
+            .setPlaceholder(`กล่องละ ${fmt(box.price)} G (สูงสุด ${MAX_STASH_BUY_QTY} กล่อง)`)
+            .setStyle(TextInputStyle.Short)
+            .setMinLength(1)
+            .setMaxLength(4)
+            .setRequired(true)
+        )
+      );
+    await interaction.showModal(modal);
+    return true;
+  }
+
+  if (action === "stash_buy_qty") {
+    const boxKey = parts[2];
+    const qty = parseInt(parts[3], 10) || 1;
+    const res = buyBoxToInventory(boxKey, userId, qty);
+    const payload = res.ok
+      ? buildStashBuyQtyView(
+          userId,
+          boxKey,
+          `✅ ซื้อ ${res.box.emoji} **${res.box.name}** ×${res.qty} เก็บเข้าคลังเรียบร้อย! *(จ่าย -${fmt(res.totalCost)} G • ในคลังตอนนี้ ×${res.ownedNow} กล่อง)*`
+        )
+      : buildStashBuyQtyView(userId, boxKey, res.error);
+    if (isFromEphemeral) {
+      await interaction.update({ ...payload, attachments: [] });
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
+  if (action === "stash_open_menu") {
+    const payload = buildStashOpenMenuView(userId);
+    if (isFromEphemeral) {
+      await interaction.update({ ...payload, attachments: [] });
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
+  if (action === "stash_open") {
+    const boxKey = parts[2];
+    const qty = Math.max(1, parseInt(parts[3], 10) || 1);
+    if (activeOpenLocks.has(userId)) {
+      await interaction.reply({
+        content: "⏳ รอกล่องเดิมเปิดเสร็จก่อนนะเพื่อน (อีก 1 วินาที)!",
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
+
+    const res = openStoredBox(boxKey, userId, qty);
+    if (!res.ok) {
+      const errView = buildStashOpenMenuView(userId, res.error);
+      if (isFromEphemeral) {
+        await interaction.update({ ...errView, attachments: [] });
+      } else {
+        await interaction.reply({ ...errView, flags: MessageFlags.Ephemeral });
+      }
+      return true;
+    }
+
+    activeOpenLocks.add(userId);
+    try {
+      // เปิดทีละ 1 กล่อง -> ใช้อนิเมชันรูเล็ตลุ้นเต็มรูปแบบเหมือนซื้อเปิดสด!
+      if (res.count === 1) {
+        const pull = res.results[0];
+        const rInfo = RARITIES[pull.rarity];
+        const doFakeout =
+          pull.rarity === "mythic" ||
+          pull.rarity === "ssr" ||
+          (pull.rarity === "epic" && Math.random() < 0.4);
+
+        const frame1 = {
+          embeds: [
+            new EmbedBuilder()
+              .setTitle(`${res.box.emoji} กำลังเปิด ${res.box.name} (จากคลัง)...`)
+              .setDescription(
+                `🎰 **รูเล็ตเวทมนตร์กำลังหมุน!**\n` +
+                  `${makeRouletteStrip("❓")}\n\n` +
+                  `${doFakeout ? RARITIES.rare.beam : rInfo.beam}`
+              )
+              .setColor(doFakeout ? RARITIES.rare.color : rInfo.color),
+          ],
+          components: [],
+          attachments: [],
+          files: [],
+        };
+
+        if (isFromEphemeral) {
+          await interaction.update(frame1);
+        } else {
+          await interaction.reply({ ...frame1, flags: MessageFlags.Ephemeral });
+        }
+
+        if (!fastMode) {
+          await sleep(850);
+          const frame2Desc = doFakeout
+            ? `🎰 **รูเล็ตชะลอความเร็ว... ทันใดนั้น!!**\n` +
+              `${makeRouletteStrip(rInfo.emoji)}\n\n` +
+              `⚡💥 **ลำแสงแตกพลิกล็อก!!** ${rInfo.beam}`
+            : `🎰 **รูเล็ตกำลังจะหยุดลงแล้ว...**\n` +
+              `${makeRouletteStrip(rInfo.emoji)}\n\n` +
+              `${rInfo.beam}`;
+          await interaction.editReply({
+            embeds: [
+              new EmbedBuilder()
+                .setTitle(
+                  `${res.box.emoji} ${doFakeout ? "⚡ พลิกล็อก!!" : "กำลังเผยรางวัล..."}`
+                )
+                .setDescription(frame2Desc)
+                .setColor(rInfo.color),
+            ],
+            components: [],
+          });
+          await sleep(850);
+        }
+
+        const pityTag = pull.wasPity
+          ? `\n🎯 **การันตี Pity ครบ ${SSR_PITY_LIMIT} ครั้งทำงาน!!**`
+          : "";
+        const revealEmbed = new EmbedBuilder()
+          .setTitle(`${rInfo.emoji} [${rInfo.label}] เปิดได้: ${pull.item.name}!!`)
+          .setDescription(
+            `${makeRouletteStrip(rInfo.emoji)}\n\n` +
+              `🎁 **รางวัล (เปิดจากคลัง):** **${pull.item.name}**\n` +
+              `✨ **ความสามารถ:** ${pull.item.desc}${pityTag}\n\n` +
+              `🎒 เหลือ ${res.box.emoji} **${res.box.name}** ในคลัง: **×${res.storedLeft} กล่อง**` +
+              (res.box.usesPity
+                ? ` • 🎯 Pity หีบต้องห้าม: **${res.pityNow}/${SSR_PITY_LIMIT}**`
+                : "")
+          )
+          .setColor(rInfo.color);
+
+        const actionRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`gacha:stash_open:${res.box.key}:1`)
+            .setLabel(`เปิดจากคลังอีก ×1 (เหลือ ${res.storedLeft})`)
+            .setEmoji(res.box.emoji)
+            .setStyle(ButtonStyle.Danger)
+            .setDisabled(res.storedLeft <= 0),
+          new ButtonBuilder()
+            .setCustomId("gacha:stash_open_menu")
+            .setLabel("เลือกกล่องในคลัง")
+            .setEmoji("🎁")
+            .setStyle(ButtonStyle.Primary),
+          new ButtonBuilder()
+            .setCustomId("vault:menu:open")
+            .setLabel("เปิดคลังเก็บของ")
+            .setEmoji("📦")
+            .setStyle(ButtonStyle.Secondary)
+        );
+
+        await interaction.editReply({
+          embeds: [revealEmbed],
+          components: [actionRow],
+        });
+
+        if (
+          pull.rarity === "epic" ||
+          pull.rarity === "ssr" ||
+          pull.rarity === "mythic"
+        ) {
+          const crown =
+            pull.rarity === "mythic"
+              ? "👑🌈 **MYTHIC แตก!! ทั้งตรอกไดแอกอนสั่นสะเทือน!!**"
+              : pull.rarity === "ssr"
+                ? "🌟🔥 **SSR แตก!! ดวงโคตรเทพ!!**"
+                : "🟣✨ **เปิดได้ของระดับ Epic!**";
+          await interaction.channel
+            ?.send(
+              `${crown} <@${userId}> เปิด ${res.box.emoji} **${res.box.name}** *(จากคลัง)* ได้รับ **${pull.item.name}**!!`
+            )
+            .catch(() => {});
+          if (onGachaPublicEvent) onGachaPublicEvent(interaction.channelId);
+        }
+        return true;
+      }
+
+      // เปิดรวดเดียวหลายกล่อง (×2 ถึง ×10) -> สรุปรางวัลเรียงจาก Mythic ลงมา!
+      const rankOrder = { mythic: 0, ssr: 1, epic: 2, rare: 3, common: 4 };
+      const sorted = [...res.results].sort(
+        (a, b) => (rankOrder[a.rarity] ?? 9) - (rankOrder[b.rarity] ?? 9)
+      );
+      const bestRarity = sorted[0]?.rarity || "epic";
+      const bestInfo = RARITIES[bestRarity] || RARITIES.epic;
+
+      const lines = sorted.map((p, idx) => {
+        const ri = RARITIES[p.rarity] || RARITIES.common;
+        const pityNote = p.wasPity ? " 🎯*(Pity!)*" : "";
+        return `${idx + 1}. ${ri.emoji} **[${ri.label}]** **${p.item?.name || p.itemKey}**${pityNote}`;
+      });
+
+      const batchEmbed = new EmbedBuilder()
+        .setTitle(
+          `${res.box.emoji} เปิดรวดเดียว ${res.box.name} ×${res.count} กล่อง!!`
+        )
+        .setDescription(
+          `${bestInfo.beam}\n\n` +
+            `${lines.join("\n")}\n\n` +
+            `🎒 เหลือ ${res.box.emoji} **${res.box.name}** ในคลัง: **×${res.storedLeft} กล่อง**` +
+            (res.box.usesPity
+              ? ` • 🎯 Pity หีบต้องห้าม: **${res.pityNow}/${SSR_PITY_LIMIT}**`
+              : "")
+        )
+        .setColor(bestInfo.color);
+
+      const batchRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(
+            `gacha:stash_open:${res.box.key}:${Math.min(res.count, Math.max(1, res.storedLeft))}`
+          )
+          .setLabel(
+            res.storedLeft > 0
+              ? `เปิดต่ออีก ×${Math.min(res.count, res.storedLeft)} (เหลือ ${res.storedLeft})`
+              : "หมดกล่องในคลังแล้ว"
+          )
+          .setEmoji(res.box.emoji)
+          .setStyle(ButtonStyle.Danger)
+          .setDisabled(res.storedLeft <= 0),
+        new ButtonBuilder()
+          .setCustomId("gacha:stash_open_menu")
+          .setLabel("เลือกกล่องในคลัง")
+          .setEmoji("🎁")
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId("vault:menu:open")
+          .setLabel("เปิดคลังเก็บของ")
+          .setEmoji("📦")
+          .setStyle(ButtonStyle.Secondary)
+      );
+
+      if (isFromEphemeral) {
+        await interaction.update({
+          embeds: [batchEmbed],
+          components: [batchRow],
+          attachments: [],
+          files: [],
+        });
+      } else {
+        await interaction.reply({
+          embeds: [batchEmbed],
+          components: [batchRow],
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      const highlights = sorted.filter(
+        (p) => p.rarity === "mythic" || p.rarity === "ssr"
+      );
+      if (highlights.length > 0) {
+        const hasMythic = highlights.some((p) => p.rarity === "mythic");
+        const crown = hasMythic
+          ? "👑🌈 **MYTHIC แตกจากการเปิดกล่องยกชุด!!**"
+          : "🌟🔥 **SSR แตกจากการเปิดกล่องยกชุด!!**";
+        const names = highlights
+          .slice(0, 5)
+          .map((p) => `${RARITIES[p.rarity].emoji} **${p.item?.name || p.itemKey}**`)
+          .join(", ");
+        await interaction.channel
+          ?.send(
+            `${crown} <@${userId}> เปิด ${res.box.emoji} **${res.box.name}** ×${res.count} *(จากคลัง)* ได้: ${names}!!`
+          )
+          .catch(() => {});
+        if (onGachaPublicEvent) onGachaPublicEvent(interaction.channelId);
+      }
+      return true;
+    } finally {
+      activeOpenLocks.delete(userId);
+    }
   }
 
   if (action === "rates") {
@@ -676,6 +1397,7 @@ async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
 
 module.exports = {
   GACHA_BOXES,
+  BOX_INV_KEYS,
   RARITIES,
   LOOT_POOLS,
   WIZARD_EXCLUSIVE_POOLS,
@@ -686,6 +1408,9 @@ module.exports = {
   setGachaLocked,
   rollBoxItem,
   rollFreeBoxDrop,
+  buyBoxToInventory,
+  openStoredBox,
+  buildStashOpenMenuView,
   isGachaCommand,
   buildGachaMenuView,
   handleGachaCommand,
