@@ -44,6 +44,8 @@ const { getJailStatus } = require("./jail");
 const { getHospitalStatus, sendToHospital } = require("./hospital");
 
 const MAX_FLOOR = 30;
+const DE_MAX_FLOOR = 50; // ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (50 ชั้น)
+const DE_UNLOCK_OLD_FLOOR = 25; // ต้องผ่านหอคอยฮอกวอตส์ชั้น 25 ก่อน!
 const PARTY_MIN_PLAYERS = 2; // ลงตี้ได้ตั้งแต่ 2 คนขึ้นไป ไม่จำกัดจำนวนคน!
 const PARTY_LOBBY_TTL_MS = 2 * 60 * 1000;
 const PARTY_TURN_TIMEOUT_MS = 15 * 1000;
@@ -199,7 +201,228 @@ function getZoneForFloor(floor) {
   return ZONES.find((z) => floor >= z.start && floor <= z.end) || ZONES[0];
 }
 
-function getFloorSpec(floor) {
+// ===== ☠️ ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (10 โซน • 50 ชั้น • ของดรอปดีกว่าเดิม + ลุ้นกล่องสุ่ม!) =====
+const DE_ZONES = [
+  {
+    index: 1,
+    start: 1,
+    end: 5,
+    emoji: "🏚️",
+    name: "คฤหาสน์ริดเดิลร้าง",
+    mobs: ["สาวกหน้ากากดำ", "งูอาถรรพ์ริดเดิล", "ยามเสพความตายฝึกหัด", "มือสังหารเงา"],
+    bossName: "🐍 นากินีอสรพิษทมิฬ",
+    bossSkill: "เขี้ยวพิษฮอร์ครักซ์รัดสังหาร",
+    bossTrophy: "เกล็ดอสรพิษนากินี",
+    gems: ["sapphire", "amethyst"],
+  },
+  {
+    index: 2,
+    start: 6,
+    end: 10,
+    emoji: "🌑",
+    name: "ป่าอาถรรพ์ผู้เสพความตาย",
+    mobs: ["นักล่าสนัชเชอร์", "มนุษย์หมาป่าคลั่ง", "นักเวทศาสตร์มืดเร่ร่อน", "สุนัขล่าเนื้อทมิฬ"],
+    bossName: "🐺 เฟนเรียร์ เกรย์แบ็ก (อัลฟ่าคลั่ง)",
+    bossSkill: "กรงเล็บสีเลือดฉีกกระชากทั้งสนาม",
+    bossTrophy: "กรงเล็บอัลฟ่าเกรย์แบ็ก",
+    gems: ["sapphire", "amethyst", "ruby"],
+  },
+  {
+    index: 3,
+    start: 11,
+    end: 15,
+    emoji: "🏛️",
+    name: "กองปริศนากระทรวงต้องคำสาป",
+    mobs: ["ผู้เสพความตายหน้ากากเงิน", "ผู้คุมลูกแก้วพยากรณ์", "นักฆ่าในเงาเสาหิน", "องครักษ์มัลฟอย"],
+    bossName: "🎭 ลูเซียส มัลฟอย (ขุนนางหน้ากากเงิน)",
+    bossSkill: "ไม้เท้าหัวอสรพิษฟาดสายฟ้ามืด",
+    bossTrophy: "หน้ากากเงินตระกูลมัลฟอย",
+    gems: ["amethyst", "ruby"],
+  },
+  {
+    index: 4,
+    start: 16,
+    end: 20,
+    emoji: "⛓️",
+    name: "คุกใต้ดินคฤหาสน์มัลฟอย",
+    mobs: ["ผู้คุมทรมานคุกใต้ดิน", "วิญญาณนักโทษอาฆาต", "ผู้เสพความตายมือเปื้อนเลือด", "นักรบศาสตร์มืด"],
+    bossName: "🩸 ปีเตอร์ เพ็ตติกรูว์ (หางหนอนมือเงิน)",
+    bossSkill: "มือเงินเวทมนตร์รัดวิญญาณ",
+    bossTrophy: "มือเงินเวทมนตร์",
+    gems: ["amethyst", "ruby"],
+  },
+  {
+    index: 5,
+    start: 21,
+    end: 25,
+    emoji: "🔥",
+    name: "หอคอยศาสตร์มืดแคร์โรว์",
+    mobs: ["อาจารย์ศาสตร์มืดเถื่อน", "ผู้คลั่งเพลิงปีศาจ", "ขุนพลโดโลฮอฟเงา", "นักรบตรามาร"],
+    bossName: "🔥 พี่น้องแคร์โรว์ & อันโตนิน โดโลฮอฟ",
+    bossSkill: "เพลิงปีศาจ & คำสาปสีม่วงทะลวงเกราะ",
+    bossTrophy: "ตราเพลิงศาสตร์มืดแคร์โรว์",
+    gems: ["amethyst", "ruby"],
+  },
+  {
+    index: 6,
+    start: 26,
+    end: 30,
+    emoji: "⚡",
+    name: "สะพานฮอกวอตส์ทมิฬ",
+    mobs: ["กองทัพยักษ์ภูเขา", "แมงมุมยักษ์อาราก็อกคลั่ง", "กองพันผู้เสพความตาย", "ผู้ร่ายคำสาปต้องห้าม"],
+    bossName: "⚡ บาร์ตี้ เคราช์ จูเนียร์ (คำสาปคลั่ง)",
+    bossSkill: "มหาคำสาปโทษผิดสถานเดียวต่อเนื่อง",
+    bossTrophy: "ขวดน้ำยาสรรพรสต้องห้าม",
+    gems: ["amethyst", "ruby"],
+  },
+  {
+    index: 7,
+    start: 31,
+    end: 35,
+    emoji: "❄️",
+    name: "วิหารน้ำแข็งอัซคาบันทมิฬ",
+    mobs: ["ฝูงผู้คุมวิญญาณกระหายเลือด", "เงาแห่งความสิ้นหวังขั้นสุด", "อัศวินน้ำแข็งศาสตร์มืด", "ผู้เฝ้าประตูอเวจี"],
+    bossName: "👻 ราชาผู้คุมวิญญาณแห่งความสิ้นหวัง",
+    bossSkill: "จุมพิตเยือกแข็งสูบวิญญาณทั้งสนาม",
+    bossTrophy: "มงกุฎน้ำแข็งผู้คุมวิญญาณ",
+    gems: ["amethyst", "ruby"],
+  },
+  {
+    index: 8,
+    start: 36,
+    end: 40,
+    emoji: "🗡️",
+    name: "โถงสังหารตระกูลเลสแตรงจ์",
+    mobs: ["มือสังหารเลสแตรงจ์", "ราชินีคำสาปกรีดแทง", "องครักษ์โหดอำมหิต", "ปีศาจคลั่งแห่งตรามาร"],
+    bossName: "💀 เบลลาทริกซ์ เลสแตรงจ์ (ร่างคลั่งสมบูรณ์)",
+    bossSkill: "พายุกรีดแทง & กริชเงินสังหารหมู่",
+    bossTrophy: "กริชเงินต้องคำสาปเบลลาทริกซ์",
+    gems: ["ruby"],
+  },
+  {
+    index: 9,
+    start: 41,
+    end: 45,
+    emoji: "🌌",
+    name: "แท่นบูชาฮอร์ครักซ์ทั้งเจ็ด",
+    mobs: ["เงาสมุดบันทึกริดเดิล", "วิญญาณแหวนก๊อนท์", "อาถรรพ์ล็อกเกตสลิธีริน", "เพลิงรัดเกล้าเรเวนคลอ"],
+    bossName: "🌌 เงาฮอร์ครักซ์ทั้งเจ็ด (Seven Horcruxes)",
+    bossSkill: "คำสาปวิญญาณอมตะกลืนกินทั้งมิติ",
+    bossTrophy: "เศษวิญญาณฮอร์ครักซ์",
+    gems: ["ruby"],
+  },
+  {
+    index: 10,
+    start: 46,
+    end: 50,
+    emoji: "👑",
+    name: "บัลลังก์จอมมารผู้เป็นอมตะ",
+    mobs: ["ขุนพลเงาผู้เสพความตาย", "ผู้พิทักษ์ไม้เอลเดอร์ทมิฬ", "จตุรอาชาแห่งตรามาร", "ร่างแยกจอมมาร"],
+    bossName: "👑💀 ลอร์ดโวลเดอมอร์ (ร่างอมตะครองไม้เอลเดอร์)",
+    bossSkill: "อะวาดา เคดาฟรา พิพากษาอเวจีทั้งสนาม",
+    bossTrophy: "ตรามารจอมมารอมตะ",
+    gems: ["ruby"],
+  },
+];
+
+function getDeZoneForFloor(floor) {
+  return DE_ZONES.find((z) => floor >= z.start && floor <= z.end) || DE_ZONES[0];
+}
+
+function normalizeDungeonKey(key) {
+  return key === "deatheater" ? "deatheater" : "hogwarts";
+}
+
+function hasUnlockedDeathEaterDungeon(rUser) {
+  return (
+    (rUser?.highestCleared || 0) >= DE_UNLOCK_OLD_FLOOR ||
+    (rUser?.maxFloor || 1) > DE_UNLOCK_OLD_FLOOR
+  );
+}
+
+function getDeathEaterLockMessage(rUser) {
+  const cleared = rUser?.highestCleared || 0;
+  return (
+    `🔒 **ยังไม่ปลดล็อก ☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)!**\n` +
+    `ต้องพิชิต **🏰 หอคอยฮอกวอตส์ให้ผ่านชั้น ${DE_UNLOCK_OLD_FLOOR}** ก่อนจึงจะเข้าดันเจี้ยนนี้ได้!\n` +
+    `*(ความคืบหน้าปัจจุบันของคุณ: พิชิตหอคอยฮอกวอตส์สูงสุด **ชั้น ${cleared}/${DE_UNLOCK_OLD_FLOOR}**)*`
+  );
+}
+
+function getFloorSpec(floor, dungeonKey = "hogwarts") {
+  const dKey = normalizeDungeonKey(dungeonKey);
+
+  // ===== ☠️ ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (50 ชั้น) =====
+  if (dKey === "deatheater") {
+    const f = Math.max(1, Math.min(DE_MAX_FLOOR, Math.floor(floor)));
+    const zone = getDeZoneForFloor(f);
+    const isBoss = f % 5 === 0;
+    const isNightmare = true;
+    const isAbyssZone = f >= 11;
+    const isAbyssBoss = isBoss && f >= 15;
+    const isApexBoss = isBoss && f >= 40; // บอสชั้น 40, 45, 50 มีลบล้างสกิลทั้งหมด + สะท้อนสกิล 100%!
+
+    const enemyName = isBoss
+      ? zone.bossName
+      : `${zone.emoji} ${zone.mobs[(f - 1) % zone.mobs.length]}`;
+
+    const bossHpMult = isBoss
+      ? f >= 50
+        ? 1.95
+        : f >= 40
+          ? 1.75
+          : 1.5
+      : 1.0;
+    const baseHp = Math.round(
+      (4200 + f * 650 + Math.pow(f, 1.85) * 14) * bossHpMult
+    );
+    const minDmg = Math.round((105 + f * 4.4) * (isBoss ? 1.2 : 1.0));
+    const maxDmg = Math.round((155 + f * 6.4) * (isBoss ? 1.22 : 1.0));
+
+    const staminaCost = f <= 20 ? 25 : 30;
+    const goldMin =
+      f >= 50
+        ? 500000
+        : Math.round((1800 + f * 700 + f * f * 35) * (isBoss ? 2.2 : 1.0));
+    const goldMax =
+      f >= 50
+        ? 750000
+        : Math.round(goldMin * 1.45);
+    const xpReward = Math.round((260 + f * 42) * (isBoss ? 1.8 : 1.0));
+
+    const hospitalSeverity = "heavy";
+    const hospitalMinutes = 30;
+    const hospitalCost = f >= 45 ? 30000 : f >= 30 ? 22000 : 16000;
+
+    return {
+      dungeonKey: "deatheater",
+      dungeonName: "☠️ ป้อมผู้เสพความตาย",
+      maxFloor: DE_MAX_FLOOR,
+      isDeathEater: true,
+      floor: f,
+      zone,
+      isBoss,
+      isApexBoss,
+      isNightmare,
+      isAbyssZone,
+      isAbyssBoss,
+      diffMult: 2.0,
+      enemyName,
+      bossSkill: zone.bossSkill,
+      baseHp,
+      minDmg,
+      maxDmg,
+      staminaCost,
+      goldMin,
+      goldMax,
+      xpReward,
+      hospitalSeverity,
+      hospitalMinutes,
+      hospitalCost,
+    };
+  }
+
+  // ===== 🏰 ดันเจี้ยนที่ 1: หอคอยฮอกวอตส์ (30 ชั้น — เดิม) =====
   const f = Math.max(1, Math.min(MAX_FLOOR, Math.floor(floor)));
   const zone = getZoneForFloor(f);
   const isApexBoss = f >= 29; // ชั้น 29–30: มหาบอสอเวจีระดับเทพ (โหดกว่าเดิมมากๆ + ลบล้างสกิลทั้งหมด + สะท้อนสกิลกลับ!)
@@ -262,6 +485,10 @@ function getFloorSpec(floor) {
             : 150;
 
   return {
+    dungeonKey: "hogwarts",
+    dungeonName: "🏰 หอคอยฮอกวอตส์",
+    maxFloor: MAX_FLOOR,
+    isDeathEater: false,
     floor: f,
     zone,
     isBoss,
@@ -390,52 +617,91 @@ function grantDungeonVictoryRewards(userId, spec) {
 
   const drops = [];
 
-  // 1) ดรอปอัญมณี (ชั้น 1-19: 45% ทั่วไป / 100% บอส | ชั้น 20+: 80% ทั่วไปได้ 1-2 เม็ด / 100% บอสได้ 3 เม็ด!)
-  const gemChance = spec.isBoss ? 1.0 : spec.isNightmare ? 0.8 : 0.45;
-  if (Math.random() < gemChance) {
+  // 1) ดรอปอัญมณี (ป้อมผู้เสพฯ 100% ทุกชั้น 2–6 เม็ด! | ฮอกวอตส์เหมือนเดิม)
+  if (spec.isDeathEater) {
     const gKey = spec.zone.gems[randInt(0, spec.zone.gems.length - 1)];
-    const qty = spec.isNightmare
-      ? spec.isBoss
-        ? 3
-        : randInt(1, 2)
-      : 1;
+    const qty = spec.isBoss ? randInt(4, 6) : randInt(2, 3);
     ecoUser.gems[gKey] = (ecoUser.gems[gKey] || 0) + qty;
     drops.push(`${GEMS[gKey].emoji} **${GEMS[gKey].name}** ×${qty}`);
+  } else {
+    const gemChance = spec.isBoss ? 1.0 : spec.isNightmare ? 0.8 : 0.45;
+    if (Math.random() < gemChance) {
+      const gKey = spec.zone.gems[randInt(0, spec.zone.gems.length - 1)];
+      const qty = spec.isNightmare
+        ? spec.isBoss
+          ? 3
+          : randInt(1, 2)
+        : 1;
+      ecoUser.gems[gKey] = (ecoUser.gems[gKey] || 0) + qty;
+      drops.push(`${GEMS[gKey].emoji} **${GEMS[gKey].name}** ×${qty}`);
+    }
   }
 
-  // 2) ดรอปน้ำยา / ม้วนคาถาต้องห้าม (ชั้น 20+ ดรอปถี่ขึ้น และบอสชั้น 20+ การันตี 100%!)
-  const itemChance = spec.isNightmare
-    ? spec.isBoss
+  // 2) ดรอปน้ำยา / ม้วนคาถาต้องห้าม (ป้อมผู้เสพฯ ดรอปของเกรดสูงถี่กว่ามาก!)
+  if (spec.isDeathEater) {
+    const deItemChance = spec.isBoss ? 1.0 : 0.75;
+    if (Math.random() < deItemChance) {
+      const dePool = [
+        "heal_elixir",
+        "mana_elixir",
+        "felix_felicis",
+        "crucio_scroll",
+        "imperio_scroll",
+        "avada_scroll",
+      ];
+      if (spec.floor >= 20) dePool.push("phoenix_feather", "avada_scroll");
+      const pickedKey = dePool[randInt(0, dePool.length - 1)];
+      const qty = spec.isBoss && spec.floor >= 30 ? 2 : 1;
+      ecoUser.inventory[pickedKey] = (ecoUser.inventory[pickedKey] || 0) + qty;
+      drops.push(`📦 **${SHOP_ITEMS[pickedKey]?.name || pickedKey}** ×${qty}`);
+    }
+  } else {
+    const itemChance = spec.isNightmare
+      ? spec.isBoss
+        ? 1.0
+        : 0.45
+      : spec.isBoss
+      ? 0.65
+      : 0.22;
+    if (Math.random() < itemChance) {
+      const pool = ["pepperup", "episkey_kit"];
+      if (spec.floor >= 8) pool.push("felix_felicis");
+      if (spec.floor >= 11) pool.push("sectum_scroll");
+      if (spec.floor >= 16) pool.push("crucio_scroll");
+      if (spec.floor >= 20) pool.push("imperio_scroll");
+      if (spec.isBoss && spec.floor >= 20) pool.push("avada_scroll");
+
+      const pickedKey = pool[randInt(0, pool.length - 1)];
+      ecoUser.inventory[pickedKey] = (ecoUser.inventory[pickedKey] || 0) + 1;
+      drops.push(`📦 **${SHOP_ITEMS[pickedKey]?.name || pickedKey}** ×1`);
+    }
+  }
+
+  // 3) ถ้วยรางวัลของสะสมตำนานจากบอสทุก 5 ชั้น
+  const trophyChance = spec.isDeathEater
+    ? spec.floor === 50 || spec.floor === 25
       ? 1.0
-      : 0.45
-    : spec.isBoss
-    ? 0.65
-    : 0.22;
-  if (Math.random() < itemChance) {
-    const pool = ["pepperup", "episkey_kit"];
-    if (spec.floor >= 8) pool.push("felix_felicis");
-    if (spec.floor >= 11) pool.push("sectum_scroll");
-    if (spec.floor >= 16) pool.push("crucio_scroll");
-    if (spec.floor >= 20) pool.push("imperio_scroll");
-    if (spec.isBoss && spec.floor >= 20) pool.push("avada_scroll");
-
-    const pickedKey = pool[randInt(0, pool.length - 1)];
-    ecoUser.inventory[pickedKey] = (ecoUser.inventory[pickedKey] || 0) + 1;
-    drops.push(`📦 **${SHOP_ITEMS[pickedKey]?.name || pickedKey}** ×1`);
-  }
-
-  // 3) ถ้วยรางวัลของสะสมตำนานจากบอสทุก 5 ชั้น (ชั้น 20+ โอกาส 65% หรือ 100% ชั้น 30!)
-  const trophyChance = spec.floor === 30 ? 1.0 : spec.isNightmare ? 0.65 : 0.4;
+      : 0.75
+    : spec.floor === 30
+      ? 1.0
+      : spec.isNightmare
+        ? 0.65
+        : 0.4;
   if (spec.isBoss && Math.random() < trophyChance) {
     const trophy = spec.zone.bossTrophy;
     ecoUser.customItems[trophy] = (ecoUser.customItems[trophy] || 0) + 1;
     drops.push(`🏆 **${trophy}** ×1`);
   }
 
-  // 4) 🌟 ไข่สัตว์ในตำนานดรอป % น้อยมากๆ จากบอสดันเจี้ยนชั้น 15–30! (0.1% / 0.2% / 0.35% / 0.5%)
-  if (spec.isBoss && spec.floor >= 15) {
-    const legEggChance =
-      spec.floor >= 30
+  // 4) 🌟 ไข่สัตว์ในตำนานดรอป % น้อยจากบอสใหญ่!
+  if (spec.isBoss && (spec.isDeathEater || spec.floor >= 15)) {
+    const legEggChance = spec.isDeathEater
+      ? spec.floor >= 45
+        ? 0.01
+        : spec.floor >= 25
+          ? 0.006
+          : 0.004
+      : spec.floor >= 30
         ? 0.005
         : spec.floor >= 25
           ? 0.0035
@@ -445,14 +711,57 @@ function grantDungeonVictoryRewards(userId, spec) {
     if (Math.random() < legEggChance) {
       const r = Math.random();
       const pickedEgg =
-        r < 0.1 ? "egg_dragon" : r < 0.55 ? "egg_phoenix" : "egg_basilisk";
+        r < 0.15 ? "egg_dragon" : r < 0.58 ? "egg_phoenix" : "egg_basilisk";
       ecoUser.inventory[pickedEgg] = (ecoUser.inventory[pickedEgg] || 0) + 1;
       drops.push(`🌟 **${SHOP_ITEMS[pickedEgg].name}** ×1!!`);
     }
   }
 
-  // 5) 👑 รางวัลพิชิตบอสชั้น 30: การันตีสุ่มของจากหีบต้องห้าม SSR 1 ชิ้นทันที!
-  if (spec.floor >= 30) {
+  // 5) 🎁 ดรอปกล่องสุ่มเข้าคลังในดันเจี้ยนผู้เสพความตาย! (box_student / box_wizard / box_ssr)
+  if (spec.isDeathEater) {
+    let droppedBoxKey = null;
+    let droppedBoxQty = 1;
+    if (spec.floor >= 50 && spec.isBoss) {
+      droppedBoxKey = "box_ssr";
+      droppedBoxQty = Math.random() < 0.3 ? 2 : 1; // บอสชั้น 50 การันตีหีบ SSR ×1 (ลุ้น ×2!)
+    } else if (spec.isBoss) {
+      const roll = Math.random();
+      if (spec.floor >= 40) {
+        droppedBoxKey = roll < 0.35 ? "box_ssr" : "box_wizard";
+      } else if (spec.floor >= 25) {
+        droppedBoxKey = roll < 0.18 ? "box_ssr" : roll < 0.73 ? "box_wizard" : "box_student";
+      } else {
+        if (roll < 0.06) droppedBoxKey = "box_ssr";
+        else if (roll < 0.4) droppedBoxKey = "box_wizard";
+        else if (roll < 0.85) droppedBoxKey = "box_student";
+      }
+    } else {
+      const roll = Math.random();
+      if (spec.floor >= 31) {
+        if (roll < 0.05) droppedBoxKey = "box_ssr";
+        else if (roll < 0.25) droppedBoxKey = "box_wizard";
+        else if (roll < 0.45) droppedBoxKey = "box_student";
+      } else if (spec.floor >= 16) {
+        if (roll < 0.02) droppedBoxKey = "box_ssr";
+        else if (roll < 0.16) droppedBoxKey = "box_wizard";
+        else if (roll < 0.38) droppedBoxKey = "box_student";
+      } else {
+        if (roll < 0.08) droppedBoxKey = "box_wizard";
+        else if (roll < 0.3) droppedBoxKey = "box_student";
+      }
+    }
+
+    if (droppedBoxKey && SHOP_ITEMS[droppedBoxKey]) {
+      ecoUser.inventory[droppedBoxKey] =
+        (ecoUser.inventory[droppedBoxKey] || 0) + droppedBoxQty;
+      drops.push(
+        `🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS[droppedBoxKey].name}** ×${droppedBoxQty}!!`
+      );
+    }
+  }
+
+  // 6) 👑 รางวัลพิชิตบอสชั้น 30 (หอคอยฮอกวอตส์): การันตีสุ่มของจากหีบต้องห้าม SSR 1 ชิ้นทันที!
+  if (!spec.isDeathEater && spec.floor >= 30) {
     const rolled = rollFreeBoxDrop("ssr_box");
     if (rolled?.itemKey) {
       ecoUser.inventory[rolled.itemKey] =
@@ -471,19 +780,38 @@ function grantDungeonVictoryRewards(userId, spec) {
   }
 
   saveEconomy(eco);
-  if (spec.floor >= 30) flushAllCaches();
+  if (spec.isDeathEater || spec.floor >= 30) flushAllCaches();
 
-  // EXP + เลเวลอัป + ปลดล็อกชั้นถัดไป
+  // EXP + เลเวลอัป + ปลดล็อกชั้นถัดไป (แยกความคืบหน้าของ 2 ดันเจี้ยนชัดเจน!)
   const finalXp = spec.xpReward * (usedExpCandle ? 2 : 1);
   rUser.xp += finalXp;
   rUser.clearedRuns += 1;
   if (spec.isBoss) rUser.bossesKilled += 1;
-  if (spec.floor > rUser.highestCleared) rUser.highestCleared = spec.floor;
 
   let unlockedNext = false;
-  if (spec.floor >= rUser.maxFloor && rUser.maxFloor < MAX_FLOOR) {
-    rUser.maxFloor = spec.floor + 1;
-    unlockedNext = true;
+  let unlockedDeathEaterNow = false;
+  let nextFloor = spec.floor;
+
+  if (spec.isDeathEater) {
+    if (spec.floor > (rUser.deHighestCleared || 0)) {
+      rUser.deHighestCleared = spec.floor;
+    }
+    if (spec.floor >= (rUser.deMaxFloor || 1) && (rUser.deMaxFloor || 1) < DE_MAX_FLOOR) {
+      rUser.deMaxFloor = spec.floor + 1;
+      unlockedNext = true;
+    }
+    nextFloor = rUser.deMaxFloor || 1;
+  } else {
+    const hadDeBefore = hasUnlockedDeathEaterDungeon(rUser);
+    if (spec.floor > rUser.highestCleared) rUser.highestCleared = spec.floor;
+    if (spec.floor >= rUser.maxFloor && rUser.maxFloor < MAX_FLOOR) {
+      rUser.maxFloor = spec.floor + 1;
+      unlockedNext = true;
+    }
+    if (!hadDeBefore && hasUnlockedDeathEaterDungeon(rUser)) {
+      unlockedDeathEaterNow = true;
+    }
+    nextFloor = rUser.maxFloor;
   }
 
   let leveledUp = 0;
@@ -515,7 +843,8 @@ function grantDungeonVictoryRewards(userId, spec) {
     leveledUp,
     newLevel: rUser.level,
     unlockedNext,
-    nextFloor: rUser.maxFloor,
+    unlockedDeathEaterNow,
+    nextFloor,
   };
 }
 
@@ -554,21 +883,21 @@ function getBestScrollInInventory(userId) {
   return null;
 }
 
-// ===== แผงหลักห้อง #ดันเจี้ยน =====
+// ===== แผงหลักห้อง #ดันเจี้ยน (รองรับ 2 ดันเจี้ยน: หอคอยฮอกวอตส์ 30 ชั้น & ป้อมปราการผู้เสพความตาย 50 ชั้น!) =====
 function buildDungeonPanelPayload() {
   const banner = buildDungeonBannerAttachment();
 
   const embed = new EmbedBuilder()
-    .setTitle("🏰 หอคอยดันเจี้ยนฮอกวอตส์ 30 ชั้น | Hogwarts Boss Tower")
+    .setTitle("🏰 ระบบดันเจี้ยนฮอกวอตส์ & ป้อมผู้เสพความตาย | Boss Towers")
     .setDescription(
-      "ท้าทายมอนสเตอร์และบอสยักษ์ตลอด **30 ชั้น** เพื่อสะสม **EXP อัปเลเวล**, เหรียญ **Galleons**, อัญมณีตีบวกไม้ และของระดับตำนาน!\n\n" +
-        "• 🌲 **ชั้น 1–5:** ป่าต้องห้าม *(บอส: 🕷️ อาราก็อก)* | 🕯️ **ชั้น 6–10:** คุกใต้ดิน *(บอส: 🧌 โทรลล์)*\n" +
-        "• 🐍 **ชั้น 11–15:** ห้องแห่งความลับ *(บอส: 🐍 บาซิลิสก์)* | 👻 **ชั้น 16–20:** อัซคาบันร้าง *(บอส: 👻 ผู้คุมวิญญาณ)*\n" +
-        "• 🐉 **ชั้น 21–25:** รังมังกร *(บอส: 🐉 มังกรฮังการี)* | 💀 **ชั้น 26–30:** วิหารศาสตร์มืด *(บอส: 💀 โวลเดอมอร์)*\n\n" +
-        "⚡ **ใช้สเตมิน่า:** ชั้น 1–10 (`15 ⚡`) • ชั้น 11–20 (`20 ⚡`) • ชั้น 21–30 (`25 ⚡`)\n" +
-        "💀 **โหมดนรก (ชั้น 20+):** เลือด & ดาเมจ **×2** + ตีหมู่ AoE + บอสฮีล + คลั่ง *(รางวัลเงิน ×2 • EXP ×1.8)*\n" +
-        "🌌 **บอสอเวจี (ชั้น 25–30):** โคตรโหดระดับเรดบอส! ตีหมู่แรง • ดูดเลือด • เกราะเวท & เกราะสะท้อน 30% • สกิลตำนาน • 🧠 บังคับจิตใจตีกันเอง • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง (20% HP)!** *(⚠️ แพ้ชั้น 25+ ค่ารักษาด่วน **15,000–25,000 G**!)*\n" +
-        "⭐ **อัปเลเวล:** ทุก 1 เลเวลได้ **+10 Max HP** • **+2 ดาเมจ** • **ลดโอกาสร่ายคาถาพลาด** + ฟื้นสเตมิน่าเต็ม 100% ทันที! *(ใช้พลังไม้ตีบวก + น้ำยา/ม้วนคาถาได้จริง!)*"
+      "ท้าทายมอนสเตอร์และบอสยักษ์เพื่อสะสม **EXP อัปเลเวล**, เหรียญ **Galleons**, อัญมณีตีบวกไม้, ของตำนาน และ **กล่องสุ่มฟรี!**\n\n" +
+        "**🏰 ดันเจี้ยน 1: หอคอยฮอกวอตส์ (30 ชั้น)**\n" +
+        "• 🌲 ชั้น 1–5 ป่าต้องห้าม • 🕯️ ชั้น 6–10 คุกใต้ดิน • 🐍 ชั้น 11–15 ห้องแห่งความลับ\n" +
+        "• 👻 ชั้น 16–20 อัซคาบันร้าง • 🐉 ชั้น 21–25 รังมังกร • 💀 ชั้น 26–30 วิหารศาสตร์มืด *(บอสชั้น 30 การันตี 300K+ G & ของหีบ SSR×1!)*\n\n" +
+        "**☠️ ดันเจี้ยน 2: ป้อมปราการผู้เสพความตาย (50 ชั้น • ใหม่!!)**\n" +
+        "• 🔓 **เงื่อนไขปลดล็อก:** ต้องผ่าน **หอคอยฮอกวอตส์ชั้น 25** ก่อน!\n" +
+        "• ⚔️ 10 โซนสุดโหดตั้งแต่นากินี, เกรย์แบ็ก, มัลฟอย, เบลลาทริกซ์ ยัน **👑💀 ลอร์ดโวลเดอมอร์ร่างอมตะ (ชั้น 50)**!\n" +
+        "• 🎁 **ของดรอปดีกว่าเดิมหลายเท่า:** เงิน & EXP มหาศาล • อัญมณี 100% ทุกชั้น • น้ำยา/ม้วนเกรดสูง • **มีโอกาสดรอปกล่องสุ่มเข้าคลัง (`📦 นักเรียน / 🔮 พ่อมด / 👑 หีบ SSR`) เมื่อชนะ!** *(บอสชั้น 50 การันตี 500K–750K G + 👑 หีบ SSR ×1–2 กล่อง!)*"
     )
     .setColor(0x8e44ad);
 
@@ -578,41 +907,59 @@ function buildDungeonPanelPayload() {
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId("dungeon:solo:highest")
-      .setLabel("ลุยชั้นสูงสุด (เดี่ยว)")
+      .setCustomId("dungeon:solo:highest:hogwarts")
+      .setLabel("ลุยสูงสุด: ฮอกวอตส์")
       .setEmoji("⚔️")
-      .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId("dungeon:solo:pick")
-      .setLabel("เลือกชั้นฟาร์ม (เดี่ยว)")
-      .setEmoji("🗺️")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
-      .setCustomId("dungeon:party:pick")
-      .setLabel("เปิดตี้ลงดัน (ไม่จำกัดคน)")
+      .setCustomId("dungeon:solo:pick:hogwarts")
+      .setLabel("เลือกชั้น: ฮอกวอตส์")
+      .setEmoji("🗺️")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("dungeon:party:pick:hogwarts")
+      .setLabel("เปิดตี้: ฮอกวอตส์")
       .setEmoji("👥")
       .setStyle(ButtonStyle.Success)
   );
 
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
+      .setCustomId("dungeon:solo:highest:deatheater")
+      .setLabel("ลุยสูงสุด: ผู้เสพฯ (50 ชั้น)")
+      .setEmoji("☠️")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("dungeon:solo:pick:deatheater")
+      .setLabel("เลือกชั้น: ผู้เสพฯ")
+      .setEmoji("🌑")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("dungeon:party:pick:deatheater")
+      .setLabel("เปิดตี้: ผู้เสพฯ (50 ชั้น)")
+      .setEmoji("🔥")
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  const row3 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
       .setCustomId("dungeon:profile")
-      .setLabel("โปรไฟล์นักผจญภัย")
+      .setLabel("โปรไฟล์")
       .setEmoji("🧙")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("skill:mybook")
-      .setLabel("สมุดสกิล / จัดสกิล")
+      .setLabel("สมุดสกิล")
       .setEmoji("📖")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("dungeon:leaderboard")
-      .setLabel("อันดับพิชิตหอคอย")
+      .setLabel("อันดับ")
       .setEmoji("🏆")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("hosp:status")
-      .setLabel("สุขภาพ & สเตมิน่า")
+      .setLabel("สุขภาพ")
       .setEmoji("🏥")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
@@ -624,7 +971,7 @@ function buildDungeonPanelPayload() {
 
   return {
     embeds: [embed],
-    components: [row1, row2],
+    components: [row1, row2, row3],
     files: banner ? [banner.attachment] : [],
   };
 }
@@ -641,12 +988,17 @@ function buildDungeonProfileEmbed(userId, displayName) {
 
   const maxHp = 100 + (rUser.level - 1) * 10 + (rUser.hpBuff || 0);
   const totalBonusDmg = (rUser.level - 1) * 2 + wandInfo.totalDmg;
+  const deUnlocked = hasUnlockedDeathEaterDungeon(rUser);
+  const deStatusLine = deUnlocked
+    ? `☠️ **ป้อมผู้เสพความตาย:** **ชั้น ${rUser.deMaxFloor || 1}/${DE_MAX_FLOOR}** *(พิชิตสูงสุด: ชั้น ${rUser.deHighestCleared || 0})*`
+    : `☠️ **ป้อมผู้เสพความตาย:** 🔒 *ล็อก (ต้องผ่านหอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR} ก่อน)*`;
 
   return new EmbedBuilder()
     .setTitle(`🧙 โปรไฟล์นักผจญภัยของ ${displayName}`)
     .setDescription(
       `⭐ **เลเวล:** **Lv.${rUser.level}** *(EXP: ${rUser.xp}/${needXp})*\n` +
-        `🏰 **หอคอยที่ปลดล็อก:** **ชั้น ${rUser.maxFloor}/${MAX_FLOOR}** *(พิชิตสูงสุด: ชั้น ${rUser.highestCleared})*\n` +
+        `🏰 **หอคอยฮอกวอตส์:** **ชั้น ${rUser.maxFloor}/${MAX_FLOOR}** *(พิชิตสูงสุด: ชั้น ${rUser.highestCleared})*\n` +
+        `${deStatusLine}\n` +
         `❤️ **พลังชีวิตในดันเจี้ยน:** **${maxHp} HP**${rUser.hpBuff > 0 ? ` *(รวมยาบำรุง +${rUser.hpBuff})*` : ""}\n` +
         `🪄 **ไม้ที่ถือ:** **${wandInfo.displayName}** *(โบนัสดาเมจรวม: **+${totalBonusDmg}** | คริ **${Math.round((0.1 + wandInfo.bonusCrit) * 100)}%**)*\n` +
         `⚡ **สเตมิน่า:** **${energy.stamina}/${energy.maxStamina}** ${energy.bar}\n` +
@@ -658,17 +1010,17 @@ function buildDungeonProfileEmbed(userId, displayName) {
 function buildDungeonLeaderboardEmbed() {
   const stats = loadRpgStats();
   const entries = Object.entries(stats)
-    .filter(([, u]) => u && (u.highestCleared > 0 || u.level > 1))
+    .filter(([, u]) => u && (u.highestCleared > 0 || (u.deHighestCleared || 0) > 0 || u.level > 1))
     .sort((a, b) => {
-      if ((b[1].highestCleared || 0) !== (a[1].highestCleared || 0)) {
-        return (b[1].highestCleared || 0) - (a[1].highestCleared || 0);
-      }
+      const scoreB = (b[1].deHighestCleared || 0) * 100 + (b[1].highestCleared || 0);
+      const scoreA = (a[1].deHighestCleared || 0) * 100 + (a[1].highestCleared || 0);
+      if (scoreB !== scoreA) return scoreB - scoreA;
       return (b[1].level || 1) - (a[1].level || 1);
     });
 
   if (entries.length === 0) {
     return new EmbedBuilder()
-      .setTitle("🏆 หอเกียรติยศผู้พิชิตดันเจี้ยน 30 ชั้น")
+      .setTitle("🏆 หอเกียรติยศผู้พิชิตดันเจี้ยน")
       .setDescription("ยังไม่มีพ่อมดคนไหนพิชิตชั้นที่ 1 เลยเพื่อน ลองลุยเป็นคนแรกดิ๊!")
       .setColor(0xf1c40f);
   }
@@ -676,26 +1028,34 @@ function buildDungeonLeaderboardEmbed() {
   const medals = ["🥇", "🥈", "🥉"];
   const lines = entries.slice(0, 10).map(([uid, u], idx) => {
     const icon = medals[idx] || `**${idx + 1}.**`;
-    return `${icon} <@${uid}> — **ชั้น ${u.highestCleared}/${MAX_FLOOR}** • **Lv.${u.level}** *(ฆ่าบอส ${u.bossesKilled} ตัว)*`;
+    const deTag = (u.deHighestCleared || 0) > 0 ? ` • ☠️ **${u.deHighestCleared}/${DE_MAX_FLOOR}**` : "";
+    return `${icon} <@${uid}> — 🏰 **${u.highestCleared}/${MAX_FLOOR}**${deTag} • **Lv.${u.level}** *(บอส ${u.bossesKilled})*`;
   });
 
   return new EmbedBuilder()
-    .setTitle("🏆 หอเกียรติยศผู้พิชิตดันเจี้ยน 30 ชั้น (Top 10)")
+    .setTitle("🏆 หอเกียรติยศผู้พิชิตดันเจี้ยน (Top 10)")
     .setDescription(lines.join("\n"))
     .setColor(0xf1c40f);
 }
 
-// ===== ตัวช่วยเลือกโซน -> เลือกชั้น (สำหรับทั้ง Solo และ Party) =====
-function buildZonePickerPayload(userId, mode) {
+// ===== ตัวช่วยเลือกโซน -> เลือกชั้น (รองรับทั้งหอคอย 30 ชั้น & ป้อมผู้เสพความตาย 50 ชั้น!) =====
+function buildZonePickerPayload(userId, mode, dungeonKey = "hogwarts") {
+  const dKey = normalizeDungeonKey(dungeonKey);
   const rpgStats = loadRpgStats();
   const rUser = getRpgUser(rpgStats, userId);
 
-  const unlockedZones = ZONES.filter((z) => rUser.maxFloor >= z.start);
+  const isDE = dKey === "deatheater";
+  const zoneList = isDE ? DE_ZONES : ZONES;
+  const userMaxFloor = isDE ? rUser.deMaxFloor || 1 : rUser.maxFloor || 1;
+  const totalFloors = isDE ? DE_MAX_FLOOR : MAX_FLOOR;
+  const dungeonLabel = isDE ? "☠️ ป้อมผู้เสพความตาย" : "🏰 หอคอยฮอกวอตส์";
+
+  const unlockedZones = zoneList.filter((z) => userMaxFloor >= z.start);
   const options = unlockedZones.map((z) => {
-    const maxInZone = Math.min(z.end, rUser.maxFloor);
+    const maxInZone = Math.min(z.end, userMaxFloor);
     return {
-      label: `โซน ${z.index}: ${z.name} (ชั้น ${z.start}–${maxInZone})`,
-      description: `บอสชั้น ${z.end}: ${z.bossName.replace(/^[^\s]+\s/, "")}`,
+      label: `โซน ${z.index}: ${z.name} (ชั้น ${z.start}–${maxInZone})`.slice(0, 100),
+      description: `บอสชั้น ${z.end}: ${z.bossName.replace(/^[^\s]+\s/, "")}`.slice(0, 100),
       value: String(z.index),
       emoji: z.emoji,
     };
@@ -706,37 +1066,50 @@ function buildZonePickerPayload(userId, mode) {
       new EmbedBuilder()
         .setTitle(
           mode === "party"
-            ? "👥 เปิดตี้ลงดันเจี้ยน — เลือกโซน (1–6)"
-            : "🗺️ เลือกชั้นฟาร์ม (เดี่ยว) — เลือกโซน (1–6)"
+            ? `👥 เปิดตี้ ${dungeonLabel} — เลือกโซน (1–${zoneList.length})`
+            : `🗺️ เลือกชั้นเดี่ยว ${dungeonLabel} — เลือกโซน (1–${zoneList.length})`
         )
         .setDescription(
-          `🏰 ตอนนี้คุณปลดล็อกถึง **ชั้น ${rUser.maxFloor}/${MAX_FLOOR}** แล้ว\nเลือกโซนที่ต้องการด้านล่างเพื่อเลือกชั้น:`
+          `${dungeonLabel}: ตอนนี้คุณปลดล็อกถึง **ชั้น ${userMaxFloor}/${totalFloors}** แล้ว` +
+            (isDE ? "\n🎁 *มีโอกาสดรอปกล่องสุ่มเข้าคลังทุกชั้น (บอสชั้น 50 การันตี 👑 หีบ SSR!)*" : "") +
+            "\nเลือกโซนที่ต้องการด้านล่างเพื่อเลือกชั้น:"
         )
-        .setColor(0x9b59b6),
+        .setColor(isDE ? 0xc0392b : 0x9b59b6),
     ],
     components: [
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
-          .setCustomId(`dungeon:zone_select:${mode}`)
-          .setPlaceholder("เลือกโซนของหอคอย...")
+          .setCustomId(`dungeon:zone_select:${mode}:${dKey}`)
+          .setPlaceholder("เลือกโซนของดันเจี้ยน...")
           .addOptions(options)
       ),
     ],
   };
 }
 
-function buildFloorPickerPayload(userId, mode, zoneIdx) {
+function buildFloorPickerPayload(userId, mode, zoneIdx, dungeonKey = "hogwarts") {
+  const dKey = normalizeDungeonKey(dungeonKey);
+  const isDE = dKey === "deatheater";
   const rpgStats = loadRpgStats();
   const rUser = getRpgUser(rpgStats, userId);
-  const zone = ZONES.find((z) => z.index === zoneIdx) || ZONES[0];
+  const zoneList = isDE ? DE_ZONES : ZONES;
+  const userMaxFloor = isDE ? rUser.deMaxFloor || 1 : rUser.maxFloor || 1;
+  const zone = zoneList.find((z) => z.index === zoneIdx) || zoneList[0];
 
   const options = [];
-  for (let f = zone.start; f <= Math.min(zone.end, rUser.maxFloor); f++) {
-    const spec = getFloorSpec(f);
-    const nmTag = spec.isNightmare ? " [×2💀]" : "";
+  for (let f = zone.start; f <= Math.min(zone.end, userMaxFloor); f++) {
+    const spec = getFloorSpec(f, dKey);
+    const nmTag = isDE ? " [☠️]" : spec.isNightmare ? " [×2💀]" : "";
+    const extraReward = isDE
+      ? f >= 50
+        ? " + หีบSSR×1-2!"
+        : " + ลุ้นกล่องสุ่ม"
+      : f >= 30
+        ? " + หีบSSR×1"
+        : "";
     options.push({
       label: `ชั้น ${f}${spec.isBoss ? " [BOSS 🔥]" : ""}${nmTag} — ${spec.enemyName.replace(/^[^\s]+\s/, "")}`.slice(0, 100),
-      description: `HP ${fmt(spec.baseHp)} • ATK ${spec.minDmg}-${spec.maxDmg} • ${fmt(spec.goldMin)}-${fmt(spec.goldMax)}G${spec.floor >= 30 ? " + หีบSSR×1" : ""}`.slice(0, 100),
+      description: `HP ${fmt(spec.baseHp)} • ATK ${spec.minDmg}-${spec.maxDmg} • ${fmt(spec.goldMin)}-${fmt(spec.goldMax)}G${extraReward}`.slice(0, 100),
       value: String(f),
       emoji: spec.isBoss ? "💀" : spec.isNightmare ? "🔥" : zone.emoji,
     });
@@ -745,18 +1118,18 @@ function buildFloorPickerPayload(userId, mode, zoneIdx) {
   return {
     embeds: [
       new EmbedBuilder()
-        .setTitle(`${zone.emoji} ${zone.name} — เลือกชั้นที่จะลง`)
+        .setTitle(`${zone.emoji} ${zone.name} (${isDE ? "ป้อมผู้เสพฯ" : "ฮอกวอตส์"}) — เลือกชั้นที่จะลง`)
         .setDescription(
           mode === "party"
             ? "เลือกชั้นเพื่อเปิด **Lobby ชวนเพื่อน (2 คนขึ้นไป ไม่จำกัดจำนวน!)** ในห้อง `#ดันเจี้ยน`!"
             : "เลือกชั้นเพื่อ **ลุยเดี่ยว** ทันที!"
         )
-        .setColor(0x9b59b6),
+        .setColor(isDE ? 0xc0392b : 0x9b59b6),
     ],
     components: [
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
-          .setCustomId(`dungeon:floor_select:${mode}`)
+          .setCustomId(`dungeon:floor_select:${mode}:${dKey}`)
           .setPlaceholder("เลือกชั้นที่จะลุย...")
           .addOptions(options)
       ),
@@ -1579,7 +1952,13 @@ function applyBossTurn(battle, targets) {
   if (battle.bossSkillReflect > 0) battle.bossSkillReflect -= 1;
 
   const dotCap =
-    battle.spec?.floor >= 30 ? 1500 : battle.spec?.isApexBoss ? 1200 : Infinity;
+    battle.spec?.isDeathEater
+      ? 1800
+      : battle.spec?.floor >= 30
+        ? 1500
+        : battle.spec?.isApexBoss
+          ? 1200
+          : Infinity;
 
   if (battle.bossBurn > 0) {
     const burnDmg = Math.min(dotCap, Math.max(12, Math.round(battle.bossMaxHp * 0.045)));
@@ -2012,7 +2391,11 @@ function applyBossTurn(battle, targets) {
       if (picked === "abyss_heal") {
         battle.bossHealCount = (battle.bossHealCount || 0) + 1;
         const rawHeal = Math.min(
-          battle.spec?.floor >= 30 ? 7000 : Infinity,
+          battle.spec?.isDeathEater
+            ? 10000
+            : battle.spec?.floor >= 30
+              ? 7000
+              : Infinity,
           Math.max(120, Math.round(battle.bossMaxHp * 0.14))
         );
         const { actual: actualHeal, antiNote } = applyBossHealWithAntiHeal(rawHeal);
@@ -2368,7 +2751,7 @@ function buildSoloBattlePayload(run, logText = "") {
 
   const hpColor = getPlayerHpBarEmoji(f.hp, f.maxHp);
   const embed = new EmbedBuilder()
-    .setTitle(`🏰 หอคอยชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${run.turn}`)
+    .setTitle(`${spec.dungeonName || "🏰 หอคอย"} ชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${run.turn}`)
     .setDescription(
       `${headerLog}` +
         `**${spec.enemyName}**${formatBossDebuffs(run)}\n` +
@@ -2386,12 +2769,26 @@ function buildSoloBattlePayload(run, logText = "") {
   };
 }
 
-async function startSoloDungeon(interaction, floor, { isUpdate = false } = {}) {
+async function startSoloDungeon(
+  interaction,
+  floor,
+  { isUpdate = false, dungeonKey = "hogwarts" } = {}
+) {
   const userId = interaction.user.id;
   const displayName =
     interaction.member?.displayName ||
     interaction.user.displayName ||
     interaction.user.username;
+
+  const dKey = normalizeDungeonKey(dungeonKey);
+  if (dKey === "deatheater") {
+    const rUser = getRpgUser(loadRpgStats(), userId);
+    if (!hasUnlockedDeathEaterDungeon(rUser)) {
+      const msg = { content: getDeathEaterLockMessage(rUser), embeds: [], components: [] };
+      if (isUpdate) return interaction.update(msg);
+      return interaction.reply({ ...msg, flags: MessageFlags.Ephemeral });
+    }
+  }
 
   const existing = activeSoloRuns.get(userId);
   if (
@@ -2409,7 +2806,7 @@ async function startSoloDungeon(interaction, floor, { isUpdate = false } = {}) {
   }
   activeSoloRuns.delete(userId);
 
-  const spec = getFloorSpec(floor);
+  const spec = getFloorSpec(floor, dKey);
   const energyRes = consumeEnergy(userId, spec.staminaCost);
   if (!energyRes.ok) {
     const low = buildLowEnergyReply(energyRes);
@@ -2477,17 +2874,20 @@ function buildPartyLobbyPayload(party) {
 
   const embed = new EmbedBuilder()
     .setTitle(
-      `👥 เปิดตี้ลงดันเจี้ยน ชั้น ${spec.floor}${spec.isAbyssBoss ? " [🌌 บอสอเวจี!!]" : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`} (${party.members.length} คน • ไม่จำกัด)`
+      `👥 เปิดตี้ ${spec.dungeonName || "🏰 หอคอย"} ชั้น ${spec.floor}${spec.isApexBoss ? " [👑☠️ มหาบอสอเวจี!!]" : spec.isAbyssBoss ? " [🌌 บอสอเวจี!!]" : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`} (${party.members.length} คน • ไม่จำกัด)`
     )
     .setDescription(
       clampEmbedDesc(
-        `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isAbyssBoss ? "\n🌌 **บอสอเวจีชั้น 25+:** ดูดเลือด • เกราะเวท & เกราะสะท้อน 30% • สกิลตำนาน • 🧠 บังคับจิตใจตีกันเอง • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง (20% HP)!**" : spec.isNightmare ? "\n💀 **โหมดนรกชั้น 20+:** เลือด & ดาเมจ ×2 • สกิลตีหมู่ AoE 4 ท่า + คลั่ง • รางวัลเงิน ×2 / EXP ×1.8!" : ""}\n` +
-          `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**${spec.floor >= 30 ? " + 👑 **สุ่มของหีบต้องห้าม SSR ×1!**" : ""}\n\n` +
+        `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isAbyssBoss ? "\n🌌 **บอสอเวจี:** ดูดเลือด • เกราะเวท & สะท้อน • สกิลตำนาน • 🧠 บังคับจิตใจ • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง!**" : spec.isNightmare ? "\n💀 **โหมดนรก:** สกิลตีหมู่ AoE + คลั่ง • ของรางวัลระดับสูง!" : ""}\n` +
+          `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**${spec.isDeathEater ? (spec.floor >= 50 ? " + 👑 **การันตีหีบ SSR ×1–2!**" : " + 🎁 **มีโอกาสดรอปกล่องสุ่ม!**") : spec.floor >= 30 ? " + 👑 **สุ่มของหีบต้องห้าม SSR ×1!**" : ""}\n\n` +
           `⚔️ **สมาชิกในตี้ (${party.members.length} คน):**\n${lines.join("\n")}\n\n` +
+          (spec.isDeathEater
+            ? `🔒 *สมาชิกทุกคนต้องผ่านหอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR} แล้วจึงจะกดเข้าร่วมได้*\n`
+            : "") +
           "⏱️ *รอเพื่อนเข้าร่วม (กี่คนก็ได้!) แล้วให้หัวตี้กด **🚀 บุกดันเจี้ยน!** (หมดอายุใน 2 นาที)*"
       )
     )
-    .setColor(0x2ecc71);
+    .setColor(spec.isDeathEater ? 0xc0392b : 0x2ecc71);
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -2550,7 +2950,7 @@ function buildPartyBattlePayload(party, logText = "") {
       : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`;
 
   const embed = new EmbedBuilder()
-    .setTitle(`👥 ตี้ลงดันเจี้ยน (${party.fighters.length} คน) ชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${party.turn}`)
+    .setTitle(`👥 ตี้ ${spec.dungeonName || "🏰 หอคอย"} (${party.fighters.length} คน) ชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${party.turn}`)
     .setDescription(
       clampEmbedDesc(
         `${headerLog}` +
@@ -2600,16 +3000,19 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
       const rw = grantDungeonVictoryRewards(f.id, spec);
       const dropStr = rw.drops.length > 0 ? ` • ดรอป: ${rw.drops.join(", ")}` : "";
       const lvStr = rw.leveledUp > 0 ? ` 🎉 **Lv.${rw.newLevel}!**` : "";
+      const deUnlockStr = rw.unlockedDeathEaterNow
+        ? " 🔓**ปลดล็อกป้อมผู้เสพฯ 50 ชั้น!**"
+        : "";
       rewardLines.push(
-        `• <@${f.id}>: **+${fmt(rw.gold)} G** • **+${rw.xp} XP**${lvStr}${dropStr}`
+        `• <@${f.id}>: **+${fmt(rw.gold)} G** • **+${rw.xp} XP**${lvStr}${deUnlockStr}${dropStr}`
       );
     }
 
     const embed = new EmbedBuilder()
       .setTitle(
         spec.isBoss
-          ? `🏆🔥 ตี้พิชิตบอสชั้น ${spec.floor} สำเร็จ!! (${spec.enemyName})`
-          : `🏆 ตี้เคลียร์ดันเจี้ยนชั้น ${spec.floor} สำเร็จ!`
+          ? `🏆🔥 ตี้พิชิตบอส ${spec.dungeonName || ""} ชั้น ${spec.floor} สำเร็จ!! (${spec.enemyName})`
+          : `🏆 ตี้เคลียร์ ${spec.dungeonName || "ดันเจี้ยน"} ชั้น ${spec.floor} สำเร็จ!`
       )
       .setDescription(
         clampEmbedDesc(
@@ -2773,12 +3176,24 @@ async function advancePartyTurn(party, interaction = null, logs = []) {
   schedulePartyTurnTimeout(party);
 }
 
-async function createPartyDungeonLobby(interaction, floor) {
+async function createPartyDungeonLobby(interaction, floor, dungeonKey = "hogwarts") {
   const userId = interaction.user.id;
   const displayName =
     interaction.member?.displayName ||
     interaction.user.displayName ||
     interaction.user.username;
+
+  const dKey = normalizeDungeonKey(dungeonKey);
+  if (dKey === "deatheater") {
+    const rUser = getRpgUser(loadRpgStats(), userId);
+    if (!hasUnlockedDeathEaterDungeon(rUser)) {
+      return interaction.update({
+        content: getDeathEaterLockMessage(rUser),
+        embeds: [],
+        components: [],
+      });
+    }
+  }
 
   if (isUserInAnyDungeonParty(userId)) {
     return interaction.update({
@@ -2796,7 +3211,7 @@ async function createPartyDungeonLobby(interaction, floor) {
     });
   }
 
-  const spec = getFloorSpec(floor);
+  const spec = getFloorSpec(floor, dKey);
   const energyCheck = checkEnergyEnough(userId, spec.staminaCost);
   if (!energyCheck.ok) {
     const low = buildLowEnergyReply(energyCheck);
@@ -2985,17 +3400,19 @@ async function handleDungeonInteraction(interaction) {
     const parts = interaction.customId.split(":");
     if (parts[1] === "zone_select") {
       const mode = parts[2];
+      const dKey = normalizeDungeonKey(parts[3]);
       const zoneIdx = parseInt(interaction.values[0], 10);
-      await interaction.update(buildFloorPickerPayload(userId, mode, zoneIdx));
+      await interaction.update(buildFloorPickerPayload(userId, mode, zoneIdx, dKey));
       return true;
     }
     if (parts[1] === "floor_select") {
       const mode = parts[2];
+      const dKey = normalizeDungeonKey(parts[3]);
       const floor = parseInt(interaction.values[0], 10);
       if (mode === "party") {
-        await createPartyDungeonLobby(interaction, floor);
+        await createPartyDungeonLobby(interaction, floor, dKey);
       } else {
-        await startSoloDungeon(interaction, floor, { isUpdate: true });
+        await startSoloDungeon(interaction, floor, { isUpdate: true, dungeonKey: dKey });
       }
       return true;
     }
@@ -3036,29 +3453,57 @@ async function handleDungeonInteraction(interaction) {
   if (action === "solo") {
     const sub = parts[2];
     if (sub === "highest") {
+      const dKey = normalizeDungeonKey(parts[3]);
       const rpgStats = loadRpgStats();
       const rUser = getRpgUser(rpgStats, userId);
-      await startSoloDungeon(interaction, rUser.maxFloor, { isUpdate: false });
+      if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
+        await interaction.reply({
+          content: getDeathEaterLockMessage(rUser),
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      const targetFloor = dKey === "deatheater" ? rUser.deMaxFloor || 1 : rUser.maxFloor || 1;
+      await startSoloDungeon(interaction, targetFloor, { isUpdate: false, dungeonKey: dKey });
       return true;
     }
     if (sub === "pick") {
+      const dKey = normalizeDungeonKey(parts[3]);
+      const rUser = getRpgUser(loadRpgStats(), userId);
+      if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
+        await interaction.reply({
+          content: getDeathEaterLockMessage(rUser),
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
       await interaction.reply({
-        ...buildZonePickerPayload(userId, "solo"),
+        ...buildZonePickerPayload(userId, "solo", dKey),
         flags: MessageFlags.Ephemeral,
       });
       return true;
     }
     if (sub === "again") {
       const floor = parseInt(parts[3], 10) || 1;
-      await startSoloDungeon(interaction, floor, { isUpdate: true });
+      const dKey = normalizeDungeonKey(parts[4]);
+      await startSoloDungeon(interaction, floor, { isUpdate: true, dungeonKey: dKey });
       return true;
     }
     return false;
   }
 
   if (action === "party" && parts[2] === "pick") {
+    const dKey = normalizeDungeonKey(parts[3]);
+    const rUser = getRpgUser(loadRpgStats(), userId);
+    if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
+      await interaction.reply({
+        content: getDeathEaterLockMessage(rUser),
+        flags: MessageFlags.Ephemeral,
+      });
+      return true;
+    }
     await interaction.reply({
-      ...buildZonePickerPayload(userId, "party"),
+      ...buildZonePickerPayload(userId, "party", dKey),
       flags: MessageFlags.Ephemeral,
     });
     return true;
@@ -3113,19 +3558,24 @@ async function handleDungeonInteraction(interaction) {
           ? `\n🎉 **LEVEL UP!! Lv.${rw.newLevel}** *(Max HP +${rw.leveledUp * 10} • ดาเมจ +${rw.leveledUp * 2} • ฟื้นสเตมิน่าเต็ม 100%!)*`
           : "";
       const unlockLine = rw.unlockedNext
-        ? `\n🔓 **ปลดล็อกหอคอยชั้น ${rw.nextFloor} แล้ว!**`
+        ? `\n🔓 **ปลดล็อก ${run.spec.dungeonName || "หอคอย"} ชั้น ${rw.nextFloor} แล้ว!**`
+        : "";
+      const deUnlockLine = rw.unlockedDeathEaterNow
+        ? `\n☠️🔓 **ปลดล็อกดันเจี้ยนใหม่: ป้อมปราการผู้เสพความตาย (50 ชั้น) เรียบร้อยแล้ว!!**`
         : "";
 
-      const nextTargetFloor = Math.min(MAX_FLOOR, run.spec.floor + 1);
+      const dMaxFloor = run.spec.maxFloor || MAX_FLOOR;
+      const dKey = run.spec.dungeonKey || "hogwarts";
+      const nextTargetFloor = Math.min(dMaxFloor, run.spec.floor + 1);
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setCustomId(`dungeon:solo:again:${nextTargetFloor}`)
+          .setCustomId(`dungeon:solo:again:${nextTargetFloor}:${dKey}`)
           .setLabel(
-            run.spec.floor < MAX_FLOOR
+            run.spec.floor < dMaxFloor
               ? `ลุยชั้น ${nextTargetFloor} ต่อเลย!`
-              : `ฟาร์มชั้น 30 ต่อ!`
+              : `ฟาร์มชั้น ${dMaxFloor} ต่อ!`
           )
-          .setEmoji("⚔️")
+          .setEmoji(run.spec.isDeathEater ? "☠️" : "⚔️")
           .setStyle(ButtonStyle.Danger),
         new ButtonBuilder()
           .setCustomId("dungeon:profile")
@@ -3140,24 +3590,24 @@ async function handleDungeonInteraction(interaction) {
           new EmbedBuilder()
             .setTitle(
               run.spec.isBoss
-                ? `🏆🔥 พิชิตบอสชั้น ${run.spec.floor} สำเร็จ!! (${run.spec.enemyName})`
-                : `🏆 เคลียร์ดันเจี้ยนชั้น ${run.spec.floor} สำเร็จ!`
+                ? `🏆🔥 พิชิตบอส ${run.spec.dungeonName || ""} ชั้น ${run.spec.floor} สำเร็จ!! (${run.spec.enemyName})`
+                : `🏆 เคลียร์ ${run.spec.dungeonName || "ดันเจี้ยน"} ชั้น ${run.spec.floor} สำเร็จ!`
             )
             .setDescription(
               `${logs.join("\n")}\n\n` +
                 `💰 เงินรางวัล: **+${fmt(rw.gold)} G** *(รวม ${fmt(rw.newBalance)} G)*\n` +
-                `⭐ ประสบการณ์: **+${rw.xp} XP**${dropLine}${lvLine}${unlockLine}`
+                `⭐ ประสบการณ์: **+${rw.xp} XP**${dropLine}${lvLine}${unlockLine}${deUnlockLine}`
             )
             .setColor(0x2ecc71),
         ],
         components: [row],
       });
 
-      // ประกาศอวดทั้งห้องเมื่อปราบบอสใหญ่ชั้น 10/15/20/25/30!
-      if (run.spec.isBoss && run.spec.floor >= 10) {
+      // ประกาศอวดทั้งห้องเมื่อปราบบอสใหญ่!
+      if (run.spec.isBoss && (run.spec.isDeathEater || run.spec.floor >= 10)) {
         await interaction.channel
           ?.send(
-            `🏰🔥 **ผู้กล้าปราบบอส!!** <@${userId}> ลุยเดี่ยวพิชิต **${run.spec.enemyName}** (หอคอยชั้น ${run.spec.floor}) สำเร็จ!!`
+            `🏰🔥 **ผู้กล้าปราบบอส!!** <@${userId}> ลุยเดี่ยวพิชิต **${run.spec.enemyName}** (${run.spec.dungeonName || "หอคอย"} ชั้น ${run.spec.floor}) สำเร็จ!!`
           )
           .catch(() => {});
         if (onDungeonPublicEvent) onDungeonPublicEvent(interaction.channelId);
@@ -3291,6 +3741,16 @@ async function handleDungeonInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
         return true;
+      }
+      if (party.spec?.isDeathEater) {
+        const joinerRpg = getRpgUser(loadRpgStats(), userId);
+        if (!hasUnlockedDeathEaterDungeon(joinerRpg)) {
+          await interaction.reply({
+            content: getDeathEaterLockMessage(joinerRpg),
+            flags: MessageFlags.Ephemeral,
+          });
+          return true;
+        }
       }
       const energyCheck = checkEnergyEnough(userId, party.spec.staminaCost);
       if (!energyCheck.ok) {

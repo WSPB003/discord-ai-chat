@@ -465,6 +465,8 @@ function getRpgUser(stats, userId) {
       xp: 0,
       maxFloor: 1,
       highestCleared: 0,
+      deMaxFloor: 1,
+      deHighestCleared: 0,
       clearedRuns: 0,
       bossesKilled: 0,
       injuredUntil: 0,
@@ -486,6 +488,8 @@ function getRpgUser(stats, userId) {
   if (typeof u.xp !== "number" || u.xp < 0) u.xp = 0;
   if (typeof u.maxFloor !== "number" || u.maxFloor < 1) u.maxFloor = 1;
   if (typeof u.highestCleared !== "number") u.highestCleared = 0;
+  if (typeof u.deMaxFloor !== "number" || u.deMaxFloor < 1) u.deMaxFloor = 1;
+  if (typeof u.deHighestCleared !== "number" || u.deHighestCleared < 0) u.deHighestCleared = 0;
   if (typeof u.clearedRuns !== "number") u.clearedRuns = 0;
   if (typeof u.bossesKilled !== "number") u.bossesKilled = 0;
   if (typeof u.injuredUntil !== "number") u.injuredUntil = 0;
