@@ -229,6 +229,33 @@ function useActiveItemFromVault(userId, itemKey) {
     return { ok: true, notice: "🗝️ ไข **กุญแจแหกคุกอัซคาบัน** หลุดออกจากคุกเป็นอิสระทันทีฟรี!!" };
   }
 
+  // ยันต์สกัดใจสมบูรณ์ (บัฟกันโดนบอสครอบงำจิตใจ 100% + ตีแรง +30% ในดันเจี้ยนรอบหน้า!)
+  if (itemKey === "mind_ward_charm") {
+    if (user.buffs.mindWard) {
+      return { ok: false, notice: "🕯️ เปิดบัฟ **ยันต์สกัดใจสมบูรณ์** ค้างไว้สำหรับดันเจี้ยนรอบหน้าแล้วเพื่อน!" };
+    }
+    consumeOne();
+    user.buffs.mindWard = true;
+    saveEconomy(eco);
+    flushAllCaches();
+    return {
+      ok: true,
+      notice: "🕯️ เปิดใช้ **ยันต์สกัดใจสมบูรณ์** สำเร็จ! ลงดันเจี้ยนรอบหน้า **กันโดนบอสครอบงำจิตใจ 100% + โจมตีแรงขึ้น +30%!**",
+    };
+  }
+
+  // แพ็กอัญมณีตีบวก 100% ×2
+  if (itemKey === "upgrade_stone_pack") {
+    consumeOne();
+    user.inventory.upgrade_stone_100 = (user.inventory.upgrade_stone_100 || 0) + 2;
+    saveEconomy(eco);
+    flushAllCaches();
+    return {
+      ok: true,
+      notice: `💎 เปิด **${item.name}** ได้รับ **💎 อัญมณีตีบวกติด 100% ×2** เข้าคลังเรียบร้อย! *(รวม ×${user.inventory.upgrade_stone_100})*`,
+    };
+  }
+
   // รักษาโคม่า / น้ำตาฟีนิกซ์
   if (itemKey === "coma_cure" || itemKey === "phoenix_tear") {
     const rStats = loadRpgStats();

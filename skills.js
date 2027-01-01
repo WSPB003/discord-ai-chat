@@ -13,6 +13,7 @@ const {
   loadEconomy,
   saveEconomy,
   getEconomyUser,
+  flushAllCaches,
   loadRpgStats,
   saveRpgStats,
   getRpgUser,
@@ -618,10 +619,136 @@ const SKILLS = {
     pvpCost: 0,
     pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น (ห้ามใช้ใน PvP)",
   },
+
+  // ===== 🌟 4 มหาคาถาขั้นกว่า (เฉพาะสายเฉพาะทางเท่านั้น — 1 คนเลือกได้ 1 สาย!) =====
+  spec_supernova: {
+    key: "spec_supernova",
+    emoji: "🌋",
+    name: "มหาสุริยันทลายโลก (Supernova)",
+    shortLabel: "สุริยันทลายโลก",
+    category: "ทำลายล้าง",
+    tier: "master",
+    specialtyOnly: "destruction",
+    dungeonOnly: true,
+    price: 0,
+    mpCost: 160,
+    cooldown: 3,
+    style: ButtonStyle.Danger,
+    desc: "🌟 [เฉพาะสายทำลายล้าง] ระเบิดสุริยัน ×7.2 ทะลุ & ทำลายเกราะบอส + คริ +35% + เผา 3 ตา! (160 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_time_shatter: {
+    key: "spec_time_shatter",
+    emoji: "⏳",
+    name: "ล้างกาลสลายอาคม (Temporal Shatter)",
+    shortLabel: "ล้างกาลอาคม",
+    category: "คุมเกม",
+    tier: "master",
+    specialtyOnly: "control",
+    dungeonOnly: true,
+    price: 0,
+    mpCost: 110,
+    cooldown: 2,
+    style: ButtonStyle.Primary,
+    desc: "🌟 [เฉพาะสายคุมเกม] ×3.6 ดาเมจ + **สลายเกราะเวท & กระจกสะท้อนสกิล 100% ของบอสทันที!** + ปิดผนึกสกิล & อ่อนแรงบอส! (110 MP • CD 2)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_merlin_sanctuary: {
+    key: "spec_merlin_sanctuary",
+    emoji: "🌟",
+    name: "พรอมตะแห่งเมอร์ลิน (Merlin Sanctuary)",
+    shortLabel: "พรเมอร์ลิน",
+    category: "ซัพพอร์ต",
+    tier: "master",
+    specialtyOnly: "support",
+    dungeonOnly: true,
+    noMiscast: true,
+    price: 0,
+    mpCost: 120,
+    cooldown: 3,
+    style: ButtonStyle.Success,
+    desc: "🌟 [เฉพาะสายซัพพอร์ต] ฮีลทั้งตี้ +50% HP + เกราะหมู่ + **ชุบเพื่อนหมดสติสูงสุด 2 คนฟรี!** + ล้างผนึกสกิล & เติม +25 MP ทุกคน! (120 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_soul_eclipse: {
+    key: "spec_soul_eclipse",
+    emoji: "☠️",
+    name: "คำสาปกลืนวิญญาณต้องห้าม (Soul Eclipse)",
+    shortLabel: "กลืนวิญญาณ",
+    category: "ศาสตร์มืด",
+    tier: "master",
+    specialtyOnly: "dark",
+    dungeonOnly: true,
+    price: 0,
+    mpCost: 150,
+    cooldown: 3,
+    style: ButtonStyle.Danger,
+    desc: "🌟 [เฉพาะสายศาสตร์มืด] ดาเมจ ×5.2 (ยิ่งบอสเลือดน้อยยิ่งแรงสูงสุด +60%!) ทะลุเกราะ + ตัดฮีลบอส -100% (3 ตา) + ดูดเลือด 40%! (150 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
 };
 
+const SPEC_MIN_LEVEL = 25;
+const SPEC_MIN_FLOOR = 20;
+const SPEC_MIN_CAT_SKILLS = 5;
+const SPEC_MIN_CAT_MASTER = 1;
+const SPEC_ENTRY_COST = 100000;
+const SPEC_SWITCH_COST = 500000; // เปลี่ยนสายเสีย 500,000 G + ลด -10 Lv. + ลบคาถาขั้นกว่าสายเดิมถาวร!
+const SPEC_SWITCH_LEVEL_PENALTY = 10;
+
+const SPECIALTY_PATHS = {
+  destruction: {
+    key: "destruction",
+    emoji: "🔥",
+    title: "ปรมาจารย์อัคคีทลายฟ้า",
+    shortLabel: "สายทำลายล้าง",
+    category: "ทำลายล้าง",
+    ultimateKey: "spec_supernova",
+    color: 0xe74c3c,
+    passiveDesc: "คาถาสายทำลายล้างทุกท่า **ตีแรงขึ้น +25%** และ **คริติคอล +10%** (ในดันเจี้ยน)",
+  },
+  control: {
+    key: "control",
+    emoji: "🧊",
+    title: "ปรมาจารย์กาลเวลา",
+    shortLabel: "สายคุมเกม",
+    category: "คุมเกม",
+    ultimateKey: "spec_time_shatter",
+    color: 0x3498db,
+    passiveDesc: "สกิลคุมเกม **ติดสถานะง่ายขึ้น +25%** และ **ลดคูลดาวน์สายคุมเกม -1 เทิร์น** (ต่ำสุด 1)",
+  },
+  support: {
+    key: "support",
+    emoji: "🛡️",
+    title: "มหาผู้พิทักษ์ฮอกวอตส์",
+    shortLabel: "สายซัพพอร์ต",
+    category: "ซัพพอร์ต",
+    ultimateKey: "spec_merlin_sanctuary",
+    color: 0x2ecc71,
+    passiveDesc: "สกิลฮีลทุกท่า **แรงขึ้น +35%** และ **เติม +15 MP ให้เพื่อนทั้งตี้** เมื่อใช้สกิลซัพพอร์ต",
+  },
+  dark: {
+    key: "dark",
+    emoji: "🌑",
+    title: "จอมอาคมต้องห้าม",
+    shortLabel: "สายศาสตร์มืด",
+    category: "ศาสตร์มืด",
+    ultimateKey: "spec_soul_eclipse",
+    color: 0x9b59b6,
+    passiveDesc: "คาถาศาสตร์มืดทุกท่า **ดูดเลือด +20% อัตโนมัติ** และ **ตัดฮีลบอส -50% ติดตัว**",
+  },
+};
+
+const SPECIALTY_ORDER = ["destruction", "control", "support", "dark"];
+
 const SKILL_ORDER = Object.keys(SKILLS);
-const LEARNABLE_SKILLS = SKILL_ORDER.filter((k) => SKILLS[k].price > 0);
+const LEARNABLE_SKILLS = SKILL_ORDER.filter(
+  (k) => SKILLS[k].price > 0 && !SKILLS[k].specialtyOnly
+);
 
 // ===== คลังข้อสอบฝึกปฏิบัติคาถา (4 สาย • สายละ 5 โจทย์ = 20 ข้อสอบ!) =====
 const EXAM_BANKS = {
@@ -865,11 +992,61 @@ function getUserSkillSetup(userId) {
   return {
     level: u.level,
     learned,
+    specialty: u.specialty && SPECIALTY_PATHS[u.specialty] ? u.specialty : null,
+    specialtyInfo:
+      u.specialty && SPECIALTY_PATHS[u.specialty]
+        ? SPECIALTY_PATHS[u.specialty]
+        : null,
     dungeonLoadout:
       dungeonLoadout.length > 0
         ? dungeonLoadout
         : ["slash", "heavy", "shield", "heal"],
     pvpSignature,
+  };
+}
+
+function checkSpecialtyEligibility(userId, pathKey) {
+  const path = SPECIALTY_PATHS[pathKey];
+  if (!path) return { ok: false, error: "❌ ไม่พบสายเฉพาะทางนี้" };
+
+  const stats = loadRpgStats();
+  const u = getRpgUser(stats, userId);
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, userId);
+
+  const curSpec = u.specialty && SPECIALTY_PATHS[u.specialty] ? u.specialty : null;
+  const isSame = curSpec === pathKey;
+  const isSwitch = Boolean(curSpec && !isSame);
+  const cost = isSwitch ? SPEC_SWITCH_COST : SPEC_ENTRY_COST;
+
+  const catLearned = u.learnedSkills.filter((k) => {
+    const s = SKILLS[k];
+    return s && s.category === path.category && !s.specialtyOnly;
+  });
+  const catMasterLearned = catLearned.filter((k) => SKILLS[k]?.tier === "master");
+
+  const levelOk = (u.level || 1) >= SPEC_MIN_LEVEL;
+  const floorOk =
+    (u.highestCleared || 0) >= SPEC_MIN_FLOOR || (u.maxFloor || 1) > SPEC_MIN_FLOOR;
+  const catCountOk = catLearned.length >= SPEC_MIN_CAT_SKILLS;
+  const masterOk = catMasterLearned.length >= SPEC_MIN_CAT_MASTER;
+  const goldOk = (ecoUser.galleons || 0) >= cost;
+
+  const allMet = !isSame && levelOk && floorOk && catCountOk && masterOk && goldOk;
+  return {
+    ok: allMet,
+    path,
+    curSpec,
+    curSpecInfo: curSpec ? SPECIALTY_PATHS[curSpec] : null,
+    isSame,
+    isSwitch,
+    cost,
+    galleons: ecoUser.galleons || 0,
+    level: u.level || 1,
+    highestCleared: u.highestCleared || 0,
+    catLearnedCount: catLearned.length,
+    catMasterCount: catMasterLearned.length,
+    checks: { levelOk, floorOk, catCountOk, masterOk, goldOk },
   };
 }
 
@@ -892,6 +1069,7 @@ function buildSkillPanelPayload() {
         "• 📙 **ระดับกลาง (ว.พ.ร.ส.):** สอบ `2 ด่าน` (`⚡10`) • ร่ายพลาดเริ่ม `5%`\n" +
         "• 📕 **ระดับสูง (ส.พ.บ.ส.):** สอบ `3 ด่าน` (`⚡15`) • ร่ายพลาดเริ่ม `7%`\n" +
         "• 👑 **ระดับปรมาจารย์ / ต้องห้าม:** สอบ `3 ด่าน` (`⚡20`) • ร่ายพลาดเริ่ม `10%` *(ไม่มีขายในร้าน ต้องเรียนเองเท่านั้น!)*\n" +
+        "• 🌟 **สายเฉพาะทาง (1 คน 1 สาย — ขั้นกว่า!):** เลือกได้ 1 สาย (`🔥 ทำลายล้าง` / `🧊 คุมเกม` / `🛡️ ซัพพอร์ต` / `🌑 ศาสตร์มืด`) รับ **Passive ประจำสาย + มหาคาถาขั้นกว่าเฉพาะสาย!**\n" +
         "⭐ **ยิ่งเลเวลนักผจญภัยสูง ยิ่งร่ายแม่น!** *(ลดโอกาสพลาดคาถา -0.2%/เวล ต่ำสุด 1% • ม้วนคาถา -0.5%/เวล จาก 22% ต่ำสุด 10%)*\n\n" +
         "⚠️ *สอบตกคืนค่าเรียน **50%** (เสียค่าสอบซ่อม 50% • สายศาสตร์มืดระดับสูงสอบตกโดนสะท้อนติด 🩹 บาดเจ็บเบา!)*\n" +
         "⚔️ *ใช้ได้ทั้งจัด 4 ช่องลงดันเจี้ยน & ตั้งเป็นสกิลไม้ตาย PvP!*"
@@ -909,10 +1087,15 @@ function buildSkillPanelPayload() {
       .setEmoji("🎓")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
+      .setCustomId("skill:spec_menu")
+      .setLabel("สายเฉพาะทาง (1 คน 1 สาย)")
+      .setEmoji("🌟")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
       .setCustomId("skill:equip_dungeon")
       .setLabel("จัดสกิลดันเจี้ยน (4 ช่อง)")
       .setEmoji("⚔️")
-      .setStyle(ButtonStyle.Danger),
+      .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("skill:equip_pvp")
       .setLabel("ตั้งสกิลประจำตัว PvP")
@@ -965,10 +1148,15 @@ function buildMySpellbookView(userId, displayName, notice = "") {
     .join(" • ");
 
   const header = notice ? `${notice}\n\n` : "";
+  const specLine = setup.specialtyInfo
+    ? `🌟 **สายเฉพาะทาง:** ${setup.specialtyInfo.emoji} **${setup.specialtyInfo.title}** *(${setup.specialtyInfo.passiveDesc})*\n`
+    : `🌟 **สายเฉพาะทาง:** *ยังไม่ได้เลือกสาย (กดปุ่ม 🌟 สายเฉพาะทาง เพื่อเลือก 1 สาย!)*\n`;
+
   const embed = new EmbedBuilder()
     .setTitle(`📖 สมุดคาถาประจำตัวของ ${displayName}`)
     .setDescription(
-      `${header}⭐ เลเวลนักผจญภัย: **Lv.${setup.level}** | 💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 บรรลุแล้ว: **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n\n` +
+      `${header}⭐ เลเวลนักผจญภัย: **Lv.${setup.level}** | 💰 เงิน: **${fmt(ecoUser.galleons)} G** | 📚 บรรลุแล้ว: **${setup.learned.length}/${SKILL_ORDER.length}** คาถา\n` +
+        `${specLine}\n` +
         `⚔️ **ชุดสกิลลงดันเจี้ยน (${setup.dungeonLoadout.length}/${MAX_DUNGEON_SLOTS} ช่อง + ⚡ ปลดอาวุธ):**\n${dungeonLines.join("\n")}\n\n` +
         `⚡ **สกิลประจำตัว PvP (Signature 1 ครั้ง/แมตช์):**\n` +
         `⭐ ${sig.emoji} **${sig.name}** *(พลาด ${formatMiscastPct(getSkillMiscastChance(sig.key, setup.level))})* — *${sig.pvpDesc}*\n\n` +
@@ -983,10 +1171,15 @@ function buildMySpellbookView(userId, displayName, notice = "") {
       .setEmoji("🎓")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
+      .setCustomId("skill:spec_menu")
+      .setLabel("สายเฉพาะทาง")
+      .setEmoji("🌟")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
       .setCustomId("skill:equip_dungeon")
       .setLabel("จัดสกิลดันเจี้ยน")
       .setEmoji("⚔️")
-      .setStyle(ButtonStyle.Danger),
+      .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("skill:equip_pvp")
       .setLabel("เปลี่ยนสกิล PvP")
@@ -1024,6 +1217,140 @@ function buildCategoryTabRow(prefix, activeCatId) {
         )
     )
   );
+}
+
+// ===== 🌟 มุมมองสายเฉพาะทาง (1 คนเลือกได้ 1 สาย • ขั้นกว่าของคาถา!) =====
+function buildSpecialtyMenuView(userId, notice = "") {
+  const setup = getUserSkillSetup(userId);
+  const ecoUser = getEconomyUser(loadEconomy(), userId);
+  const curSpec = setup.specialtyInfo;
+  const header = notice ? `> ${notice}\n\n` : "";
+
+  const statusLine = curSpec
+    ? `✅ **สายปัจจุบันของคุณ:** ${curSpec.emoji} **${curSpec.title}** *(${curSpec.shortLabel})*\n⚠️ *หากเปลี่ยนสาย: เสียเงิน **${fmt(SPEC_SWITCH_COST)} G** + ลด **-${SPEC_SWITCH_LEVEL_PENALTY} Lv.** + **ลบคาถาขั้นกว่าของสายเดิมทิ้งถาวร!***`
+    : `🔓 **ยังไม่ได้เลือกสายเฉพาะทาง** *(ค่าเข้าสายครั้งแรก **${fmt(SPEC_ENTRY_COST)} G** • เลือกได้เพียง **1 สาย** เท่านั้น!)*`;
+
+  const pathBlocks = SPECIALTY_ORDER.map((key) => {
+    const p = SPECIALTY_PATHS[key];
+    const ult = SKILLS[p.ultimateKey];
+    const el = checkSpecialtyEligibility(userId, key);
+    const activeTag = setup.specialty === key ? " ✅ **[สายปัจจุบัน]**" : "";
+    const reqStatus =
+      setup.specialty === key
+        ? "✅ ปลดล็อกใช้งานอยู่"
+        : `${el.checks.levelOk ? "✅" : "❌"} Lv.${SPEC_MIN_LEVEL}+ • ${el.checks.floorOk ? "✅" : "❌"} ชั้น ${SPEC_MIN_FLOOR}+ • ${el.checks.catCountOk ? "✅" : "❌"} เรียน ${el.catLearnedCount}/${SPEC_MIN_CAT_SKILLS} ท่า • ${el.checks.masterOk ? "✅" : "❌"} Master ${el.catMasterCount}/${SPEC_MIN_CAT_MASTER} • ${el.checks.goldOk ? "✅" : "❌"} ${fmt(el.cost)} G`;
+    return (
+      `${p.emoji} **${p.title}** (${p.shortLabel})${activeTag}\n` +
+      `• *Passive:* ${p.passiveDesc}\n` +
+      `• *มหาคาถาขั้นกว่า:* ${ult.emoji} **${ult.name}** — ${ult.desc}\n` +
+      `• *เงื่อนไข:* ${reqStatus}`
+    );
+  });
+
+  const embed = new EmbedBuilder()
+    .setTitle("🌟 ศูนย์ปลุกพลังสายเฉพาะทาง (1 คน เลือกได้ 1 สาย!)")
+    .setDescription(
+      `${header}💰 เงินสด: **${fmt(ecoUser.galleons)} G** | ⭐ เลเวล: **Lv.${setup.level}**\n` +
+        `${statusLine}\n\n` +
+        `${pathBlocks.join("\n\n")}`
+    )
+    .setColor(curSpec ? curSpec.color : 0xf1c40f);
+
+  const row1 = new ActionRowBuilder().addComponents(
+    SPECIALTY_ORDER.map((key) => {
+      const p = SPECIALTY_PATHS[key];
+      const isMine = setup.specialty === key;
+      return new ButtonBuilder()
+        .setCustomId(`skill:spec_pick:${key}`)
+        .setLabel(isMine ? `${p.shortLabel} (ใช้อยู่)` : p.shortLabel)
+        .setEmoji(p.emoji)
+        .setStyle(isMine ? ButtonStyle.Success : ButtonStyle.Primary)
+        .setDisabled(isMine);
+    })
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("skill:equip_dungeon")
+      .setLabel("จัดสกิลดันเจี้ยน")
+      .setEmoji("⚔️")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("skill:shop")
+      .setLabel("เรียนคาถาเพิ่ม")
+      .setEmoji("🎓")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("skill:mybook")
+      .setLabel("สมุดคาถาของฉัน")
+      .setEmoji("📖")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row1, row2] };
+}
+
+function buildSpecialtyConfirmView(userId, pathKey) {
+  const el = checkSpecialtyEligibility(userId, pathKey);
+  if (!el.path) return buildSpecialtyMenuView(userId, "❌ ไม่พบสายเฉพาะทางนี้");
+  if (el.isSame) {
+    return buildSpecialtyMenuView(
+      userId,
+      `✅ คุณอยู่ในสาย ${el.path.emoji} **${el.path.title}** อยู่แล้วครับ!`
+    );
+  }
+
+  const p = el.path;
+  const ult = SKILLS[p.ultimateKey];
+  const reqLines = [
+    `${el.checks.levelOk ? "✅" : "❌"} เลเวลนักผจญภัย **Lv.${SPEC_MIN_LEVEL}+** *(ของคุณ: Lv.${el.level})*`,
+    `${el.checks.floorOk ? "✅" : "❌"} ผ่านหอคอยฮอกวอตส์ **ชั้น ${SPEC_MIN_FLOOR}+** *(ของคุณ: ชั้น ${el.highestCleared})*`,
+    `${el.checks.catCountOk ? "✅" : "❌"} เรียนคาถาสาย${p.category}ครบ **${SPEC_MIN_CAT_SKILLS} ท่า** *(ของคุณ: ${el.catLearnedCount}/${SPEC_MIN_CAT_SKILLS})*`,
+    `${el.checks.masterOk ? "✅" : "❌"} เรียนคาถาระดับปรมาจารย์สาย${p.category}อย่างน้อย **${SPEC_MIN_CAT_MASTER} ท่า** *(ของคุณ: ${el.catMasterCount}/${SPEC_MIN_CAT_MASTER})*`,
+    `${el.checks.goldOk ? "✅" : "❌"} เงินค่าพิธี **${fmt(el.cost)} G** *(ของคุณ: ${fmt(el.galleons)} G)*`,
+  ];
+
+  const switchWarn = el.isSwitch
+    ? `\n⚠️ **คำเตือนการเปลี่ยนสายเฉพาะทาง (โหดมาก!):**\n` +
+      `• 💸 เสียเงินค่าพิธีเปลี่ยนสาย: **-${fmt(SPEC_SWITCH_COST)} G**\n` +
+      `• 📉 ลดเลเวลนักผจญภัย: **-${SPEC_SWITCH_LEVEL_PENALTY} Lv.** *(Lv.${el.level} → Lv.${Math.max(1, el.level - SPEC_SWITCH_LEVEL_PENALTY)})*\n` +
+      `• 🔥 **ลบมหาคาถาขั้นกว่าของสายเก่า (${SKILLS[el.curSpecInfo.ultimateKey]?.name}) ทิ้งถาวร!**\n`
+    : "";
+
+  const embed = new EmbedBuilder()
+    .setTitle(
+      el.isSwitch
+        ? `⚠️ ยืนยันเปลี่ยนสายเฉพาะทาง → ${p.emoji} ${p.title}`
+        : `🌟 ยืนยันปลุกพลังสายเฉพาะทาง → ${p.emoji} ${p.title}`
+    )
+    .setDescription(
+      `✨ **Passive ประจำสาย:** ${p.passiveDesc}\n` +
+        `💥 **ปลดล็อกมหาคาถาขั้นกว่า:** ${ult.emoji} **${ult.name}**\n` +
+        `> ${ult.desc}\n` +
+        `${switchWarn}\n` +
+        `📋 **เช็กเงื่อนไข:**\n${reqLines.join("\n")}`
+    )
+    .setColor(el.ok ? (el.isSwitch ? 0xe74c3c : 0x2ecc71) : 0x95a5a6);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`skill:spec_confirm:${pathKey}`)
+      .setLabel(
+        el.isSwitch
+          ? `ยืนยันเปลี่ยนสาย (-${fmt(el.cost)} G • -${SPEC_SWITCH_LEVEL_PENALTY} Lv.)`
+          : `ยืนยันเข้าสาย (-${fmt(el.cost)} G)`
+      )
+      .setEmoji(el.isSwitch ? "⚠️" : "🌟")
+      .setStyle(el.isSwitch ? ButtonStyle.Danger : ButtonStyle.Success)
+      .setDisabled(!el.ok),
+    new ButtonBuilder()
+      .setCustomId("skill:spec_menu")
+      .setLabel("ยกเลิก / กลับ")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row] };
 }
 
 // ===== มุมมองหลักสูตรเรียนคาถา 4 สาย (แยกแท็บหมวดหมู่ อ่านง่ายบนมือถือ!) =====
@@ -1631,6 +1958,75 @@ async function handleSkillInteraction(interaction) {
   const parts = interaction.customId.split(":");
   const action = parts[1];
 
+  if (action === "spec_menu") {
+    await respond(buildSpecialtyMenuView(userId));
+    return true;
+  }
+
+  if (action === "spec_pick") {
+    const pathKey = parts[2];
+    await respond(buildSpecialtyConfirmView(userId, pathKey));
+    return true;
+  }
+
+  if (action === "spec_confirm") {
+    const pathKey = parts[2];
+    const el = checkSpecialtyEligibility(userId, pathKey);
+    if (!el.ok) {
+      await respond(
+        buildSpecialtyMenuView(
+          userId,
+          "❌ เงื่อนไขยังไม่ครบ (เช็กเลเวล, ชั้นดันเจี้ยน, จำนวนสกิลสายนั้น, และเงินสดให้ครบก่อนนะครับ!)"
+        )
+      );
+      return true;
+    }
+
+    const eco = loadEconomy();
+    const ecoUser = getEconomyUser(eco, userId);
+    const stats = loadRpgStats();
+    const u = getRpgUser(stats, userId);
+
+    ecoUser.galleons -= el.cost;
+    let switchLog = "";
+    if (el.isSwitch && el.curSpecInfo) {
+      const oldUlt = el.curSpecInfo.ultimateKey;
+      const prevLv = u.level;
+      u.level = Math.max(1, u.level - SPEC_SWITCH_LEVEL_PENALTY);
+      u.xp = 0;
+      u.learnedSkills = u.learnedSkills.filter((k) => k !== oldUlt);
+      u.dungeonLoadout = u.dungeonLoadout.filter((k) => k !== oldUlt);
+      if (u.dungeonLoadout.length === 0) {
+        u.dungeonLoadout = ["slash", "heavy", "shield", "heal"];
+      }
+      switchLog = ` *(เปลี่ยนจาก ${el.curSpecInfo.emoji} ${el.curSpecInfo.title}: หัก -${fmt(el.cost)} G • Lv.${prevLv}→Lv.${u.level} • ลบ ${SKILLS[oldUlt]?.name} ถาวร!)*`;
+    }
+
+    u.specialty = pathKey;
+    const newUlt = el.path.ultimateKey;
+    if (!u.learnedSkills.includes(newUlt)) {
+      u.learnedSkills.push(newUlt);
+    }
+
+    saveEconomy(eco);
+    saveRpgStats(stats);
+    flushAllCaches();
+
+    const ultSkill = SKILLS[newUlt];
+    await respond(
+      buildSpecialtyMenuView(
+        userId,
+        `🎉🌟 ปลุกพลังสายเฉพาะทาง ${el.path.emoji} **${el.path.title}** สำเร็จ!! ได้รับมหาคาถาขั้นกว่า ${ultSkill.emoji} **${ultSkill.name}** เข้าสมุดคาถาแล้ว! *(ไปกด **⚔️ จัดสกิลดันเจี้ยน** เพื่อติดตั้งได้เลย)*${switchLog}`
+      )
+    );
+
+    await sendSkillPublicAnnouncement(
+      interaction,
+      `🌟🔥 **ปลุกพลังสายเฉพาะทาง!!** <@${userId}> บรรลุสาย ${el.path.emoji} **${el.path.title}** และได้รับมหาคาถาขั้นกว่า ${ultSkill.emoji} **${ultSkill.name}**!!`
+    );
+    return true;
+  }
+
   if (action === "mybook") {
     await respond(buildMySpellbookView(userId, displayName));
     return true;
@@ -1891,6 +2287,15 @@ module.exports = {
   SKILLS,
   SKILL_ORDER,
   SPELL_TIERS,
+  SPECIALTY_PATHS,
+  SPECIALTY_ORDER,
+  SPEC_MIN_LEVEL,
+  SPEC_MIN_FLOOR,
+  SPEC_MIN_CAT_SKILLS,
+  SPEC_MIN_CAT_MASTER,
+  SPEC_ENTRY_COST,
+  SPEC_SWITCH_COST,
+  SPEC_SWITCH_LEVEL_PENALTY,
   SCROLL_MISCAST_CHANCE,
   MAX_DUNGEON_SLOTS,
   getSkillTier,
@@ -1899,6 +2304,7 @@ module.exports = {
   formatMiscastPct,
   isSkillCommand,
   getUserSkillSetup,
+  checkSpecialtyEligibility,
   buildSkillPanelPayload,
   buildMySpellbookView,
   handleSkillCommand,

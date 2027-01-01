@@ -27,6 +27,7 @@ const {
 } = require("./pets");
 const {
   SKILLS,
+  SPECIALTY_PATHS,
   getSkillMiscastChance,
   getScrollMiscastChance,
   formatMiscastPct,
@@ -46,6 +47,9 @@ const { getHospitalStatus, sendToHospital } = require("./hospital");
 const MAX_FLOOR = 30;
 const DE_MAX_FLOOR = 50; // ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (50 ชั้น)
 const DE_UNLOCK_OLD_FLOOR = 25; // ต้องผ่านหอคอยฮอกวอตส์ชั้น 25 ก่อน!
+const HALLOWS_MAX_FLOOR = 30; // ดันเจี้ยนที่ 3: เครื่องรางยมทูต (แดนจิตใจ • 30 ชั้น)
+const MIND_SELF_BREAK_CHANCE = 0.15; // โอกาสหลุดจากการครอบงำจิตใจได้เอง 15%/เทิร์น
+const MIND_CURSE_BREAK_SUCCESS_CHANCE = 0.65; // โอกาสปลดคำสาปจิตใจสำเร็จเมื่อทุกคนในทีมกดร่วมใจ 65%
 const PARTY_MIN_PLAYERS = 2; // ลงตี้ได้ตั้งแต่ 2 คนขึ้นไป ไม่จำกัดจำนวนคน!
 const PARTY_LOBBY_TTL_MS = 2 * 60 * 1000;
 const PARTY_TURN_TIMEOUT_MS = 15 * 1000;
@@ -329,8 +333,90 @@ function getDeZoneForFloor(floor) {
   return DE_ZONES.find((z) => floor >= z.start && floor <= z.end) || DE_ZONES[0];
 }
 
+// ===== ⚯ ดันเจี้ยนที่ 3: เครื่องรางยมทูต — แดนจิตใจ (6 โซน • 30 ชั้น • ครอบงำจิตใจ + ดรอปหีบเครื่องรางยมทูต SSR!) =====
+const HALLOWS_ZONES = [
+  {
+    index: 1,
+    start: 1,
+    end: 5,
+    emoji: "🌫️",
+    name: "หมอกลวงตาผ้าคลุมล่องหน",
+    mobs: ["เงาลวงตาไร้หน้า", "เสียงกระซิบแห่งความกลัว", "ร่างเงาผ้าคลุมทมิฬ", "ภูตหมอกกลืนสติ"],
+    bossName: "👻 เงาพรายผ้าคลุมล่องหน",
+    bossSkill: "ม่านหมอกลวงตาครอบงำจิตใจ",
+    bossTrophy: "เศษผ้าคลุมล่องหนลวงตา",
+    gems: ["sapphire", "amethyst"],
+  },
+  {
+    index: 2,
+    start: 6,
+    end: 10,
+    emoji: "🪞",
+    name: "กระจกเงาแอริเซดทมิฬ",
+    mobs: ["เงาสะท้อนต้องคำสาป", "ภาพหลอนกิเลสในใจ", "ผู้เฝ้ากระจกไร้เงา", "เงาอิจฉาริษยา"],
+    bossName: "🪞 ภาพสะท้อนกิเลสแห่งแอริเซด",
+    bossSkill: "กระจกสะกดวิญญาณแปรพักตร์",
+    bossTrophy: "เศษกระจกเงาแอริเซด",
+    gems: ["amethyst", "ruby"],
+  },
+  {
+    index: 3,
+    start: 11,
+    end: 15,
+    emoji: "🕯️",
+    name: "สุสานความทรงจำหินชุบวิญญาณ",
+    mobs: ["วิญญาณอดีตผู้โศกเศร้า", "เงาคนรักที่หายไป", "เสียงเรียกจากปรโลก", "อสูรความทรงจำ"],
+    bossName: "🕯️ ราชันย์วิญญาณแห่งหินชุบชีวิต",
+    bossSkill: "เสียงเรียกปรโลกดึงจิตวิญญาณ",
+    bossTrophy: "เศษหินชุบวิญญาณ",
+    gems: ["amethyst", "ruby"],
+  },
+  {
+    index: 4,
+    start: 16,
+    end: 20,
+    emoji: "🧠",
+    name: "วิหารพินิจใจต้องห้าม",
+    mobs: ["นักพินิจใจไร้ปรานี", "ปรสิตกินความคิด", "ผู้คุมห้วงฝันร้าย", "อัศวินจิตคลั่ง"],
+    bossName: "🧠 จอมพินิจใจแห่งฝันร้ายนิรันดร์",
+    bossSkill: "พินิจใจฉีกสติควบคุมทั้งสนาม",
+    bossTrophy: "ผลึกพินิจใจต้องห้าม",
+    gems: ["ruby"],
+  },
+  {
+    index: 5,
+    start: 21,
+    end: 25,
+    emoji: "⛓️",
+    name: "สะพานสามพี่น้องเพฟเวอเรลล์",
+    mobs: ["เงาแอนติโอคผู้กระหายอำนาจ", "เงาแคดมัสผู้จมความเศร้า", "เงาอิกโนตัสใต้ผ้าคลุม", "ผู้พิทักษ์สะพานมรณะ"],
+    bossName: "⚔️ วิญญาณสามพี่น้องเพฟเวอเรลล์",
+    bossSkill: "พิพากษาเครื่องรางทั้งสามพร้อมกัน",
+    bossTrophy: "ตราสัญลักษณ์สามพี่น้อง",
+    gems: ["ruby"],
+  },
+  {
+    index: 6,
+    start: 26,
+    end: 30,
+    emoji: "👑",
+    name: "แดนจิตใจแห่งมัจจุราช",
+    mobs: ["ยมทูตเก็บเกี่ยววิญญาณ", "เงาไม้เอลเดอร์เปื้อนเลือด", "ผู้กลืนกินความทรงจำ", "มือขวาแห่งมัจจุราช"],
+    bossName: "☠️👑 มัจจุราชแห่งเครื่องรางยมทูต (Death Incarnate)",
+    bossSkill: "พันธนาการมัจจุราชกลืนจิตและวิญญาณ",
+    bossTrophy: "ตรามัจจุราชเครื่องรางยมทูต",
+    gems: ["ruby"],
+  },
+];
+
+function getHallowsZoneForFloor(floor) {
+  return HALLOWS_ZONES.find((z) => floor >= z.start && floor <= z.end) || HALLOWS_ZONES[0];
+}
+
 function normalizeDungeonKey(key) {
-  return key === "deatheater" ? "deatheater" : "hogwarts";
+  if (key === "deatheater") return "deatheater";
+  if (key === "hallows") return "hallows";
+  return "hogwarts";
 }
 
 function hasUnlockedDeathEaterDungeon(rUser) {
@@ -340,10 +426,10 @@ function hasUnlockedDeathEaterDungeon(rUser) {
   );
 }
 
-function getDeathEaterLockMessage(rUser) {
+function getDeathEaterLockMessage(rUser, targetName = "☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)") {
   const cleared = rUser?.highestCleared || 0;
   return (
-    `🔒 **ยังไม่ปลดล็อก ☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)!**\n` +
+    `🔒 **ยังไม่ปลดล็อก ${targetName}!**\n` +
     `ต้องพิชิต **🏰 หอคอยฮอกวอตส์ให้ผ่านชั้น ${DE_UNLOCK_OLD_FLOOR}** ก่อนจึงจะเข้าดันเจี้ยนนี้ได้!\n` +
     `*(ความคืบหน้าปัจจุบันของคุณ: พิชิตหอคอยฮอกวอตส์สูงสุด **ชั้น ${cleared}/${DE_UNLOCK_OLD_FLOOR}**)*`
   );
@@ -351,6 +437,70 @@ function getDeathEaterLockMessage(rUser) {
 
 function getFloorSpec(floor, dungeonKey = "hogwarts") {
   const dKey = normalizeDungeonKey(dungeonKey);
+
+  // ===== ⚯ ดันเจี้ยนที่ 3: เครื่องรางยมทูต — แดนจิตใจ (30 ชั้น) =====
+  if (dKey === "hallows") {
+    const f = Math.max(1, Math.min(HALLOWS_MAX_FLOOR, Math.floor(floor)));
+    const zone = getHallowsZoneForFloor(f);
+    const isBoss = f % 5 === 0;
+    const isNightmare = true;
+    const isAbyssZone = f >= 10;
+    const isAbyssBoss = isBoss && f >= 15;
+    const isApexBoss = isBoss && f >= 25;
+
+    const enemyName = isBoss
+      ? zone.bossName
+      : `${zone.emoji} ${zone.mobs[(f - 1) % zone.mobs.length]}`;
+
+    const bossHpMult = isBoss
+      ? f >= 30
+        ? 2.1
+        : f >= 20
+          ? 1.75
+          : 1.5
+      : 1.0;
+    const baseHp = Math.round(
+      (5000 + f * 900 + Math.pow(f, 1.8) * 18) * bossHpMult
+    );
+    const minDmg = Math.round((115 + f * 6.5) * (isBoss ? 1.18 : 1.0));
+    const maxDmg = Math.round((170 + f * 9.5) * (isBoss ? 1.2 : 1.0));
+
+    const staminaCost = f <= 15 ? 25 : 30;
+    const goldMin =
+      f >= 30
+        ? 450000
+        : Math.round((2500 + f * 1200 + f * f * 85) * (isBoss ? 2.1 : 1.0));
+    const goldMax = f >= 30 ? 650000 : Math.round(goldMin * 1.45);
+    const xpReward = Math.round((300 + f * 60) * (isBoss ? 1.8 : 1.0));
+
+    return {
+      dungeonKey: "hallows",
+      dungeonName: "⚯ เครื่องรางยมทูต",
+      maxFloor: HALLOWS_MAX_FLOOR,
+      isDeathEater: false,
+      isHallows: true,
+      floor: f,
+      zone,
+      isBoss,
+      isApexBoss,
+      isNightmare,
+      isAbyssZone,
+      isAbyssBoss,
+      diffMult: 2.0,
+      enemyName,
+      bossSkill: zone.bossSkill,
+      baseHp,
+      minDmg,
+      maxDmg,
+      staminaCost,
+      goldMin,
+      goldMax,
+      xpReward,
+      hospitalSeverity: "heavy",
+      hospitalMinutes: 30,
+      hospitalCost: f >= 25 ? 28000 : 18000,
+    };
+  }
 
   // ===== ☠️ ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (50 ชั้น) =====
   if (dKey === "deatheater") {
@@ -537,6 +687,7 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
   let pierceRuneUsed = false;
   let antiHealUsed = false;
   let titanPowerUsed = false;
+  let mindWardUsed = false;
   let ecoDirty = false;
   if (consumeBuff && ecoUser.buffs) {
     if (ecoUser.buffs.dragonBlood) {
@@ -559,6 +710,11 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
       titanPowerUsed = true;
       ecoDirty = true;
     }
+    if (ecoUser.buffs.mindWard) {
+      delete ecoUser.buffs.mindWard;
+      mindWardUsed = true;
+      ecoDirty = true;
+    }
     if (ecoDirty) saveEconomy(eco);
   }
 
@@ -572,18 +728,20 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
   const bonusDmg = (rUser.level - 1) * 2 + wandInfo.totalDmg + eq.accBonusDmg;
   const totalDmgMult =
     (dragonBloodUsed ? 1.2 : 1.0) *
-    (1 + eq.dmgMult + (titanPowerUsed ? 0.45 : 0));
+    (1 + eq.dmgMult + (titanPowerUsed ? 0.45 : 0) + (mindWardUsed ? 0.3 : 0));
 
   return {
     id: userId,
     name: displayName,
     level: rUser.level,
+    specialty: skillSetup.specialty || null,
     wandName: wandInfo.displayName,
     armorName: armorInfo.name,
     armorReduce: eq.dmgReduce,
     dragonBloodMult: totalDmgMult,
     titanPowerUsed,
     dragonBloodUsed,
+    mindWardUsed,
     eqDmgMult: eq.dmgMult,
     armorPierce: eq.armorPierce || pierceRuneUsed,
     antiHeal: Math.max(eq.antiHeal, antiHealUsed ? 0.8 : 0),
@@ -599,9 +757,11 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     luckyCrit: false,
     empowered: false, // บัฟเสริมพลังโจมตีรอบหน้า +35% จากคาถาผู้พิทักษ์
     skillNullified: 0, // ถูกลบล้างสกิลทั้งหมดจากบอสชั้น 29+ (ห้ามใช้สกิลตามจำนวนเทิร์น)
+    mindControlled: false, // ถูกบอสดันเจี้ยนเครื่องรางยมทูตดึงไปอยู่ฝั่งบอส!
+    mindImmune: 0, // ภูมิคุ้มกันครอบงำจิตใจชั่วคราวหลังหลุดออกมา
     loadout: skillSetup.dungeonLoadout,
     skillCds: {}, // skillKey -> remaining turns
-    buffUsed: hpBuff > 0 || dragonBloodUsed || pierceRuneUsed || antiHealUsed || titanPowerUsed,
+    buffUsed: hpBuff > 0 || dragonBloodUsed || pierceRuneUsed || antiHealUsed || titanPowerUsed || mindWardUsed,
   };
 }
 
@@ -617,8 +777,8 @@ function grantDungeonVictoryRewards(userId, spec) {
 
   const drops = [];
 
-  // 1) ดรอปอัญมณี (ป้อมผู้เสพฯ 100% ทุกชั้น 2–6 เม็ด! | ฮอกวอตส์เหมือนเดิม)
-  if (spec.isDeathEater) {
+  // 1) ดรอปอัญมณี (ป้อมผู้เสพฯ & เครื่องรางยมทูต 100% ทุกชั้น 2–6 เม็ด! | ฮอกวอตส์เหมือนเดิม)
+  if (spec.isDeathEater || spec.isHallows) {
     const gKey = spec.zone.gems[randInt(0, spec.zone.gems.length - 1)];
     const qty = spec.isBoss ? randInt(4, 6) : randInt(2, 3);
     ecoUser.gems[gKey] = (ecoUser.gems[gKey] || 0) + qty;
@@ -637,8 +797,8 @@ function grantDungeonVictoryRewards(userId, spec) {
     }
   }
 
-  // 2) ดรอปน้ำยา / ม้วนคาถาต้องห้าม (ป้อมผู้เสพฯ ดรอปของเกรดสูงถี่กว่ามาก!)
-  if (spec.isDeathEater) {
+  // 2) ดรอปน้ำยา / ม้วนคาถาต้องห้าม (ป้อมผู้เสพฯ & เครื่องรางยมทูต ดรอปของเกรดสูงถี่กว่ามาก!)
+  if (spec.isDeathEater || spec.isHallows) {
     const deItemChance = spec.isBoss ? 1.0 : 0.75;
     if (Math.random() < deItemChance) {
       const dePool = [
@@ -678,15 +838,16 @@ function grantDungeonVictoryRewards(userId, spec) {
   }
 
   // 3) ถ้วยรางวัลของสะสมตำนานจากบอสทุก 5 ชั้น
-  const trophyChance = spec.isDeathEater
-    ? spec.floor === 50 || spec.floor === 25
-      ? 1.0
-      : 0.75
-    : spec.floor === 30
-      ? 1.0
-      : spec.isNightmare
-        ? 0.65
-        : 0.4;
+  const trophyChance =
+    spec.isDeathEater || spec.isHallows
+      ? spec.floor === spec.maxFloor || spec.floor === 25
+        ? 1.0
+        : 0.75
+      : spec.floor === 30
+        ? 1.0
+        : spec.isNightmare
+          ? 0.65
+          : 0.4;
   if (spec.isBoss && Math.random() < trophyChance) {
     const trophy = spec.zone.bossTrophy;
     ecoUser.customItems[trophy] = (ecoUser.customItems[trophy] || 0) + 1;
@@ -760,8 +921,44 @@ function grantDungeonVictoryRewards(userId, spec) {
     }
   }
 
+  // 5B) ⚯ ดรอปหีบเครื่องรางยมทูต [SSR] (ซื้อไม่ได้! สุ่มดรอปเฉพาะจากบอสดันเจี้ยนเครื่องรางยมทูตเท่านั้น!)
+  if (spec.isHallows) {
+    if (spec.isBoss) {
+      const hallowsBoxChance =
+        spec.floor >= 30
+          ? 0.75
+          : spec.floor >= 25
+            ? 0.55
+            : spec.floor >= 20
+              ? 0.4
+              : spec.floor >= 15
+                ? 0.3
+                : spec.floor >= 10
+                  ? 0.22
+                  : 0.15;
+      if (Math.random() < hallowsBoxChance && SHOP_ITEMS.box_hallows) {
+        ecoUser.inventory.box_hallows =
+          (ecoUser.inventory.box_hallows || 0) + 1;
+        drops.push(
+          `⚯🌟 **ดรอปหีบเฉพาะบอส!!** **${SHOP_ITEMS.box_hallows.name}** ×1!!`
+        );
+      } else if (Math.random() < 0.55 && SHOP_ITEMS.box_wizard) {
+        ecoUser.inventory.box_wizard = (ecoUser.inventory.box_wizard || 0) + 1;
+        drops.push(`🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS.box_wizard.name}** ×1`);
+      }
+    } else if (Math.random() < 0.25) {
+      const fallbackKey =
+        spec.floor >= 20 && Math.random() < 0.12 ? "box_ssr" : "box_wizard";
+      ecoUser.inventory[fallbackKey] =
+        (ecoUser.inventory[fallbackKey] || 0) + 1;
+      drops.push(
+        `🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS[fallbackKey].name}** ×1`
+      );
+    }
+  }
+
   // 6) 👑 รางวัลพิชิตบอสชั้น 30 (หอคอยฮอกวอตส์): การันตีสุ่มของจากหีบต้องห้าม SSR 1 ชิ้นทันที!
-  if (!spec.isDeathEater && spec.floor >= 30) {
+  if (!spec.isDeathEater && !spec.isHallows && spec.floor >= 30) {
     const rolled = rollFreeBoxDrop("ssr_box");
     if (rolled?.itemKey) {
       ecoUser.inventory[rolled.itemKey] =
@@ -780,9 +977,9 @@ function grantDungeonVictoryRewards(userId, spec) {
   }
 
   saveEconomy(eco);
-  if (spec.isDeathEater || spec.floor >= 30) flushAllCaches();
+  if (spec.isDeathEater || spec.isHallows || spec.floor >= 30) flushAllCaches();
 
-  // EXP + เลเวลอัป + ปลดล็อกชั้นถัดไป (แยกความคืบหน้าของ 2 ดันเจี้ยนชัดเจน!)
+  // EXP + เลเวลอัป + ปลดล็อกชั้นถัดไป (แยกความคืบหน้าของ 3 ดันเจี้ยนชัดเจน!)
   const finalXp = spec.xpReward * (usedExpCandle ? 2 : 1);
   rUser.xp += finalXp;
   rUser.clearedRuns += 1;
@@ -792,7 +989,16 @@ function grantDungeonVictoryRewards(userId, spec) {
   let unlockedDeathEaterNow = false;
   let nextFloor = spec.floor;
 
-  if (spec.isDeathEater) {
+  if (spec.isHallows) {
+    if (spec.floor > (rUser.hlHighestCleared || 0)) {
+      rUser.hlHighestCleared = spec.floor;
+    }
+    if (spec.floor >= (rUser.hlMaxFloor || 1) && (rUser.hlMaxFloor || 1) < HALLOWS_MAX_FLOOR) {
+      rUser.hlMaxFloor = spec.floor + 1;
+      unlockedNext = true;
+    }
+    nextFloor = rUser.hlMaxFloor || 1;
+  } else if (spec.isDeathEater) {
     if (spec.floor > (rUser.deHighestCleared || 0)) {
       rUser.deHighestCleared = spec.floor;
     }
@@ -894,10 +1100,11 @@ function buildDungeonPanelPayload() {
         "**🏰 ดันเจี้ยน 1: หอคอยฮอกวอตส์ (30 ชั้น)**\n" +
         "• 🌲 ชั้น 1–5 ป่าต้องห้าม • 🕯️ ชั้น 6–10 คุกใต้ดิน • 🐍 ชั้น 11–15 ห้องแห่งความลับ\n" +
         "• 👻 ชั้น 16–20 อัซคาบันร้าง • 🐉 ชั้น 21–25 รังมังกร • 💀 ชั้น 26–30 วิหารศาสตร์มืด *(บอสชั้น 30 การันตี 300K+ G & ของหีบ SSR×1!)*\n\n" +
-        "**☠️ ดันเจี้ยน 2: ป้อมปราการผู้เสพความตาย (50 ชั้น • ใหม่!!)**\n" +
-        "• 🔓 **เงื่อนไขปลดล็อก:** ต้องผ่าน **หอคอยฮอกวอตส์ชั้น 25** ก่อน!\n" +
-        "• ⚔️ 10 โซนสุดโหดตั้งแต่นากินี, เกรย์แบ็ก, มัลฟอย, เบลลาทริกซ์ ยัน **👑💀 ลอร์ดโวลเดอมอร์ร่างอมตะ (ชั้น 50)**!\n" +
-        "• 🎁 **ของดรอปดีกว่าเดิมหลายเท่า:** เงิน & EXP มหาศาล • อัญมณี 100% ทุกชั้น • น้ำยา/ม้วนเกรดสูง • **มีโอกาสดรอปกล่องสุ่มเข้าคลัง (`📦 นักเรียน / 🔮 พ่อมด / 👑 หีบ SSR`) เมื่อชนะ!** *(บอสชั้น 50 การันตี 500K–750K G + 👑 หีบ SSR ×1–2 กล่อง!)*"
+        "**☠️ ดันเจี้ยน 2: ป้อมปราการผู้เสพความตาย (50 ชั้น)**\n" +
+        "• 🔓 ผ่านหอคอยฮอกวอตส์ชั้น 25 • 10 โซนสุดโหด • เงิน/EXP/อัญมณีสูงมาก + **มีโอกาสดรอปกล่องสุ่มเข้าคลัง!** *(บอสชั้น 50 การันตี 500K–750K G + 👑 หีบ SSR ×1–2!)*\n\n" +
+        "**⚯ ดันเจี้ยน 3: เครื่องรางยมทูต — แดนจิตใจ (30 ชั้น • ใหม่!!)**\n" +
+        "• 🔓 ผ่านหอคอยฮอกวอตส์ชั้น 25 • **🧠 บอสสุ่มดึงเพื่อนในตี้ไปอยู่ฝั่งบอสคุมเอง + ตีบอสโดนลูกหลงเพื่อนเต็มๆ 100%!** *(กด **`🕯️ ปลดคำสาปจิตใจ`** ครบทุกคนทั้งทีมเพื่อดึงเพื่อนกลับ หรือลุ้นหลุดเอง 15%!)*\n" +
+        "• 🌟 **รางวัลเฉพาะบอส:** สุ่มดรอป **⚯ หีบเครื่องรางยมทูต [SSR]** *(ซื้อด้วยเงินไม่ได้! การันตี SSR/MYTHIC ลุ้น 3 เครื่องรางยมทูตแท้!)*"
     )
     .setColor(0x8e44ad);
 
@@ -968,40 +1175,57 @@ function buildDungeonChooserPayload(userId, actionMode) {
       title: "⚔️ เลือกดันเจี้ยนที่จะลุยชั้นสูงสุด (เดี่ยว)",
       hwId: "dungeon:solo:highest:hogwarts",
       deId: "dungeon:solo:highest:deatheater",
-      hwLabel: `หอคอยฮอกวอตส์ (ชั้น ${rUser.maxFloor || 1})`,
+      hlId: "dungeon:solo:highest:hallows",
+      hwLabel: `ฮอกวอตส์ (ชั้น ${rUser.maxFloor || 1})`,
       deLabel: deUnlocked
-        ? `ป้อมผู้เสพฯ (ชั้น ${rUser.deMaxFloor || 1})`
-        : `ป้อมผู้เสพฯ (ผ่านชั้น ${DE_UNLOCK_OLD_FLOOR})`,
+        ? `ผู้เสพฯ (ชั้น ${rUser.deMaxFloor || 1})`
+        : `ผู้เสพฯ (ผ่าน ${DE_UNLOCK_OLD_FLOOR})`,
+      hlLabel: deUnlocked
+        ? `เครื่องรางฯ (ชั้น ${rUser.hlMaxFloor || 1})`
+        : `เครื่องรางฯ (ผ่าน ${DE_UNLOCK_OLD_FLOOR})`,
     },
     solo_pick: {
       title: "🗺️ เลือกดันเจี้ยนที่จะเลือกชั้นฟาร์ม (เดี่ยว)",
       hwId: "dungeon:solo:pick:hogwarts",
       deId: "dungeon:solo:pick:deatheater",
-      hwLabel: "หอคอยฮอกวอตส์ (30 ชั้น)",
+      hlId: "dungeon:solo:pick:hallows",
+      hwLabel: "ฮอกวอตส์ (30 ชั้น)",
       deLabel: deUnlocked
-        ? "ป้อมผู้เสพฯ (50 ชั้น)"
-        : `ป้อมผู้เสพฯ (ผ่านชั้น ${DE_UNLOCK_OLD_FLOOR})`,
+        ? "ผู้เสพฯ (50 ชั้น)"
+        : `ผู้เสพฯ (ผ่าน ${DE_UNLOCK_OLD_FLOOR})`,
+      hlLabel: deUnlocked
+        ? "เครื่องรางยมทูต (30 ชั้น)"
+        : `เครื่องรางฯ (ผ่าน ${DE_UNLOCK_OLD_FLOOR})`,
     },
     party_pick: {
       title: "👥 เลือกดันเจี้ยนที่จะเปิดตี้ (ไม่จำกัดคน)",
       hwId: "dungeon:party:pick:hogwarts",
       deId: "dungeon:party:pick:deatheater",
-      hwLabel: "หอคอยฮอกวอตส์ (30 ชั้น)",
+      hlId: "dungeon:party:pick:hallows",
+      hwLabel: "ฮอกวอตส์ (30 ชั้น)",
       deLabel: deUnlocked
-        ? "ป้อมผู้เสพฯ (50 ชั้น)"
-        : `ป้อมผู้เสพฯ (ผ่านชั้น ${DE_UNLOCK_OLD_FLOOR})`,
+        ? "ผู้เสพฯ (50 ชั้น)"
+        : `ผู้เสพฯ (ผ่าน ${DE_UNLOCK_OLD_FLOOR})`,
+      hlLabel: deUnlocked
+        ? "เครื่องรางยมทูต (30 ชั้น)"
+        : `เครื่องรางฯ (ผ่าน ${DE_UNLOCK_OLD_FLOOR})`,
     },
   }[actionMode] || {
     title: "🗺️ เลือกดันเจี้ยนที่จะเข้าลุย",
     hwId: "dungeon:solo:pick:hogwarts",
     deId: "dungeon:solo:pick:deatheater",
-    hwLabel: "หอคอยฮอกวอตส์ (30 ชั้น)",
-    deLabel: "ป้อมผู้เสพฯ (50 ชั้น)",
+    hlId: "dungeon:solo:pick:hallows",
+    hwLabel: "ฮอกวอตส์ (30 ชั้น)",
+    deLabel: "ผู้เสพฯ (50 ชั้น)",
+    hlLabel: "เครื่องรางยมทูต (30 ชั้น)",
   };
 
   const deDesc = deUnlocked
     ? `ปลดล็อกถึง **ชั้น ${rUser.deMaxFloor || 1}/${DE_MAX_FLOOR}** *(ผ่านสูงสุดชั้น ${rUser.deHighestCleared || 0})* • ของดรอปโหดกว่า + **ลุ้นกล่องสุ่มเข้าคลัง!**`
     : `🔒 **ยังล็อกอยู่** — ต้องผ่าน **หอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR}** ก่อน *(คุณผ่านแล้ว ${rUser.highestCleared || 0}/${DE_UNLOCK_OLD_FLOOR})*`;
+  const hlDesc = deUnlocked
+    ? `ปลดล็อกถึง **ชั้น ${rUser.hlMaxFloor || 1}/${HALLOWS_MAX_FLOOR}** *(ผ่านสูงสุดชั้น ${rUser.hlHighestCleared || 0})* • 🧠 บอสดึงเพื่อนเข้าฝั่งบอส + **สุ่มดรอป ⚯ หีบเครื่องรางยมทูต SSR!**`
+    : `🔒 **ยังล็อกอยู่** — ต้องผ่าน **หอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR}** ก่อน`;
 
   const embed = new EmbedBuilder()
     .setTitle(modeMeta.title)
@@ -1010,7 +1234,9 @@ function buildDungeonChooserPayload(userId, actionMode) {
         `🏰 **1. หอคอยฮอกวอตส์ (30 ชั้น)**\n` +
         `• ปลดล็อกถึง **ชั้น ${rUser.maxFloor || 1}/${MAX_FLOOR}** *(ผ่านสูงสุดชั้น ${rUser.highestCleared || 0})*\n\n` +
         `☠️ **2. ป้อมปราการผู้เสพความตาย (50 ชั้น)**\n` +
-        `• ${deDesc}`
+        `• ${deDesc}\n\n` +
+        `⚯ **3. เครื่องรางยมทูต — แดนจิตใจ (30 ชั้น)**\n` +
+        `• ${hlDesc}`
     )
     .setColor(0x9b59b6);
 
@@ -1024,7 +1250,12 @@ function buildDungeonChooserPayload(userId, actionMode) {
       .setCustomId(modeMeta.deId)
       .setLabel(modeMeta.deLabel)
       .setEmoji(deUnlocked ? "☠️" : "🔒")
-      .setStyle(deUnlocked ? ButtonStyle.Danger : ButtonStyle.Secondary)
+      .setStyle(deUnlocked ? ButtonStyle.Danger : ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(modeMeta.hlId)
+      .setLabel(modeMeta.hlLabel)
+      .setEmoji(deUnlocked ? "🕯️" : "🔒")
+      .setStyle(deUnlocked ? ButtonStyle.Success : ButtonStyle.Secondary)
   );
 
   return { embeds: [embed], components: [row] };
@@ -1046,13 +1277,22 @@ function buildDungeonProfileEmbed(userId, displayName) {
   const deStatusLine = deUnlocked
     ? `☠️ **ป้อมผู้เสพความตาย:** **ชั้น ${rUser.deMaxFloor || 1}/${DE_MAX_FLOOR}** *(พิชิตสูงสุด: ชั้น ${rUser.deHighestCleared || 0})*`
     : `☠️ **ป้อมผู้เสพความตาย:** 🔒 *ล็อก (ต้องผ่านหอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR} ก่อน)*`;
+  const hlStatusLine = deUnlocked
+    ? `⚯ **เครื่องรางยมทูต:** **ชั้น ${rUser.hlMaxFloor || 1}/${HALLOWS_MAX_FLOOR}** *(พิชิตสูงสุด: ชั้น ${rUser.hlHighestCleared || 0})*`
+    : `⚯ **เครื่องรางยมทูต:** 🔒 *ล็อก (ต้องผ่านหอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR} ก่อน)*`;
+  const specInfo = rUser.specialty ? SPECIALTY_PATHS[rUser.specialty] : null;
+  const specStatusLine = specInfo
+    ? `🌟 **สายเฉพาะทาง:** ${specInfo.emoji} **${specInfo.title}** *(${specInfo.shortLabel})*`
+    : `🌟 **สายเฉพาะทาง:** *ยังไม่ได้เลือกสาย*`;
 
   return new EmbedBuilder()
     .setTitle(`🧙 โปรไฟล์นักผจญภัยของ ${displayName}`)
     .setDescription(
       `⭐ **เลเวล:** **Lv.${rUser.level}** *(EXP: ${rUser.xp}/${needXp})*\n` +
+        `${specStatusLine}\n` +
         `🏰 **หอคอยฮอกวอตส์:** **ชั้น ${rUser.maxFloor}/${MAX_FLOOR}** *(พิชิตสูงสุด: ชั้น ${rUser.highestCleared})*\n` +
         `${deStatusLine}\n` +
+        `${hlStatusLine}\n` +
         `❤️ **พลังชีวิตในดันเจี้ยน:** **${maxHp} HP**${rUser.hpBuff > 0 ? ` *(รวมยาบำรุง +${rUser.hpBuff})*` : ""}\n` +
         `🪄 **ไม้ที่ถือ:** **${wandInfo.displayName}** *(โบนัสดาเมจรวม: **+${totalBonusDmg}** | คริ **${Math.round((0.1 + wandInfo.bonusCrit) * 100)}%**)*\n` +
         `⚡ **สเตมิน่า:** **${energy.stamina}/${energy.maxStamina}** ${energy.bar}\n` +
@@ -1064,10 +1304,10 @@ function buildDungeonProfileEmbed(userId, displayName) {
 function buildDungeonLeaderboardEmbed() {
   const stats = loadRpgStats();
   const entries = Object.entries(stats)
-    .filter(([, u]) => u && (u.highestCleared > 0 || (u.deHighestCleared || 0) > 0 || u.level > 1))
+    .filter(([, u]) => u && (u.highestCleared > 0 || (u.deHighestCleared || 0) > 0 || (u.hlHighestCleared || 0) > 0 || u.level > 1))
     .sort((a, b) => {
-      const scoreB = (b[1].deHighestCleared || 0) * 100 + (b[1].highestCleared || 0);
-      const scoreA = (a[1].deHighestCleared || 0) * 100 + (a[1].highestCleared || 0);
+      const scoreB = (b[1].hlHighestCleared || 0) * 120 + (b[1].deHighestCleared || 0) * 100 + (b[1].highestCleared || 0);
+      const scoreA = (a[1].hlHighestCleared || 0) * 120 + (a[1].deHighestCleared || 0) * 100 + (a[1].highestCleared || 0);
       if (scoreB !== scoreA) return scoreB - scoreA;
       return (b[1].level || 1) - (a[1].level || 1);
     });
@@ -1083,7 +1323,8 @@ function buildDungeonLeaderboardEmbed() {
   const lines = entries.slice(0, 10).map(([uid, u], idx) => {
     const icon = medals[idx] || `**${idx + 1}.**`;
     const deTag = (u.deHighestCleared || 0) > 0 ? ` • ☠️ **${u.deHighestCleared}/${DE_MAX_FLOOR}**` : "";
-    return `${icon} <@${uid}> — 🏰 **${u.highestCleared}/${MAX_FLOOR}**${deTag} • **Lv.${u.level}** *(บอส ${u.bossesKilled})*`;
+    const hlTag = (u.hlHighestCleared || 0) > 0 ? ` • ⚯ **${u.hlHighestCleared}/${HALLOWS_MAX_FLOOR}**` : "";
+    return `${icon} <@${uid}> — 🏰 **${u.highestCleared}/${MAX_FLOOR}**${deTag}${hlTag} • **Lv.${u.level}** *(บอส ${u.bossesKilled})*`;
   });
 
   return new EmbedBuilder()
@@ -1092,17 +1333,26 @@ function buildDungeonLeaderboardEmbed() {
     .setColor(0xf1c40f);
 }
 
-// ===== ตัวช่วยเลือกโซน -> เลือกชั้น (รองรับทั้งหอคอย 30 ชั้น & ป้อมผู้เสพความตาย 50 ชั้น!) =====
+// ===== ตัวช่วยเลือกโซน -> เลือกชั้น (รองรับครบทั้ง 3 ดันเจี้ยน!) =====
 function buildZonePickerPayload(userId, mode, dungeonKey = "hogwarts") {
   const dKey = normalizeDungeonKey(dungeonKey);
   const rpgStats = loadRpgStats();
   const rUser = getRpgUser(rpgStats, userId);
 
   const isDE = dKey === "deatheater";
-  const zoneList = isDE ? DE_ZONES : ZONES;
-  const userMaxFloor = isDE ? rUser.deMaxFloor || 1 : rUser.maxFloor || 1;
-  const totalFloors = isDE ? DE_MAX_FLOOR : MAX_FLOOR;
-  const dungeonLabel = isDE ? "☠️ ป้อมผู้เสพความตาย" : "🏰 หอคอยฮอกวอตส์";
+  const isHL = dKey === "hallows";
+  const zoneList = isHL ? HALLOWS_ZONES : isDE ? DE_ZONES : ZONES;
+  const userMaxFloor = isHL
+    ? rUser.hlMaxFloor || 1
+    : isDE
+      ? rUser.deMaxFloor || 1
+      : rUser.maxFloor || 1;
+  const totalFloors = isHL ? HALLOWS_MAX_FLOOR : isDE ? DE_MAX_FLOOR : MAX_FLOOR;
+  const dungeonLabel = isHL
+    ? "⚯ เครื่องรางยมทูต"
+    : isDE
+      ? "☠️ ป้อมผู้เสพความตาย"
+      : "🏰 หอคอยฮอกวอตส์";
 
   const unlockedZones = zoneList.filter((z) => userMaxFloor >= z.start);
   const options = unlockedZones.map((z) => {
@@ -1125,10 +1375,14 @@ function buildZonePickerPayload(userId, mode, dungeonKey = "hogwarts") {
         )
         .setDescription(
           `${dungeonLabel}: ตอนนี้คุณปลดล็อกถึง **ชั้น ${userMaxFloor}/${totalFloors}** แล้ว` +
-            (isDE ? "\n🎁 *มีโอกาสดรอปกล่องสุ่มเข้าคลังทุกชั้น (บอสชั้น 50 การันตี 👑 หีบ SSR!)*" : "") +
+            (isHL
+              ? "\n🧠 *บอสดึงเพื่อนเข้าฝั่งบอส + ตีบอสโดนลูกหลงเพื่อนเต็มๆ 100% + บอสสุ่มดรอป ⚯ หีบเครื่องรางยมทูต SSR!*"
+              : isDE
+                ? "\n🎁 *มีโอกาสดรอปกล่องสุ่มเข้าคลังทุกชั้น (บอสชั้น 50 การันตี 👑 หีบ SSR!)*"
+                : "") +
             "\nเลือกโซนที่ต้องการด้านล่างเพื่อเลือกชั้น:"
         )
-        .setColor(isDE ? 0xc0392b : 0x9b59b6),
+        .setColor(isHL ? 0x1abc9c : isDE ? 0xc0392b : 0x9b59b6),
     ],
     components: [
       new ActionRowBuilder().addComponents(
@@ -1144,23 +1398,32 @@ function buildZonePickerPayload(userId, mode, dungeonKey = "hogwarts") {
 function buildFloorPickerPayload(userId, mode, zoneIdx, dungeonKey = "hogwarts") {
   const dKey = normalizeDungeonKey(dungeonKey);
   const isDE = dKey === "deatheater";
+  const isHL = dKey === "hallows";
   const rpgStats = loadRpgStats();
   const rUser = getRpgUser(rpgStats, userId);
-  const zoneList = isDE ? DE_ZONES : ZONES;
-  const userMaxFloor = isDE ? rUser.deMaxFloor || 1 : rUser.maxFloor || 1;
+  const zoneList = isHL ? HALLOWS_ZONES : isDE ? DE_ZONES : ZONES;
+  const userMaxFloor = isHL
+    ? rUser.hlMaxFloor || 1
+    : isDE
+      ? rUser.deMaxFloor || 1
+      : rUser.maxFloor || 1;
   const zone = zoneList.find((z) => z.index === zoneIdx) || zoneList[0];
 
   const options = [];
   for (let f = zone.start; f <= Math.min(zone.end, userMaxFloor); f++) {
     const spec = getFloorSpec(f, dKey);
-    const nmTag = isDE ? " [☠️]" : spec.isNightmare ? " [×2💀]" : "";
-    const extraReward = isDE
-      ? f >= 50
-        ? " + หีบSSR×1-2!"
+    const nmTag = isHL ? " [⚯]" : isDE ? " [☠️]" : spec.isNightmare ? " [×2💀]" : "";
+    const extraReward = isHL
+      ? spec.isBoss
+        ? " + ลุ้นหีบยมทูตSSR!"
         : " + ลุ้นกล่องสุ่ม"
-      : f >= 30
-        ? " + หีบSSR×1"
-        : "";
+      : isDE
+        ? f >= 50
+          ? " + หีบSSR×1-2!"
+          : " + ลุ้นกล่องสุ่ม"
+        : f >= 30
+          ? " + หีบSSR×1"
+          : "";
     options.push({
       label: `ชั้น ${f}${spec.isBoss ? " [BOSS 🔥]" : ""}${nmTag} — ${spec.enemyName.replace(/^[^\s]+\s/, "")}`.slice(0, 100),
       description: `HP ${fmt(spec.baseHp)} • ATK ${spec.minDmg}-${spec.maxDmg} • ${fmt(spec.goldMin)}-${fmt(spec.goldMax)}G${extraReward}`.slice(0, 100),
@@ -1172,13 +1435,13 @@ function buildFloorPickerPayload(userId, mode, zoneIdx, dungeonKey = "hogwarts")
   return {
     embeds: [
       new EmbedBuilder()
-        .setTitle(`${zone.emoji} ${zone.name} (${isDE ? "ป้อมผู้เสพฯ" : "ฮอกวอตส์"}) — เลือกชั้นที่จะลง`)
+        .setTitle(`${zone.emoji} ${zone.name} (${isHL ? "เครื่องรางยมทูต" : isDE ? "ป้อมผู้เสพฯ" : "ฮอกวอตส์"}) — เลือกชั้นที่จะลง`)
         .setDescription(
           mode === "party"
             ? "เลือกชั้นเพื่อเปิด **Lobby ชวนเพื่อน (2 คนขึ้นไป ไม่จำกัดจำนวน!)** ในห้อง `#ดันเจี้ยน`!"
             : "เลือกชั้นเพื่อ **ลุยเดี่ยว** ทันที!"
         )
-        .setColor(isDE ? 0xc0392b : 0x9b59b6),
+        .setColor(isHL ? 0x1abc9c : isDE ? 0xc0392b : 0x9b59b6),
     ],
     components: [
       new ActionRowBuilder().addComponents(
@@ -1257,6 +1520,7 @@ const SELF_SUPPORT_SKILLS = new Set([
   "party_heal",
   "party_shield",
   "phoenix_song",
+  "spec_merlin_sanctuary",
 ]);
 
 const CONTROL_REFLECT_SKILLS = new Set([
@@ -1271,11 +1535,14 @@ const CONTROL_REFLECT_SKILLS = new Set([
 
 function formatFighterBuffs(f) {
   const tags = [];
+  if (f.mindControlled) tags.push("🧠ฝั่งบอส");
+  if (f.mindWardUsed) tags.push("🕯️กันจิต100%");
+  if (f.mindImmune > 0) tags.push(`✨กันจิต(${f.mindImmune})`);
   if (f.shield) tags.push("🛡️");
   if (f.luckyCrit) tags.push("🍀");
   if (f.empowered) tags.push("🦌+35%");
   if (f.skillNullified > 0) tags.push(`🚫ผนึกสกิล(${f.skillNullified})`);
-  return tags.length > 0 ? ` ${tags.join("")}` : "";
+  return tags.length > 0 ? ` ${tags.join(" ")}` : "";
 }
 
 // ===== คำนวณการออกท่าของผู้เล่น (รองรับสกิลประจำตัวครบทุกสกิล + เกราะเวทบอส/สะท้อนสกิล/ลบล้างสกิล/คืนชีพร่างแท้จริง!) =====
@@ -1290,6 +1557,41 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
 
   const dealtToBoss = prevBossHp - battle.bossHp;
   if (dealtToBoss > 0) {
+    // 💥🧠 โดนลูกหลงเต็มๆ 100%! เพื่อนที่ถูกบอสดึงไปอยู่ฝั่งบอสรับดาเมจเต็มจำนวนทุกครั้งที่ทีมตีบอส/ร่ายสกิล!
+    const controlledTargets = (allies || []).filter(
+      (a) => a.hp > 0 && a.mindControlled
+    );
+    for (const mc of controlledTargets) {
+      mc.hp = Math.max(0, mc.hp - dealtToBoss);
+      if (mc.hp <= 0) {
+        mc.mindControlled = false;
+        res.logs.push(
+          `💥🧠 **โดนลูกหลงเต็มๆ 100%!!** **${mc.name}** *(ที่ถูกดึงอยู่ฝั่งบอส)* รับดาเมจไปด้วย **-${fmt(dealtToBoss)} HP** 💀 *(หมดสติหลุดจากฝั่งบอส!)*`
+        );
+      } else {
+        res.logs.push(
+          `💥🧠 **โดนลูกหลงเต็มๆ 100%!!** **${mc.name}** *(ที่ถูกดึงอยู่ฝั่งบอส)* รับดาเมจไปด้วย **-${fmt(dealtToBoss)} HP** *(เหลือ ${mc.hp}/${mc.maxHp} HP)*`
+        );
+      }
+    }
+
+    // 🌑 พาสซีฟสายเฉพาะทาง "ศาสตร์มืด": ร่ายคาถาศาสตร์มืดดูดเลือด 20% + ตัดฮีลบอส -50% (2 ตา)
+    if (
+      fighter.specialty === "dark" &&
+      SKILLS[moveType]?.category === "ศาสตร์มืด"
+    ) {
+      if (fighter.hp > 0) {
+        const darkLs = Math.max(10, Math.round(dealtToBoss * 0.2));
+        const actualDarkLs = Math.min(fighter.maxHp - fighter.hp, darkLs);
+        fighter.hp = Math.min(fighter.maxHp, fighter.hp + darkLs);
+        battle.bossAntiHeal = Math.max(battle.bossAntiHeal || 0, 0.5);
+        battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 2);
+        res.logs.push(
+          `🌑 **พาสซีฟสายศาสตร์มืด:** ดูดเลือด **+${actualDarkLs} HP** + ตัดฮีลบอส -50%!`
+        );
+      }
+    }
+
     if (fighter.lifesteal > 0 && fighter.hp > 0) {
       const ls = Math.max(1, Math.round(dealtToBoss * fighter.lifesteal));
       const actualLs = Math.min(fighter.maxHp - fighter.hp, ls);
@@ -1301,6 +1603,20 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
     if (fighter.antiHeal > 0) {
       battle.bossAntiHeal = Math.max(battle.bossAntiHeal || 0, fighter.antiHeal);
       battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 2);
+    }
+  }
+
+  // 🛡️💧 พาสซีฟสายเฉพาะทาง "ซัพพอร์ต": ร่ายคาถาสายซัพพอร์ตฟื้นมานา +15 MP ให้ฝั่งผู้เล่นทุกคน!
+  if (
+    fighter.specialty === "support" &&
+    SKILLS[moveType]?.category === "ซัพพอร์ต"
+  ) {
+    const goodAlive = (allies || []).filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.mp = Math.min(a.maxMp, a.mp + 15);
+    }
+    if (goodAlive.length > 0) {
+      res.logs.push(`🛡️💧 **พาสซีฟสายซัพพอร์ต:** ฟื้นมานาให้ฝั่งผู้เล่นทุกคน **+15 MP**!`);
     }
   }
   if (fighter.mpRegen > 0 && fighter.hp > 0) {
@@ -1435,11 +1751,38 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     saveEconomy(eco);
     fallen.hp = Math.max(1, Math.round(fallen.maxHp * 0.6));
     fallen.mp = Math.min(fallen.maxMp, fallen.mp + 40);
+    fallen.mindControlled = false;
     logs.push(
       `🪶✨ **${fighter.name}** โบก **ขนนกฟีนิกซ์ชุบชีวิต!!** ชุบชีวิต **${fallen.name}** กลับมาสู้ต่อด้วยเลือด **${fallen.hp}/${fallen.maxHp} HP** *(ไม่เสียเทิร์น!)*`
     );
     return { ok: true, freeAction: true, logs };
   }
+
+  if (moveType === "mass_revive_all") {
+    const fallenList = allies.filter((a) => a.hp <= 0);
+    if (fallenList.length === 0) {
+      return { ok: false, error: "✅ ไม่มีเพื่อนในตี้ที่หมดสติอยู่เลยเพื่อน!" };
+    }
+    if ((ecoUser.inventory?.hallows_mass_feather || 0) <= 0) {
+      return { ok: false, error: "❌ ไม่มี **🪶 ขนนกคืนชีพหมู่ (Hallows)** ในคลังเลยเพื่อน!" };
+    }
+    ecoUser.inventory.hallows_mass_feather -= 1;
+    if (ecoUser.inventory.hallows_mass_feather <= 0) {
+      delete ecoUser.inventory.hallows_mass_feather;
+    }
+    saveEconomy(eco);
+    for (const fallen of fallenList) {
+      fallen.hp = Math.max(1, Math.round(fallen.maxHp * 0.7));
+      fallen.mp = Math.min(fallen.maxMp, fallen.mp + 50);
+      fallen.mindControlled = false;
+    }
+    logs.push(
+      `🪶🌟 **${fighter.name}** ปลดปล่อย **ขนนกคืนชีพหมู่ (Hallows)!!** ชุบชีวิตเพื่อนที่หมดสติทั้งหมด **${fallenList.length} คน** กลับมาพร้อมเลือด **70% HP + 50 MP** *(ไม่เสียเทิร์น!)*`
+    );
+    return { ok: true, freeAction: true, logs };
+  }
+
+  const supportHealMult = fighter.specialty === "support" ? 1.35 : 1.0;
 
   const tickSkillCds = () => {
     for (const k of Object.keys(fighter.skillCds || {})) {
@@ -1450,7 +1793,16 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   const calcFinalDmg = (rawDmg, extraCrit = 0) => {
     const totalMult = fighter.dragonBloodMult || 1.0;
     let dmg = Math.round(rawDmg * totalMult);
+    let critBonus = extraCrit;
     const notes = [];
+    if (
+      fighter.specialty === "destruction" &&
+      SKILLS[moveType]?.category === "ทำลายล้าง"
+    ) {
+      dmg = Math.round(dmg * 1.25);
+      critBonus += 0.1;
+      notes.push("🔥 สายทำลายล้าง +25%");
+    }
     if (totalMult > 1.01) {
       notes.push(`⚡ พลังเสริม +${Math.round((totalMult - 1) * 100)}%`);
     }
@@ -1464,7 +1816,7 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       notes.push("🦌 เสริมพลัง +35%");
     }
     const isCrit =
-      fighter.luckyCrit || Math.random() < fighter.bonusCrit + extraCrit;
+      fighter.luckyCrit || Math.random() < fighter.bonusCrit + critBonus;
     if (isCrit) {
       dmg = Math.round(dmg * 1.75);
       fighter.luckyCrit = false;
@@ -1475,11 +1827,16 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
         moveType === "reducto" ||
         moveType === "avada_mastery" ||
         moveType === "celestial_bolt" ||
-        moveType === "dragon_heavens";
+        moveType === "dragon_heavens" ||
+        moveType === "spec_supernova";
       if (shattersShield) {
         battle.bossShield = 0;
         notes.push("💥 ทะลุ & ทำลายเกราะเวทบอส!");
-      } else if (fighter.armorPierce || moveType === "abyss_rend") {
+      } else if (
+        fighter.armorPierce ||
+        moveType === "abyss_rend" ||
+        moveType === "spec_soul_eclipse"
+      ) {
         notes.push("🗡️ เจาะเกราะ 100%!");
       } else {
         dmg = Math.max(1, Math.round(dmg * 0.5));
@@ -1547,7 +1904,11 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     }
     tickSkillCds();
     if (skillDef.cooldown > 0) {
-      fighter.skillCds[moveType] = skillDef.cooldown;
+      const cdReduce =
+        fighter.specialty === "control" && skillDef.category === "คุมเกม"
+          ? 1
+          : 0;
+      fighter.skillCds[moveType] = Math.max(1, skillDef.cooldown - cdReduce);
     }
 
     // คาถาที่เรียนมามีโอกาสร่ายพลาดน้อยและยิ่งเลเวลสูงยิ่งแม่น (เกราะ/ฮีล และน้ำยานำโชคไม่พลาด 100%)
@@ -1559,8 +1920,12 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       return { ok: true, freeAction: false, logs };
     }
 
-    // 🪞 กระจกสะท้อนสกิล 100% ของบอสชั้น 29+: สะท้อนสกิลโจมตี/คุมเกมทุกชนิดกลับใส่คนร่ายเต็มๆ! (บอสไม่โดนดาเมจและไม่ติดสถานะใดๆ!)
-    if (battle.bossSkillReflect > 0 && !SELF_SUPPORT_SKILLS.has(moveType)) {
+    // 🪞 กระจกสะท้อนสกิล 100% ของบอสชั้น 29+: สะท้อนสกิลโจมตี/คุมเกมทุกชนิดกลับใส่คนร่ายเต็มๆ! (ยกเว้น สกิลขั้นกว่าสายคุมเกม ⏳ พินาศกาลเวลา ที่ทุบกระจกแตกได้!)
+    if (
+      battle.bossSkillReflect > 0 &&
+      !SELF_SUPPORT_SKILLS.has(moveType) &&
+      moveType !== "spec_time_shatter"
+    ) {
       const floorMult = battle.spec?.floor >= 30 ? 1.55 : 1.35;
       const rawReflect = Math.round(
         (40 + (fighter.bonusDmg || 0) * 0.9 + Math.max(20, skillDef.mpCost || 20) * 1.45) *
@@ -1621,7 +1986,11 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       Math.round((randInt(22, 32) + fighter.bonusDmg) * 1.15)
     );
     battle.bossHp = Math.max(0, battle.bossHp - dmg);
-    const froze = Math.random() < 0.45;
+    const freezeChance = Math.min(
+      0.95,
+      0.45 + (fighter.specialty === "control" ? 0.25 : 0)
+    );
+    const froze = Math.random() < freezeChance;
     if (froze) battle.bossStun = 1;
     logs.push(
       `🧊 **${fighter.name}** ร่าย **แช่แข็งตัว** ทำดาเมจ **${fmt(dmg)}**${froze ? " ❄️ **บอสโดนแช่แข็งข้ามเทิร์น!**" : ""}${note}`
@@ -1756,7 +2125,11 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       Math.round((randInt(26, 36) + fighter.bonusDmg) * 1.5)
     );
     battle.bossHp = Math.max(0, battle.bossHp - dmg);
-    const froze = Math.random() < 0.75;
+    const tfChance = Math.min(
+      0.98,
+      0.75 + (fighter.specialty === "control" ? 0.2 : 0)
+    );
+    const froze = Math.random() < tfChance;
     if (froze) battle.bossStun = 1;
     logs.push(
       `⏳ **${fighter.name}** หมุน **หยุดเวลา (Time-Turner)** ทำดาเมจ **${fmt(dmg)}**${froze ? " ❄️ **บอสถูกหยุดเวลาข้ามเทิร์น!**" : ""}${note}`
@@ -1765,16 +2138,20 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   }
 
   if (moveType === "phoenix_song") {
-    const aliveAllies = allies.filter((a) => a.hp > 0);
+    const aliveAllies = allies.filter((a) => a.hp > 0 && !a.mindControlled);
     for (const a of aliveAllies) {
-      a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.35));
+      a.hp = Math.min(
+        a.maxHp,
+        a.hp + Math.round(a.maxHp * 0.35 * supportHealMult)
+      );
       a.shield = true;
       a.empowered = true;
     }
+    const pctLabel = Math.round(35 * supportHealMult);
     logs.push(
       aliveAllies.length > 1
-        ? `🐦✨ **${fighter.name}** ขับขาน **บทเพลงฟีนิกซ์**! ทั้งตี้ฮีล **+35% HP** + กางเกราะ -55% + โจมตีรอบหน้าแรงขึ้น **+35%** ทุกคน!!`
-        : `🐦✨ **${fighter.name}** ขับขาน **บทเพลงฟีนิกซ์**! ฮีล **+35% HP** + กางเกราะ -55% + โจมตีรอบหน้าแรงขึ้น **+35%**!!`
+        ? `🐦✨ **${fighter.name}** ขับขาน **บทเพลงฟีนิกซ์**! ฝั่งผู้เล่นฮีล **+${pctLabel}% HP** + กางเกราะ -55% + โจมตีรอบหน้าแรงขึ้น **+35%** ทุกคน!!`
+        : `🐦✨ **${fighter.name}** ขับขาน **บทเพลงฟีนิกซ์**! ฮีล **+${pctLabel}% HP** + กางเกราะ -55% + โจมตีรอบหน้าแรงขึ้น **+35%**!!`
     );
     return { ok: true, freeAction: false, logs };
   }
@@ -1831,7 +2208,7 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   }
 
   if (moveType === "patronum") {
-    const healAmt = Math.round(fighter.maxHp * 0.2);
+    const healAmt = Math.round(fighter.maxHp * 0.2 * supportHealMult);
     const actual = Math.min(fighter.maxHp - fighter.hp, healAmt);
     fighter.hp = Math.min(fighter.maxHp, fighter.hp + healAmt);
     fighter.empowered = true;
@@ -1842,27 +2219,28 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   }
 
   if (moveType === "party_heal") {
-    const aliveAllies = allies.filter((a) => a.hp > 0);
-    const pct = aliveAllies.length > 1 ? 0.28 : 0.45;
+    const aliveAllies = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    const pct = (aliveAllies.length > 1 ? 0.28 : 0.45) * supportHealMult;
     for (const a of aliveAllies) {
       a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * pct));
     }
+    const pctLabel = Math.round(pct * 100);
     logs.push(
       aliveAllies.length > 1
-        ? `✨ **${fighter.name}** ร่าย **แสงฟื้นฟูหมู่**! ฮีลเพื่อนทั้งตี้ทุกคน **+28% HP**!`
-        : `✨ **${fighter.name}** ร่าย **แสงฟื้นฟูหมู่**! ฮีลเลือดตัวเอง **+45% HP**!`
+        ? `✨ **${fighter.name}** ร่าย **แสงฟื้นฟูหมู่**! ฮีลฝั่งผู้เล่นทุกคน **+${pctLabel}% HP**!`
+        : `✨ **${fighter.name}** ร่าย **แสงฟื้นฟูหมู่**! ฮีลเลือดตัวเอง **+${pctLabel}% HP**!`
     );
     return { ok: true, freeAction: false, logs };
   }
 
   if (moveType === "party_shield") {
-    const aliveAllies = allies.filter((a) => a.hp > 0);
+    const aliveAllies = allies.filter((a) => a.hp > 0 && !a.mindControlled);
     for (const a of aliveAllies) {
       a.shield = true;
     }
     logs.push(
       aliveAllies.length > 1
-        ? `🏰 **${fighter.name}** กาง **ม่านพลังฮอกวอตส์**! เพื่อนทั้งตี้ทุกคนได้เกราะลดดาเมจ 55%!`
+        ? `🏰 **${fighter.name}** กาง **ม่านพลังฮอกวอตส์**! ฝั่งผู้เล่นทุกคนได้เกราะลดดาเมจ 55%!`
         : `🏰 **${fighter.name}** กาง **ม่านพลังฮอกวอตส์**! ได้เกราะลดดาเมจ 55%!`
     );
     return { ok: true, freeAction: false, logs };
@@ -1931,13 +2309,17 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     );
     battle.bossHp = Math.max(0, battle.bossHp - dmg);
     battle.bossBurn = Math.max(battle.bossBurn || 0, 3);
-    const aliveAllies = allies.filter((a) => a.hp > 0);
+    const aliveAllies = allies.filter((a) => a.hp > 0 && !a.mindControlled);
     for (const a of aliveAllies) {
-      a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.3));
+      a.hp = Math.min(
+        a.maxHp,
+        a.hp + Math.round(a.maxHp * 0.3 * supportHealMult)
+      );
       a.shield = true;
     }
+    const pctLabel = Math.round(30 * supportHealMult);
     logs.push(
-      `🌞🔥 **${fighter.name}** ปลดปล่อย **สุริยันพิพากษาฟีนิกซ์** เผาบอส **${fmt(dmg)} ดาเมจ** (เผา 3 ตา) + ฮีลทั้งตี้ **+30% HP** + กางเกราะหมู่!${note}`
+      `🌞🔥 **${fighter.name}** ปลดปล่อย **สุริยันพิพากษาฟีนิกซ์** เผาบอส **${fmt(dmg)} ดาเมจ** (เผา 3 ตา) + ฮีลฝั่งผู้เล่น **+${pctLabel}% HP** + กางเกราะหมู่!${note}`
     );
     return { ok: true, freeAction: false, logs };
   }
@@ -1976,8 +2358,104 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     return { ok: true, freeAction: false, logs };
   }
 
+  // ===== 🌟 4 คาถาขั้นกว่าประจำสายเฉพาะทาง (1 คนเลือกได้ 1 สาย • ดันเจี้ยนเท่านั้น!) =====
+  if (moveType === "spec_supernova") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(62, 82) + fighter.bonusDmg) * 7.2),
+      0.35
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 3);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 2);
+    logs.push(
+      `☄️👑 **${fighter.name}** ปลดปล่อยคาถาขั้นกว่า **[สายทำลายล้าง] ซูเปอร์โนวาทลายดารา!!** ทุบเกราะเวทแตกกระจาย **${fmt(dmg)} ดาเมจมหาประลัย!!** + เผา 3 ตา & เปราะ +20%!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_time_shatter") {
+    const shattered = [];
+    if (battle.bossSkillReflect > 0) {
+      battle.bossSkillReflect = 0;
+      shattered.push("🪞กระจกสะท้อนสกิล 100%");
+    }
+    if (battle.bossReflect > 0) {
+      battle.bossReflect = 0;
+      shattered.push("🪞เกราะสะท้อน");
+    }
+    if (battle.bossShield > 0) {
+      battle.bossShield = 0;
+      shattered.push("🛡️เกราะเวท");
+    }
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(44, 58) + fighter.bonusDmg) * 3.6),
+      0.15
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossSilenced = Math.max(battle.bossSilenced || 0, 1);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 2);
+    const shatterNote =
+      shattered.length > 0 ? ` + **ทุบทำลาย ${shattered.join(", ")} แตกทันที!!**` : "";
+    logs.push(
+      `⏳💥 **${fighter.name}** ปลดปล่อยคาถาขั้นกว่า **[สายคุมเกม] พินาศกาลเวลา!!** ซัด **${fmt(dmg)} ดาเมจ**${shatterNote} + ปิดผนึกสกิลบอส 1 ตา + อ่อนแรง 2 ตา!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_merlin_sanctuary") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.hp = Math.min(
+        a.maxHp,
+        a.hp + Math.round(a.maxHp * 0.5 * supportHealMult)
+      );
+      a.mp = Math.min(a.maxMp, a.mp + 25);
+      a.shield = true;
+      a.skillNullified = 0;
+    }
+    const fallenToRevive = allies.filter((a) => a.hp <= 0).slice(0, 2);
+    for (const f of fallenToRevive) {
+      f.hp = Math.max(1, Math.round(f.maxHp * 0.6));
+      f.mp = Math.min(f.maxMp, f.mp + 30);
+      f.shield = true;
+      f.skillNullified = 0;
+      f.mindControlled = false;
+    }
+    const pctLabel = Math.round(50 * supportHealMult);
+    const revNote =
+      fallenToRevive.length > 0
+        ? ` + 🪶 **ชุบชีวิต ${fallenToRevive.map((x) => x.name).join(", ")} กลับมา 60% HP!!**`
+        : "";
+    logs.push(
+      `🏛️✨ **${fighter.name}** ปลดปล่อยคาถาขั้นกว่า **[สายซัพพอร์ต] มหาวิหารเมอร์ลิน!!** ฮีลฝั่งผู้เล่น **+${pctLabel}% HP** + ฟื้น **+25 MP** + กางเกราะหมู่ + ล้างผนึกสกิลทุกคน${revNote}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_soul_eclipse") {
+    const missingPct = Math.max(
+      0,
+      Math.min(1, 1 - battle.bossHp / Math.max(1, battle.bossMaxHp))
+    );
+    const execMult = 1 + 0.6 * missingPct;
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(54, 70) + fighter.bonusDmg) * 5.2 * execMult),
+      0.2
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossAntiHeal = 1.0;
+    battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 3);
+    const drain = Math.max(30, Math.round(dmg * 0.4));
+    const healed = Math.min(fighter.maxHp - fighter.hp, drain);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + drain);
+    logs.push(
+      `🌘☠️ **${fighter.name}** ปลดปล่อยคาถาขั้นกว่า **[สายศาสตร์มืด] สุริยคราสกลืนวิญญาณ!!** ทะลุเกราะ **${fmt(dmg)} ดาเมจ** *(ประหาร ×${execMult.toFixed(2)})* + ตัดฮีลบอส **100% (3 ตา)** + ดูดเลือด **+${healed} HP**!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
   if (moveType === "heal") {
-    const amount = Math.round(fighter.maxHp * 0.35);
+    const amount = Math.round(fighter.maxHp * 0.35 * supportHealMult);
     const actual = Math.min(fighter.maxHp - fighter.hp, amount);
     fighter.hp = Math.min(fighter.maxHp, fighter.hp + amount);
     logs.push(`💚 **${fighter.name}** ร่ายคาถาฟื้นฟู เลือดเพิ่ม **+${actual} HP**`);
@@ -1996,9 +2474,87 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   return { ok: true, freeAction: false, logs };
 }
 
+function tryHallowsMindPull(battle, targets, logs) {
+  if (!battle.spec?.isHallows || battle.bossHp <= 0) return;
+
+  // โหมดตี้ (2 คนขึ้นไป): บอสสุ่มดึงเพื่อนจากฝั่งผู้เล่นไปอยู่ฝั่งบอส!
+  if (targets.length >= 2) {
+    const goodAlive = targets.filter((t) => t.hp > 0 && !t.mindControlled);
+    const curPulled = targets.filter((t) => t.hp > 0 && t.mindControlled).length;
+    const maxPulled = targets.length >= 6 ? 2 : 1;
+    if (goodAlive.length < 2 || curPulled >= maxPulled) return;
+
+    const candidates = goodAlive.filter(
+      (t) => !t.mindWardUsed && (t.mindImmune || 0) <= 0
+    );
+    if (candidates.length === 0) return;
+
+    const pullChance =
+      battle.turn === 1 ? 1.0 : battle.spec.isBoss ? 0.55 : 0.4;
+    if (Math.random() >= pullChance) return;
+
+    let countToPull = 1;
+    if (
+      battle.spec.isBoss &&
+      battle.spec.floor >= 20 &&
+      maxPulled >= 2 &&
+      curPulled === 0 &&
+      goodAlive.length >= 3 &&
+      candidates.length >= 2 &&
+      Math.random() < 0.45
+    ) {
+      countToPull = 2;
+    }
+
+    const pool = [...candidates];
+    const pulled = [];
+    for (let i = 0; i < countToPull && pool.length > 0; i++) {
+      const idx = randInt(0, pool.length - 1);
+      const picked = pool.splice(idx, 1)[0];
+      picked.mindControlled = true;
+      picked.shield = false;
+      pulled.push(picked);
+    }
+
+    if (pulled.length > 0) {
+      const names = pulled.map((p) => `**${p.name}**`).join(" และ ");
+      logs.push(
+        `🧠🌑 **คำสาปครอบงำจิตใจ!!** **${battle.spec.enemyName}** ดึง ${names} ไปอยู่ **ฝั่งบอส!!** *(บอสจะคุมตีเพื่อนเอง • ตีบอสจะโดนลูกหลงเพื่อนเต็มๆ 100% • กด **🕯️ ปลดคำสาปจิตใจ** ครบทุกคนเพื่อดึงกลับ!)*`
+      );
+    }
+    return;
+  }
+
+  // โหมดลงเดี่ยว (1 คน): บอสสุ่มดึงเงาจิตใจไปอยู่ฝั่งบอส!
+  if (targets.length === 1) {
+    const t = targets[0];
+    if (
+      !battle.soloMindShadow &&
+      t.hp > 0 &&
+      !t.mindWardUsed &&
+      (t.mindImmune || 0) <= 0
+    ) {
+      const pullChance = battle.turn === 1 ? 0.7 : 0.4;
+      if (Math.random() < pullChance) {
+        battle.soloMindShadow = true;
+        logs.push(
+          `🧠🌑 **คำสาปแบ่งแยกจิต!!** **${battle.spec.enemyName}** ดึง **เงาจิตใจ** ของ **${t.name}** ไปอยู่ฝั่งบอส! *(เงาจะโจมตีคุณทุกเทิร์น — กด **🕯️ ปลดคำสาปจิตใจ** เพื่อดึงจิตกลับ!)*`
+        );
+      }
+    }
+  }
+}
+
 function applyBossTurn(battle, targets) {
   const logs = [];
   if (battle.bossHp <= 0) return logs;
+
+  // ลดภูมิคุ้มกันครอบงำจิตใจลง 1 เทิร์นสำหรับคนที่อยู่ฝั่งผู้เล่น
+  for (const t of targets) {
+    if (t.hp > 0 && !t.mindControlled && (t.mindImmune || 0) > 0) {
+      t.mindImmune -= 1;
+    }
+  }
 
   // เกราะเวท & เกราะสะท้อนของบอสอยู่ครบ 1 รอบการโจมตีของผู้เล่น แล้วค่อยสลายตอนเข้าเทิร์นบอสใหม่
   if (battle.bossShield > 0) battle.bossShield -= 1;
@@ -2006,7 +2562,7 @@ function applyBossTurn(battle, targets) {
   if (battle.bossSkillReflect > 0) battle.bossSkillReflect -= 1;
 
   const dotCap =
-    battle.spec?.isDeathEater
+    battle.spec?.isDeathEater || battle.spec?.isHallows
       ? 1800
       : battle.spec?.floor >= 30
         ? 1500
@@ -2066,6 +2622,71 @@ function applyBossTurn(battle, targets) {
     };
   };
 
+  // 🧠 เพื่อนที่ถูกดึงไปอยู่ฝั่งบอส: มีโอกาสหลุดเอง 15% ถ้าไม่หลุด บอสคุมให้หันมาตีเพื่อนฝั่งผู้เล่นทันที!
+  const controlledAllies = targets.filter((t) => t.hp > 0 && t.mindControlled);
+  for (const ctrl of controlledAllies) {
+    if (Math.random() < MIND_SELF_BREAK_CHANCE) {
+      ctrl.mindControlled = false;
+      ctrl.mindImmune = 2;
+      logs.push(
+        `✨🧠 **${ctrl.name}** ต้านทานคำสาปจิตใจได้และ **หลุดพ้นกลับมาฝั่งผู้เล่นเอง!!** *(กันครอบงำ 2 เทิร์น)*`
+      );
+      continue;
+    }
+    const goodTargets = targets.filter((t) => t.hp > 0 && !t.mindControlled);
+    if (goodTargets.length === 0) break;
+    const victim = goodTargets[randInt(0, goodTargets.length - 1)];
+    let tDmg = Math.max(
+      25,
+      Math.round(
+        (32 + (ctrl.bonusDmg || 0) * 1.15) * (ctrl.dragonBloodMult || 1.0)
+      )
+    );
+    const tNotes = [];
+    if (victim.shield) {
+      tDmg = Math.max(1, Math.round(tDmg * 0.45));
+      victim.shield = false;
+      tNotes.push("เกราะ -55%");
+    }
+    if (victim.armorReduce > 0) {
+      tDmg = Math.max(1, Math.round(tDmg * (1 - victim.armorReduce)));
+      tNotes.push(`ชุดเกราะ -${Math.round(victim.armorReduce * 100)}%`);
+    }
+    tDmg = Math.min(Math.round(victim.maxHp * 0.65), Math.max(20, tDmg));
+    victim.hp = Math.max(0, victim.hp - tDmg);
+    const noteStr = tNotes.length > 0 ? ` *(${tNotes.join(", ")})*` : "";
+    const koStr = victim.hp <= 0 ? " 💀 *(หมดสติ!)*" : "";
+    logs.push(
+      `🧠⚔️ **[ฝั่งบอสคุม!] ${ctrl.name}** หันไม้กายสิทธิ์ฟาดเพื่อน **${victim.name}** **-${fmt(tDmg)} HP**${noteStr}${koStr}`
+    );
+  }
+
+  // 🧠 โหมดเดี่ยวเครื่องรางยมทูต: เงาจิตใจที่ถูกดึงไปโจมตีผู้เล่นทุกเทิร์น (มีโอกาสหลุดเอง 15%)
+  if (battle.soloMindShadow && targets.length === 1 && targets[0].hp > 0) {
+    const soloT = targets[0];
+    if (Math.random() < MIND_SELF_BREAK_CHANCE) {
+      battle.soloMindShadow = false;
+      soloT.mindImmune = 2;
+      logs.push(
+        `✨🧠 **${soloT.name}** ต้านทานคำสาปและ **สลายเงาจิตใจได้ด้วยตัวเอง!!** *(กันครอบงำ 2 เทิร์น)*`
+      );
+    } else {
+      let sDmg = Math.max(30, Math.round(35 + (soloT.bonusDmg || 0) * 0.7));
+      if (soloT.shield) {
+        sDmg = Math.max(1, Math.round(sDmg * 0.45));
+        soloT.shield = false;
+      }
+      if (soloT.armorReduce > 0) {
+        sDmg = Math.max(1, Math.round(sDmg * (1 - soloT.armorReduce)));
+      }
+      sDmg = Math.min(Math.round(soloT.maxHp * 0.35), Math.max(20, sDmg));
+      soloT.hp = Math.max(0, soloT.hp - sDmg);
+      logs.push(
+        `🧠🌑 **เงาจิตใจฝั่งบอส** โจมตีใส่ **${soloT.name}** **-${fmt(sDmg)} HP**!${soloT.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
+      );
+    }
+  }
+
   if (battle.bossDragonSeal > 0) {
     battle.bossDragonSeal -= 1;
     logs.push(
@@ -2099,7 +2720,7 @@ function applyBossTurn(battle, targets) {
     }
   }
 
-  const alive = targets.filter((t) => t.hp > 0);
+  const alive = targets.filter((t) => t.hp > 0 && !t.mindControlled);
   if (alive.length === 0) return logs;
 
   const isNightmare = Boolean(battle.spec.isNightmare);
@@ -2170,6 +2791,7 @@ function applyBossTurn(battle, targets) {
     return logs;
   }
 
+  const runBossMainAction = () => {
   // =========================================================
   // 🌌 บอสอเวจี (บอสชั้น 25, 29, 30): สกิลระดับเรดบอสโคตรโหดครบชุด!
   // =========================================================
@@ -2178,7 +2800,7 @@ function applyBossTurn(battle, targets) {
       "abyss_lifesteal",
       "abyss_magic_shield",
       "abyss_reflect_shield",
-      "abyss_mind_control",
+      ...(battle.spec?.isHallows ? [] : ["abyss_mind_control"]),
       "abyss_true_pierce",
       "abyss_legendary_spell",
       "abyss_aoe_cataclysm",
@@ -2445,7 +3067,7 @@ function applyBossTurn(battle, targets) {
       if (picked === "abyss_heal") {
         battle.bossHealCount = (battle.bossHealCount || 0) + 1;
         const rawHeal = Math.min(
-          battle.spec?.isDeathEater
+          battle.spec?.isDeathEater || battle.spec?.isHallows
             ? 10000
             : battle.spec?.floor >= 30
               ? 7000
@@ -2676,10 +3298,14 @@ function applyBossTurn(battle, targets) {
     ? `💢 **${battle.spec.enemyName}** ใช้ท่าไม้ตาย **${battle.spec.bossSkill}** ใส่ **${target.name}**`
     : `👹 **${battle.spec.enemyName}** โจมตีใส่ **${target.name}**`;
   logs.push(`${moveDesc} ทำดาเมจ **${res.dmg}**${res.modNote}${res.ko}`);
+  };
+
+  runBossMainAction();
+  tryHallowsMindPull(battle, targets, logs);
   return logs;
 }
 
-function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
+function buildCombatButtons(fighter, prefix, suffix = "", allies = null, battle = null) {
   const eco = loadEconomy();
   const u = getEconomyUser(eco, fighter.id);
   const healPotQty = u.inventory?.episkey_kit || 0;
@@ -2687,7 +3313,17 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
   const manaPotQty = u.inventory?.mana_elixir || 0;
   const luckyPotQty = u.inventory?.felix_felicis || 0;
   const featherQty = u.inventory?.phoenix_feather || 0;
+  const massFeatherQty = u.inventory?.hallows_mass_feather || 0;
   const hasFallenAlly = Array.isArray(allies) && allies.some((a) => a.hp <= 0);
+  const controlledList = Array.isArray(allies)
+    ? allies.filter((a) => a.hp > 0 && a.mindControlled)
+    : [];
+  const hasMindCurse =
+    controlledList.length > 0 || Boolean(battle?.soloMindShadow);
+  const goodAliveCount = Array.isArray(allies)
+    ? allies.filter((a) => a.hp > 0 && !a.mindControlled).length
+    : 1;
+  const votesCount = battle?.curseBreakVotes?.size || 0;
   const bestScroll = getBestScrollInInventory(fighter.id);
   const tail = suffix ? `:${suffix}` : "";
 
@@ -2762,8 +3398,21 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
       .setDisabled(!bestScroll)
   );
 
-  // แถว 3: ชุบเพื่อน (ถ้ามีเพื่อนหมดสติ) + ถอยหนี
+  // แถว 3: ปลดคำสาปจิตใจ (ถ้ามีเพื่อนอยู่ฝั่งบอส/เงาจิตใจ) + ชุบเพื่อน + คืนชีพหมู่ + ถอยหนี
   const row3 = new ActionRowBuilder();
+  if (hasMindCurse) {
+    const breakLabel =
+      goodAliveCount > 1
+        ? `ปลดคำสาปจิตใจ (${votesCount}/${goodAliveCount})`
+        : "ปลดคำสาปจิตใจ";
+    row3.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${prefix}:break_mind_curse${tail}`)
+        .setLabel(breakLabel)
+        .setEmoji("🕯️")
+        .setStyle(ButtonStyle.Danger)
+    );
+  }
   if (hasFallenAlly) {
     row3.addComponents(
       new ButtonBuilder()
@@ -2772,6 +3421,15 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null) {
         .setEmoji("🪶")
         .setStyle(ButtonStyle.Success)
         .setDisabled(featherQty <= 0)
+    );
+  }
+  if (hasFallenAlly && massFeatherQty > 0) {
+    row3.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${prefix}:mass_revive_all${tail}`)
+        .setLabel(`คืนชีพหมู่ [${massFeatherQty}]`)
+        .setEmoji("🌟")
+        .setStyle(ButtonStyle.Success)
     );
   }
   row3.addComponents(
@@ -2803,23 +3461,27 @@ function buildSoloBattlePayload(run, logText = "") {
         : " [🌌 บอสอเวจี!!]"
       : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`;
 
+  const shadowLine = run.soloMindShadow
+    ? `\n🧠🌑 **ฝั่งบอส:** เงาจิตใจของคุณกำลังโจมตีคุณอยู่! *(กด **🕯️ ปลดคำสาปจิตใจ** เพื่อดึงจิตกลับ)*`
+    : "";
+
   const hpColor = getPlayerHpBarEmoji(f.hp, f.maxHp);
   const embed = new EmbedBuilder()
     .setTitle(`${spec.dungeonName || "🏰 หอคอย"} ชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${run.turn}`)
     .setDescription(
       `${headerLog}` +
         `**${spec.enemyName}**${formatBossDebuffs(run)}\n` +
-        `❤️ **${fmt(run.bossHp)}/${fmt(run.bossMaxHp)}** ${makeHpBar(run.bossHp, run.bossMaxHp, 8, "🟥")}\n\n` +
+        `❤️ **${fmt(run.bossHp)}/${fmt(run.bossMaxHp)}** ${makeHpBar(run.bossHp, run.bossMaxHp, 8, "🟥")}${shadowLine}\n\n` +
         `🧙 **${f.name}** *(Lv.${f.level} • ${f.wandName})*${formatFighterBuffs(f)}\n` +
         `❤️ **HP:** ${makeHpBar(f.hp, f.maxHp, 8, hpColor)} **${f.hp}/${f.maxHp}**\n` +
         `💧 **MP:** ${makeHpBar(f.mp, f.maxMp, 8, "🟦")} **${f.mp}/${f.maxMp}**`
     )
-    .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6);
+    .setColor(spec.isHallows ? 0x1abc9c : spec.isBoss ? 0xe74c3c : 0x9b59b6);
 
   return {
     content: "",
     embeds: [embed],
-    components: buildCombatButtons(f, "dungeon:sact"),
+    components: buildCombatButtons(f, "dungeon:sact", "", [f], run),
   };
 }
 
@@ -2835,10 +3497,18 @@ async function startSoloDungeon(
     interaction.user.username;
 
   const dKey = normalizeDungeonKey(dungeonKey);
-  if (dKey === "deatheater") {
+  if (dKey === "deatheater" || dKey === "hallows") {
     const rUser = getRpgUser(loadRpgStats(), userId);
     if (!hasUnlockedDeathEaterDungeon(rUser)) {
-      const msg = { content: getDeathEaterLockMessage(rUser), embeds: [], components: [] };
+      const targetName =
+        dKey === "hallows"
+          ? "⚯ เครื่องรางยมทูต (30 ชั้น)"
+          : "☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)";
+      const msg = {
+        content: getDeathEaterLockMessage(rUser, targetName),
+        embeds: [],
+        components: [],
+      };
       if (isUpdate) return interaction.update(msg);
       return interaction.reply({ ...msg, flags: MessageFlags.Ephemeral });
     }
@@ -2894,15 +3564,21 @@ async function startSoloDungeon(
     bossSkillReflect: 0,
     bossRevived: false,
     bossTrueForm: false,
+    soloMindShadow: false,
     turn: 1,
     createdAt: Date.now(),
   };
   activeSoloRuns.set(userId, run);
 
-  const buffNote = fighter.buffUsed ? " *(✨ บัฟยาบำรุง +30 Max HP ทำงาน!)*" : "";
+  const buffTags = [];
+  if (fighter.mindWardUsed) buffTags.push("🕯️ ผนึกสติ 100% + ดาเมจ +30%");
+  if (fighter.titanPowerUsed) buffTags.push("⚡ พลังไททัน +45%");
+  if (fighter.dragonBloodUsed) buffTags.push("🐉 โลหิตมังกร +20%");
+  else if (fighter.buffUsed && buffTags.length === 0) buffTags.push("✨ บัฟยาบำรุงทำงาน!");
+  const buffNote = buffTags.length > 0 ? ` *(${buffTags.join(" • ")})*` : "";
   const payload = buildSoloBattlePayload(
     run,
-    `⚔️ บุกเข้าสู่ **ชั้น ${spec.floor}** (${spec.zone.name}) ใช้ไป **-${spec.staminaCost} ⚡**${buffNote}`
+    `⚔️ บุกเข้าสู่ **${spec.dungeonName || "หอคอย"} ชั้น ${spec.floor}** (${spec.zone.name}) ใช้ไป **-${spec.staminaCost} ⚡**${buffNote}`
   );
   if (isUpdate) return interaction.update(payload);
   return interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
@@ -2933,7 +3609,25 @@ function buildPartyMemberFields(party) {
   const total = fighters.length;
   if (total === 0) return [];
 
-  const entries = fighters.map((f, idx) => {
+  const fields = [];
+  const controlled = fighters.filter((f) => f.hp > 0 && f.mindControlled);
+  if (controlled.length > 0) {
+    const mcLines = controlled.map((f) => {
+      const hpBar = makeCompactBar(f.hp, f.maxHp, 5);
+      return `🔴 <@${f.id}> *(Lv.${f.level})* • ❤️ ${hpBar} **${f.hp}/${f.maxHp}**`;
+    });
+    fields.push({
+      name: `🧠 ฝั่งบอส (ถูกครอบงำ ${controlled.length} คน — ตีบอสโดนด้วยเต็มๆ 100%!)`,
+      value: mcLines.join("\n").slice(0, 1020),
+      inline: false,
+    });
+  }
+
+  const goodFighters = fighters
+    .map((f, idx) => ({ f, idx }))
+    .filter(({ f }) => !(f.hp > 0 && f.mindControlled));
+
+  const entries = goodFighters.map(({ f, idx }) => {
     const num = idx + 1;
     const dead = f.hp <= 0;
     const isTurn = idx === party.turnIndex && !dead;
@@ -2951,20 +3645,23 @@ function buildPartyMemberFields(party) {
     );
   });
 
-  // แบ่งเป็น 2 คอลัมน์ (ซ้าย-ขวา) สำหรับ 2–14 คน; ถ้าเกิน 14 คน แบ่งคอลัมน์ละ 6 คน (ไม่เกิน 1,024 ตัวอักษรต่อฟิลด์แน่นอน!)
-  const numCols = total <= 1 ? 1 : total <= 14 ? 2 : Math.ceil(total / 6);
-  const perCol = Math.ceil(total / numCols);
-  const fields = [];
+  const goodTotal = entries.length;
+  if (goodTotal === 0) return fields;
 
-  for (let start = 0; start < total; start += perCol) {
-    const end = Math.min(total, start + perCol);
+  // แบ่งเป็น 2 คอลัมน์ (ซ้าย-ขวา) สำหรับ 2–14 คน; ถ้าเกิน 14 คน แบ่งคอลัมน์ละ 6 คน (ไม่เกิน 1,024 ตัวอักษรต่อฟิลด์แน่นอน!)
+  const numCols = goodTotal <= 1 ? 1 : goodTotal <= 14 ? 2 : Math.ceil(goodTotal / 6);
+  const perCol = Math.ceil(goodTotal / numCols);
+  const colLabel = controlled.length > 0 ? "👥 ฝั่งผู้เล่น" : "👥 สมาชิกตี้";
+
+  for (let start = 0; start < goodTotal; start += perCol) {
+    const end = Math.min(goodTotal, start + perCol);
     const chunk = entries.slice(start, end);
     let value = chunk.join("\n");
     if (value.length > 1020) {
       value = `${value.slice(0, 1010)}…`;
     }
     fields.push({
-      name: `👥 สมาชิกตี้ (${start + 1}–${end})`,
+      name: `${colLabel} (${start + 1}–${end})`,
       value,
       inline: true,
     });
@@ -2987,22 +3684,37 @@ function buildPartyLobbyPayload(party) {
     ? ""
     : `⚔️ **สมาชิกในตี้ (${party.members.length} คน):**\n${lines.join("\n")}\n\n`;
 
+  const hallowsMechanicNote = spec.isHallows
+    ? "\n🧠 **กติกาแดนจิตใจ:** บอสจะสุ่มดึงเพื่อนไปอยู่ฝั่งบอสคุมเอง + **ตีบอสโดนลูกหลงเพื่อนเต็มๆ 100%!** *(กด **🕯️ ปลดคำสาปจิตใจ** ครบทุกคนเพื่อดึงกลับ — ยอมเสียเทิร์นเข้าตาบอสทันที!)*"
+    : "";
+  const extraRewardHint = spec.isHallows
+    ? spec.isBoss
+      ? " + ⚯ **ลุ้นดรอปหีบเครื่องรางยมทูต [SSR]!**"
+      : " + 🎁 **มีโอกาสดรอปกล่องสุ่ม!**"
+    : spec.isDeathEater
+      ? spec.floor >= 50
+        ? " + 👑 **การันตีหีบ SSR ×1–2!**"
+        : " + 🎁 **มีโอกาสดรอปกล่องสุ่ม!**"
+      : spec.floor >= 30
+        ? " + 👑 **สุ่มของหีบต้องห้าม SSR ×1!**"
+        : "";
+
   const embed = new EmbedBuilder()
     .setTitle(
       `👥 เปิดตี้ ${spec.dungeonName || "🏰 หอคอย"} ชั้น ${spec.floor}${spec.isApexBoss ? " [👑☠️ มหาบอสอเวจี!!]" : spec.isAbyssBoss ? " [🌌 บอสอเวจี!!]" : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`} (${party.members.length} คน • ไม่จำกัด)`
     )
     .setDescription(
       clampEmbedDesc(
-        `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isAbyssBoss ? "\n🌌 **บอสอเวจี:** ดูดเลือด • เกราะเวท & สะท้อน • สกิลตำนาน • 🧠 บังคับจิตใจ • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง!**" : spec.isNightmare ? "\n💀 **โหมดนรก:** สกิลตีหมู่ AoE + คลั่ง • ของรางวัลระดับสูง!" : ""}\n` +
-          `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**${spec.isDeathEater ? (spec.floor >= 50 ? " + 👑 **การันตีหีบ SSR ×1–2!**" : " + 🎁 **มีโอกาสดรอปกล่องสุ่ม!**") : spec.floor >= 30 ? " + 👑 **สุ่มของหีบต้องห้าม SSR ×1!**" : ""}\n\n` +
+        `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${hallowsMechanicNote}${!spec.isHallows && spec.isAbyssBoss ? "\n🌌 **บอสอเวจี:** ดูดเลือด • เกราะเวท & สะท้อน • สกิลตำนาน • 🧠 บังคับจิตใจ • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง!**" : !spec.isHallows && spec.isNightmare ? "\n💀 **โหมดนรก:** สกิลตีหมู่ AoE + คลั่ง • ของรางวัลระดับสูง!" : ""}\n` +
+          `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**${extraRewardHint}\n\n` +
           `${lobbyMemberBlock}` +
-          (spec.isDeathEater
+          (spec.isDeathEater || spec.isHallows
             ? `🔒 *สมาชิกทุกคนต้องผ่านหอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR} แล้วจึงจะกดเข้าร่วมได้*\n`
             : "") +
           "⏱️ *รอเพื่อนเข้าร่วม (กี่คนก็ได้!) แล้วให้หัวตี้กด **🚀 บุกดันเจี้ยน!** (หมดอายุใน 2 นาที)*"
       )
     )
-    .setColor(spec.isDeathEater ? 0xc0392b : 0x2ecc71);
+    .setColor(spec.isHallows ? 0x1abc9c : spec.isDeathEater ? 0xc0392b : 0x2ecc71);
 
   if (useColumns) {
     const total = lines.length;
@@ -3063,6 +3775,14 @@ function buildPartyBattlePayload(party, logText = "") {
       : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`;
 
   const memberFields = buildPartyMemberFields(party);
+  const goodAliveCount = party.fighters.filter(
+    (f) => f.hp > 0 && !f.mindControlled
+  ).length;
+  const voteCount = party.curseBreakVotes?.size || 0;
+  const ritualLine =
+    voteCount > 0
+      ? `\n🕯️ **พิธีปลดคำสาปจิตใจ:** ร่วมใจแล้ว **${voteCount}/${goodAliveCount} คน** *(ต้องกดครบทุกคนในรอบนี้ ไม่งั้นพิธีถูกยกเลิก!)*`
+      : "";
 
   const embed = new EmbedBuilder()
     .setTitle(`👥 ตี้ ${spec.dungeonName || "🏰 หอคอย"} (${party.fighters.length} คน) ชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${party.turn}`)
@@ -3070,7 +3790,7 @@ function buildPartyBattlePayload(party, logText = "") {
       clampEmbedDesc(
         `${headerLog}` +
           `**${spec.enemyName}**${formatBossDebuffs(party)}\n` +
-          `❤️ **${fmt(party.bossHp)}/${fmt(party.bossMaxHp)}** ${makeHpBar(party.bossHp, party.bossMaxHp, 8, "🟥")}\n\n` +
+          `❤️ **${fmt(party.bossHp)}/${fmt(party.bossMaxHp)}** ${makeHpBar(party.bossHp, party.bossMaxHp, 8, "🟥")}${ritualLine}\n\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
           `## 🎯 ตาของ: <@${cur.id}> ⏳ (15 วิ!)\n` +
           `> **กดเลือกสกิล / ไอเทมที่ปุ่มด้านล่างเลย!**`,
@@ -3078,7 +3798,7 @@ function buildPartyBattlePayload(party, logText = "") {
       )
     )
     .addFields(memberFields)
-    .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6)
+    .setColor(spec.isHallows ? 0x1abc9c : spec.isBoss ? 0xe74c3c : 0x9b59b6)
     .setFooter({
       text: `🎯 คิวตอนนี้: ${cur.name || "ผู้เล่น"} • ตี้ ${party.fighters.length} คน • เทิร์นที่ ${party.turn} • หมดเวลา 15 วิ ยิงคาถาให้อัตโนมัติ`,
     });
@@ -3086,7 +3806,13 @@ function buildPartyBattlePayload(party, logText = "") {
   return {
     content: `# 🎯 ตาของ <@${cur.id}> !!\n⏳ *เลือกท่าโจมตีด้านล่างภายใน 15 วินาที*`,
     embeds: [embed],
-    components: buildCombatButtons(cur, "dungeon:pact", party.id, party.fighters),
+    components: buildCombatButtons(
+      cur,
+      "dungeon:pact",
+      party.id,
+      party.fighters,
+      party
+    ),
   };
 }
 
@@ -3116,7 +3842,7 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
       const dropStr = rw.drops.length > 0 ? ` • ดรอป: ${rw.drops.join(", ")}` : "";
       const lvStr = rw.leveledUp > 0 ? ` 🎉 **Lv.${rw.newLevel}!**` : "";
       const deUnlockStr = rw.unlockedDeathEaterNow
-        ? " 🔓**ปลดล็อกป้อมผู้เสพฯ 50 ชั้น!**"
+        ? " 🔓**ปลดล็อกป้อมผู้เสพฯ & เครื่องรางยมทูต!**"
         : "";
       rewardLines.push(
         `• <@${f.id}>: **+${fmt(rw.gold)} G** • **+${rw.xp} XP**${lvStr}${deUnlockStr}${dropStr}`
@@ -3229,39 +3955,52 @@ function schedulePartyTurnTimeout(party) {
       return;
     }
     const cur = live.fighters[expectedIdx];
-    if (!cur || cur.hp <= 0) return;
+    if (!cur || cur.hp <= 0 || cur.mindControlled) return;
 
+    const logs = [];
+    if (live.curseBreakVotes?.size > 0) {
+      live.curseBreakVotes.clear();
+      logs.push("⚠️ **พิธีปลดคำสาปจิตใจถูกยกเลิก!** เพราะหมดเวลารอและระบบยิงคาถาอัตโนมัติแทน");
+    }
     const moveRes = applyPlayerMove(cur, live, "attack", live.fighters);
-    const logs = [
+    logs.push(
       `⏱️ <@${cur.id}> หมดเวลา (15 วิ) — ระบบยิงคาถาให้อัตโนมัติ`,
-      ...moveRes.logs,
-    ];
+      ...moveRes.logs
+    );
     await advancePartyTurn(live, null, logs);
   }, PARTY_TURN_TIMEOUT_MS);
   party.turnTimeout.unref?.();
 }
 
-async function advancePartyTurn(party, interaction = null, logs = []) {
+async function advancePartyTurn(
+  party,
+  interaction = null,
+  logs = [],
+  { forceBossTurn = false } = {}
+) {
   if (party.bossHp <= 0) {
     await finishPartyDungeon(party, true, interaction, logs);
     return;
   }
-  if (!party.fighters.some((f) => f.hp > 0)) {
+  if (!party.fighters.some((f) => f.hp > 0 && !f.mindControlled)) {
     await finishPartyDungeon(party, false, interaction, logs);
     return;
   }
 
-  // หาคนถัดไปที่ยังมีชีวิตอยู่ในรอบนี้
+  // หาคนถัดไปฝั่งผู้เล่นที่ยังมีชีวิตและไม่ได้ถูกครอบงำอยู่ในรอบนี้
   let nextIdx = -1;
-  for (let i = party.turnIndex + 1; i < party.fighters.length; i++) {
-    if (party.fighters[i].hp > 0) {
-      nextIdx = i;
-      break;
+  if (!forceBossTurn) {
+    for (let i = party.turnIndex + 1; i < party.fighters.length; i++) {
+      if (party.fighters[i].hp > 0 && !party.fighters[i].mindControlled) {
+        nextIdx = i;
+        break;
+      }
     }
   }
 
-  // ถ้าครบทุกคนในตี้แล้ว -> บอสโจมตี 1 ครั้ง + ขึ้นเทิร์นใหม่!
-  if (nextIdx === -1) {
+  // ถ้าครบทุกคนในฝั่งผู้เล่นแล้ว (หรือทั้งทีมกด 🕯️ ปลดคำสาปจิตใจจบเทิร์นทันที) -> บอสโจมตี + ขึ้นเทิร์นใหม่!
+  if (forceBossTurn || nextIdx === -1) {
+    party.curseBreakVotes?.clear();
     const bossLogs = applyBossTurn(party, party.fighters);
     logs.push(...bossLogs);
 
@@ -3269,14 +4008,16 @@ async function advancePartyTurn(party, interaction = null, logs = []) {
       await finishPartyDungeon(party, true, interaction, logs);
       return;
     }
-    const anyAlive = party.fighters.some((f) => f.hp > 0);
-    if (!anyAlive) {
+    const anyGoodAlive = party.fighters.some(
+      (f) => f.hp > 0 && !f.mindControlled
+    );
+    if (!anyGoodAlive) {
       await finishPartyDungeon(party, false, interaction, logs);
       return;
     }
 
     party.turn += 1;
-    nextIdx = party.fighters.findIndex((f) => f.hp > 0);
+    nextIdx = party.fighters.findIndex((f) => f.hp > 0 && !f.mindControlled);
   }
 
   party.turnIndex = nextIdx;
@@ -3299,11 +4040,15 @@ async function createPartyDungeonLobby(interaction, floor, dungeonKey = "hogwart
     interaction.user.username;
 
   const dKey = normalizeDungeonKey(dungeonKey);
-  if (dKey === "deatheater") {
+  if (dKey === "deatheater" || dKey === "hallows") {
     const rUser = getRpgUser(loadRpgStats(), userId);
     if (!hasUnlockedDeathEaterDungeon(rUser)) {
+      const targetName =
+        dKey === "hallows"
+          ? "⚯ เครื่องรางยมทูต (30 ชั้น)"
+          : "☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)";
       return interaction.update({
-        content: getDeathEaterLockMessage(rUser),
+        content: getDeathEaterLockMessage(rUser, targetName),
         embeds: [],
         components: [],
       });
@@ -3360,6 +4105,7 @@ async function createPartyDungeonLobby(interaction, floor, dungeonKey = "hogwart
     bossSkillReflect: 0,
     bossRevived: false,
     bossTrueForm: false,
+    curseBreakVotes: new Set(),
     turn: 1,
     turnIndex: 0,
     channelId: interaction.channelId,
@@ -3585,8 +4331,16 @@ async function handleDungeonInteraction(interaction) {
       const dKey = normalizeDungeonKey(parts[3]);
       const rpgStats = loadRpgStats();
       const rUser = getRpgUser(rpgStats, userId);
-      if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
-        const lockMsg = { content: getDeathEaterLockMessage(rUser), embeds: [], components: [] };
+      if ((dKey === "deatheater" || dKey === "hallows") && !hasUnlockedDeathEaterDungeon(rUser)) {
+        const targetName =
+          dKey === "hallows"
+            ? "⚯ เครื่องรางยมทูต (30 ชั้น)"
+            : "☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)";
+        const lockMsg = {
+          content: getDeathEaterLockMessage(rUser, targetName),
+          embeds: [],
+          components: [],
+        };
         if (isFromEphemeral) {
           await interaction.update(lockMsg);
         } else {
@@ -3594,7 +4348,12 @@ async function handleDungeonInteraction(interaction) {
         }
         return true;
       }
-      const targetFloor = dKey === "deatheater" ? rUser.deMaxFloor || 1 : rUser.maxFloor || 1;
+      const targetFloor =
+        dKey === "hallows"
+          ? rUser.hlMaxFloor || 1
+          : dKey === "deatheater"
+            ? rUser.deMaxFloor || 1
+            : rUser.maxFloor || 1;
       await startSoloDungeon(interaction, targetFloor, {
         isUpdate: isFromEphemeral,
         dungeonKey: dKey,
@@ -3604,8 +4363,16 @@ async function handleDungeonInteraction(interaction) {
     if (sub === "pick") {
       const dKey = normalizeDungeonKey(parts[3]);
       const rUser = getRpgUser(loadRpgStats(), userId);
-      if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
-        const lockMsg = { content: getDeathEaterLockMessage(rUser), embeds: [], components: [] };
+      if ((dKey === "deatheater" || dKey === "hallows") && !hasUnlockedDeathEaterDungeon(rUser)) {
+        const targetName =
+          dKey === "hallows"
+            ? "⚯ เครื่องรางยมทูต (30 ชั้น)"
+            : "☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)";
+        const lockMsg = {
+          content: getDeathEaterLockMessage(rUser, targetName),
+          embeds: [],
+          components: [],
+        };
         if (isFromEphemeral) {
           await interaction.update(lockMsg);
         } else {
@@ -3633,8 +4400,16 @@ async function handleDungeonInteraction(interaction) {
   if (action === "party" && parts[2] === "pick") {
     const dKey = normalizeDungeonKey(parts[3]);
     const rUser = getRpgUser(loadRpgStats(), userId);
-    if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
-      const lockMsg = { content: getDeathEaterLockMessage(rUser), embeds: [], components: [] };
+    if ((dKey === "deatheater" || dKey === "hallows") && !hasUnlockedDeathEaterDungeon(rUser)) {
+      const targetName =
+        dKey === "hallows"
+          ? "⚯ เครื่องรางยมทูต (30 ชั้น)"
+          : "☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)";
+      const lockMsg = {
+        content: getDeathEaterLockMessage(rUser, targetName),
+        embeds: [],
+        components: [],
+      };
       if (isFromEphemeral) {
         await interaction.update(lockMsg);
       } else {
@@ -3674,17 +4449,41 @@ async function handleDungeonInteraction(interaction) {
       return true;
     }
 
-    const moveRes = applyPlayerMove(run.fighter, run, move);
-    if (!moveRes.ok) {
-      await interaction.reply({
-        content: moveRes.error,
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
+    const logs = [];
+    let freeAction = false;
+    if (move === "break_mind_curse") {
+      if (!run.soloMindShadow) {
+        await interaction.reply({
+          content: "✅ ตอนนี้ไม่มีเงาจิตใจถูกดึงไปฝั่งบอสแล้วเพื่อน!",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      if (Math.random() < MIND_CURSE_BREAK_SUCCESS_CHANCE) {
+        run.soloMindShadow = false;
+        run.fighter.mindImmune = 2;
+        logs.push(
+          `🕯️✨ **ปลดคำสาปจิตใจสำเร็จ!! (65%)** คุณดึงจิตกลับคืนร่างและสลายเงาจิตใจได้สำเร็จ! *(กันครอบงำ 2 เทิร์น • เสียเทิร์นเข้าตาบอส!)*`
+        );
+      } else {
+        logs.push(
+          `🕯️💔 **ปลดคำสาปจิตใจล้มเหลว!! (35%)** เงาจิตใจยังคงอยู่ และเสียเทิร์นเข้าตาบอสทันที!`
+        );
+      }
+    } else {
+      const moveRes = applyPlayerMove(run.fighter, run, move);
+      if (!moveRes.ok) {
+        await interaction.reply({
+          content: moveRes.error,
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      logs.push(...moveRes.logs);
+      freeAction = Boolean(moveRes.freeAction);
     }
 
-    const logs = [...moveRes.logs];
-    if (!moveRes.freeAction && run.bossHp > 0 && run.fighter.hp > 0) {
+    if (!freeAction && run.bossHp > 0 && run.fighter.hp > 0) {
       logs.push(...applyBossTurn(run, [run.fighter]));
       run.turn += 1;
     }
@@ -3703,7 +4502,7 @@ async function handleDungeonInteraction(interaction) {
         ? `\n🔓 **ปลดล็อก ${run.spec.dungeonName || "หอคอย"} ชั้น ${rw.nextFloor} แล้ว!**`
         : "";
       const deUnlockLine = rw.unlockedDeathEaterNow
-        ? `\n☠️🔓 **ปลดล็อกดันเจี้ยนใหม่: ป้อมปราการผู้เสพความตาย (50 ชั้น) เรียบร้อยแล้ว!!**`
+        ? `\n🔓 **ปลดล็อกดันเจี้ยนใหม่: ☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น) & ⚯ เครื่องรางยมทูต (30 ชั้น) เรียบร้อยแล้ว!!**`
         : "";
 
       const dMaxFloor = run.spec.maxFloor || MAX_FLOOR;
@@ -3717,7 +4516,7 @@ async function handleDungeonInteraction(interaction) {
               ? `ลุยชั้น ${nextTargetFloor} ต่อเลย!`
               : `ฟาร์มชั้น ${dMaxFloor} ต่อ!`
           )
-          .setEmoji(run.spec.isDeathEater ? "☠️" : "⚔️")
+          .setEmoji(run.spec.isHallows ? "🕯️" : run.spec.isDeathEater ? "☠️" : "⚔️")
           .setStyle(ButtonStyle.Danger),
         new ButtonBuilder()
           .setCustomId("dungeon:profile")
@@ -3746,7 +4545,7 @@ async function handleDungeonInteraction(interaction) {
       });
 
       // ประกาศอวดทั้งห้องเมื่อปราบบอสใหญ่!
-      if (run.spec.isBoss && (run.spec.isDeathEater || run.spec.floor >= 10)) {
+      if (run.spec.isBoss && (run.spec.isDeathEater || run.spec.isHallows || run.spec.floor >= 10)) {
         await interaction.channel
           ?.send(
             `🏰🔥 **ผู้กล้าปราบบอส!!** <@${userId}> ลุยเดี่ยวพิชิต **${run.spec.enemyName}** (${run.spec.dungeonName || "หอคอย"} ชั้น ${run.spec.floor}) สำเร็จ!!`
@@ -3884,11 +4683,14 @@ async function handleDungeonInteraction(interaction) {
         });
         return true;
       }
-      if (party.spec?.isDeathEater) {
+      if (party.spec?.isDeathEater || party.spec?.isHallows) {
         const joinerRpg = getRpgUser(loadRpgStats(), userId);
         if (!hasUnlockedDeathEaterDungeon(joinerRpg)) {
+          const targetName = party.spec?.isHallows
+            ? "⚯ เครื่องรางยมทูต (30 ชั้น)"
+            : "☠️ ป้อมปราการผู้เสพความตาย (50 ชั้น)";
           await interaction.reply({
-            content: getDeathEaterLockMessage(joinerRpg),
+            content: getDeathEaterLockMessage(joinerRpg, targetName),
             flags: MessageFlags.Ephemeral,
           });
           return true;
@@ -4040,13 +4842,14 @@ async function handleDungeonInteraction(interaction) {
       );
       party.bossHp = scaledHp;
       party.bossMaxHp = scaledHp;
+      party.curseBreakVotes = new Set();
       party.turn = 1;
       party.turnIndex = 0;
 
       await interaction.update(
         buildPartyBattlePayload(
           party,
-          `⚔️ ตี้ ${party.fighters.length} คนบุกเข้าสู่ **ชั้น ${party.spec.floor}** แล้ว! ลุยเลย!`
+          `⚔️ ตี้ ${party.fighters.length} คนบุกเข้าสู่ **${party.spec.dungeonName || "หอคอย"} ชั้น ${party.spec.floor}** แล้ว! ลุยเลย!`
         )
       );
       schedulePartyTurnTimeout(party);
@@ -4077,10 +4880,65 @@ async function handleDungeonInteraction(interaction) {
     }
 
     if (move === "flee") {
+      const fleeLogs = [];
+      if (party.curseBreakVotes?.size > 0) {
+        party.curseBreakVotes.clear();
+        fleeLogs.push("⚠️ **พิธีปลดคำสาปจิตใจถูกยกเลิก!** เพราะมีคนถอยหนีออกจากสนาม");
+      }
       cur.hp = 0;
-      await advancePartyTurn(party, interaction, [
-        `🏃 <@${userId}> หนีออกจากสนามรบไปแล้ว!`,
-      ]);
+      fleeLogs.push(`🏃 <@${userId}> หนีออกจากสนามรบไปแล้ว!`);
+      await advancePartyTurn(party, interaction, fleeLogs);
+      return true;
+    }
+
+    // 🕯️ ปลดคำสาปจิตใจ: ต้องกดครบทุกคนฝั่งผู้เล่น → เสียเทิร์นทั้งหมดเข้าสู่ตาบอสทันที (ลุ้น 65% สำเร็จ / 35% พลาด!)
+    if (move === "break_mind_curse") {
+      const controlled = party.fighters.filter(
+        (f) => f.hp > 0 && f.mindControlled
+      );
+      if (controlled.length === 0) {
+        await interaction.reply({
+          content: "✅ ตอนนี้ไม่มีเพื่อนคนไหนถูกดึงไปฝั่งบอสแล้วเพื่อน!",
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+
+      if (!(party.curseBreakVotes instanceof Set)) {
+        party.curseBreakVotes = new Set();
+      }
+      party.curseBreakVotes.add(cur.id);
+      const goodAlive = party.fighters.filter(
+        (f) => f.hp > 0 && !f.mindControlled
+      );
+      const allVoted = goodAlive.every((f) => party.curseBreakVotes.has(f.id));
+
+      if (allVoted) {
+        party.curseBreakVotes.clear();
+        const names = controlled.map((c) => `**${c.name}**`).join(" และ ");
+        const logs = [];
+        if (Math.random() < MIND_CURSE_BREAK_SUCCESS_CHANCE) {
+          for (const c of controlled) {
+            c.mindControlled = false;
+            c.mindImmune = 2;
+            c.hp = Math.min(c.maxHp, c.hp + Math.round(c.maxHp * 0.15));
+          }
+          logs.push(
+            `🕯️✨ **ปลดคำสาปจิตใจสำเร็จ!! (65%)** ทั้งทีมยอมสละเทิร์นร่วมใจดึง ${names} กลับมาฝั่งผู้เล่นได้สำเร็จ!! *(ฟื้น +15% HP • กันครอบงำ 2 เทิร์น → จบเทิร์นผู้เล่นเข้าสู่ตาบอสทันที!)*`
+          );
+        } else {
+          logs.push(
+            `🕯️💔 **ปลดคำสาปจิตใจล้มเหลว!! (35%)** พลังครอบงำแข็งแกร่งเกินไป — ${names} ยังอยู่ฝั่งบอส และทั้งทีมเสียเทิร์นเข้าสู่ตาบอสทันที!!`
+          );
+        }
+        await advancePartyTurn(party, interaction, logs, { forceBossTurn: true });
+        return true;
+      }
+
+      const logs = [
+        `🕯️ **${cur.name}** ร่วมสวด **ปลดคำสาปจิตใจ** *(ร่วมใจแล้ว **${party.curseBreakVotes.size}/${goodAlive.length} คน** — ทุกคนที่เหลือต้องกดปลดคำสาปจิตใจครบถึงจะดึงเพื่อนกลับได้ และจะจบเทิร์นเข้าตาบอสทันที!)*`,
+      ];
+      await advancePartyTurn(party, interaction, logs);
       return true;
     }
 
@@ -4101,7 +4959,16 @@ async function handleDungeonInteraction(interaction) {
       return true;
     }
 
-    await advancePartyTurn(party, interaction, moveRes.logs);
+    const finalLogs = [];
+    if (party.curseBreakVotes?.size > 0) {
+      party.curseBreakVotes.clear();
+      finalLogs.push(
+        `⚠️ **พิธีปลดคำสาปจิตใจถูกยกเลิก!** เพราะ **${cur.name}** เลือกออกท่าอื่นแทน!`
+      );
+    }
+    finalLogs.push(...moveRes.logs);
+
+    await advancePartyTurn(party, interaction, finalLogs);
     return true;
   }
 
@@ -4130,10 +4997,18 @@ async function cleanupDungeonOnShutdown() {
 
 module.exports = {
   MAX_FLOOR,
+  DE_MAX_FLOOR,
+  HALLOWS_MAX_FLOOR,
   ZONES,
+  DE_ZONES,
+  HALLOWS_ZONES,
   getFloorSpec,
+  createDungeonFighter,
+  grantDungeonVictoryRewards,
   applyPlayerMove,
   applyBossTurn,
+  buildCombatButtons,
+  buildPartyMemberFields,
   isDungeonCommand,
   buildDungeonPanelPayload,
   handleDungeonCommand,

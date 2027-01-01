@@ -157,7 +157,26 @@ const SSR_EXCLUSIVE_POOLS = {
   ],
 };
 
+// ===== ของ Exclusive เฉพาะหีบเครื่องรางยมทูต [SSR] (ดรอปจากบอสดันเจี้ยนเครื่องรางยมทูตเท่านั้น • ซื้อไม่ได้!) =====
+const HALLOWS_BOX_POOLS = {
+  ssr: [
+    "neck_erised_mind",
+    "brace_hallows_unbind",
+    "mind_ward_charm",
+    "hallows_mass_feather",
+    "upgrade_stone_pack",
+  ],
+  mythic: [
+    "wand_true_elder",
+    "armor_true_cloak",
+    "ring_true_resurrection",
+  ],
+};
+
 function getPoolForBoxRarity(boxKey, rarity) {
+  if (boxKey === "hallows_box") {
+    return HALLOWS_BOX_POOLS[rarity] || HALLOWS_BOX_POOLS.ssr;
+  }
   const base = LOOT_POOLS[rarity] || LOOT_POOLS.common;
   if (boxKey === "wizard_box" && WIZARD_EXCLUSIVE_POOLS[rarity]) {
     return [...base, ...WIZARD_EXCLUSIVE_POOLS[rarity]];
@@ -173,6 +192,7 @@ const ALL_GACHA_ITEM_KEYS = [
     ...Object.values(LOOT_POOLS).flat(),
     ...Object.values(WIZARD_EXCLUSIVE_POOLS).flat(),
     ...Object.values(SSR_EXCLUSIVE_POOLS).flat(),
+    ...Object.values(HALLOWS_BOX_POOLS).flat(),
   ]),
 ];
 
@@ -215,6 +235,7 @@ const GACHA_BOXES = {
     emoji: "👑",
     name: "หีบต้องห้าม SSR",
     price: 100000,
+    buyable: true,
     usesPity: true,
     rates: [
       { rarity: "epic", weight: 76 },
@@ -223,15 +244,30 @@ const GACHA_BOXES = {
     ],
     desc: "การันตีขั้นต่ำ 🟣 Epic+ (ไม่มี Common/Rare!) • Pity 30 • ☠️ ไม้เอลเดอร์ยมทูต + 👑 มังกรจักรพรรดิ!",
   },
+  hallows_box: {
+    key: "hallows_box",
+    invKey: "box_hallows",
+    emoji: "⚯",
+    name: "หีบเครื่องรางยมทูต SSR",
+    price: 0,
+    buyable: false,
+    usesPity: false,
+    rates: [
+      { rarity: "ssr", weight: 82 },
+      { rarity: "mythic", weight: 18 },
+    ],
+    desc: "ซื้อไม่ได้! ดรอปเฉพาะบอส ⚯ ดันเจี้ยนเครื่องรางยมทูต • การันตี 🌟 SSR 82% / 👑 MYTHIC 18% (ลุ้น 3 เครื่องรางยมทูตแท้!)",
+  },
 };
 
 const BOX_INV_KEYS = {
   student_box: "box_student",
   wizard_box: "box_wizard",
   ssr_box: "box_ssr",
+  hallows_box: "box_hallows",
 };
 
-const BOX_ORDER = ["student_box", "wizard_box", "ssr_box"];
+const BOX_ORDER = ["student_box", "wizard_box", "ssr_box", "hallows_box"];
 const MAX_STASH_BUY_QTY = 50;
 const MAX_STASH_OPEN_QTY = 10;
 
@@ -291,6 +327,12 @@ function rollBoxItem(boxKey, userId) {
   }
   const box = GACHA_BOXES[boxKey];
   if (!box) return { ok: false, error: "❌ ไม่พบกล่องสุ่มนี้" };
+  if (box.buyable === false) {
+    return {
+      ok: false,
+      error: `❌ ${box.emoji} **${box.name}** ไม่สามารถซื้อด้วยเงินได้! ต้องปราบบอสใน **⚯ ดันเจี้ยนเครื่องรางยมทูต** เพื่อลุ้นดรอปแล้วเปิดจากคลังเท่านั้น!`,
+    };
+  }
 
   const eco = loadEconomy();
   const user = getEconomyUser(eco, userId);
@@ -343,6 +385,12 @@ function buyBoxToInventory(boxKey, userId, requestedQty = 1) {
   }
   const box = GACHA_BOXES[boxKey];
   if (!box || !box.invKey) return { ok: false, error: "❌ ไม่พบกล่องสุ่มนี้" };
+  if (box.buyable === false) {
+    return {
+      ok: false,
+      error: `❌ ${box.emoji} **${box.name}** ไม่สามารถซื้อด้วยเงินได้! ต้องปราบบอสใน **⚯ ดันเจี้ยนเครื่องรางยมทูต** เพื่อลุ้นดรอปเท่านั้น!`,
+    };
+  }
 
   const qty = Math.floor(Number(requestedQty));
   if (!Number.isFinite(qty) || qty < 1 || qty > MAX_STASH_BUY_QTY) {
@@ -458,7 +506,7 @@ function buildGachaMenuView(userId, notice = "") {
   const stored = getStoredBoxCounts(user);
   const storedLine =
     stored.total > 0
-      ? `🎒 **กล่องที่เก็บไว้ในคลัง (${stored.total} กล่อง):** 📦 ×${stored.counts.student_box} • 🔮 ×${stored.counts.wizard_box} • 👑 ×${stored.counts.ssr_box}\n`
+      ? `🎒 **กล่องที่เก็บไว้ในคลัง (${stored.total} กล่อง):** 📦 ×${stored.counts.student_box} • 🔮 ×${stored.counts.wizard_box} • 👑 ×${stored.counts.ssr_box}${stored.counts.hallows_box > 0 ? ` • ⚯ ×${stored.counts.hallows_box}` : ""}\n`
       : "";
 
   const embed = new EmbedBuilder()
@@ -468,7 +516,8 @@ function buildGachaMenuView(userId, notice = "") {
         `${storedLine}\n` +
         `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ${GACHA_BOXES.student_box.desc}\n` +
         `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ${GACHA_BOXES.wizard_box.desc}\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ${GACHA_BOXES.ssr_box.desc}\n\n` +
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ${GACHA_BOXES.ssr_box.desc}\n` +
+        `• ⚯ **หีบเครื่องรางยมทูต SSR (\`ดรอปบอสเท่านั้น!\`):** ${GACHA_BOXES.hallows_box.desc}\n\n` +
         `✨ **ของรางวัลลิมิเต็ดที่มีเอฟเฟกต์จริงทุกชิ้น:**\n` +
         `• 💍📿🪬 **9 เครื่องประดับถาวร (+Max MP!):** ระดับ Epic ออกได้ทั้ง 3 กล่อง • ระดับ SSR/Mythic เฉพาะหีบแสน!\n` +
         `• 🪄 **14 ไม้กายสิทธิ์ลิมิเต็ด** *(ตั้งแต่ Common ยัน ☠️ ไม้เอลเดอร์แห่งยมทูต +45 ดาเมจ +35% เจาะเกราะ + ดูดเลือด!)*\n` +
@@ -683,13 +732,19 @@ function buildStashOpenMenuView(userId, notice = "") {
     if (qty <= 0) continue;
     const b = GACHA_BOXES[bk];
     const shortName =
-      bk === "student_box" ? "นักเรียน" : bk === "wizard_box" ? "พ่อมด" : "หีบ SSR";
+      bk === "student_box"
+        ? "นักเรียน"
+        : bk === "wizard_box"
+          ? "พ่อมด"
+          : bk === "hallows_box"
+            ? "หีบยมทูต"
+            : "หีบ SSR";
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`gacha:stash_open:${bk}:1`)
         .setLabel(`เปิด ${shortName} ×1`)
         .setEmoji(b.emoji)
-        .setStyle(bk === "ssr_box" ? ButtonStyle.Danger : ButtonStyle.Primary)
+        .setStyle(bk === "ssr_box" || bk === "hallows_box" ? ButtonStyle.Danger : ButtonStyle.Primary)
     );
     if (qty >= 5) {
       row.addComponents(
@@ -747,15 +802,21 @@ function buildGachaRatesView() {
     ...SSR_EXCLUSIVE_POOLS.mythic,
     ...SSR_EXCLUSIVE_POOLS.ssr,
   ];
+  const hallowsAll = [
+    ...HALLOWS_BOX_POOLS.mythic,
+    ...HALLOWS_BOX_POOLS.ssr,
+  ];
 
   const embed = new EmbedBuilder()
     .setTitle("📜 อัตราการออก & รายชื่อไอเทมกล่องสุ่มเวทมนตร์")
     .setDescription(
       `• 📦 **กล่องนักเรียน (\`${fmt(GACHA_BOXES.student_box.price)} G\`):** ⚪ 64% | 🔵 26% | 🟣 8% | 🌟 1.8% | 👑 0.2%\n` +
         `• 🔮 **กล่องพ่อมดชั้นสูง (\`${fmt(GACHA_BOXES.wizard_box.price)} G\`):** ⚪ 24% | 🔵 46% | 🟣 21% | 🌟 7.5% | 👑 1.5%\n` +
-        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** ~~⚪ 0%~~ | ~~🔵 0%~~ | 🟣 **76%** | 🌟 **20%** | 👑 **4%** *(ไม่มี Common/Rare! • การันตี 🌟/👑 ทุก 30 ครั้ง • +13 ของเทพเฉพาะหีบแสน!)*`
+        `• 👑 **หีบต้องห้าม SSR (\`${fmt(GACHA_BOXES.ssr_box.price)} G\`):** 🟣 **76%** | 🌟 **20%** | 👑 **4%** *(การันตี 🌟/👑 ทุก 30 ครั้ง)*\n` +
+        `• ⚯ **หีบเครื่องรางยมทูต SSR (\`ดรอปบอสเท่านั้น!\`):** 🌟 **82%** | 👑 **18%** *(เฉพาะของลิมิเต็ดเครื่องรางยมทูตล้วนๆ!!)*`
     )
     .addFields(
+      { name: "⚯ เฉพาะหีบเครื่องรางยมทูต SSR (ดรอปบอสเท่านั้น!)", value: fmtList(hallowsAll) },
       { name: "👑 เฉพาะหีบต้องห้าม SSR (100,000 G)", value: fmtList(ssrOnlyAll) },
       { name: "👑 MYTHIC (ตู้หลักทั้ง 3 กล่อง)", value: fmtList(LOOT_POOLS.mythic) },
       { name: "🌟 SSR (ตู้หลักทั้ง 3 กล่อง)", value: fmtList(LOOT_POOLS.ssr) },
@@ -1402,6 +1463,7 @@ module.exports = {
   LOOT_POOLS,
   WIZARD_EXCLUSIVE_POOLS,
   SSR_EXCLUSIVE_POOLS,
+  HALLOWS_BOX_POOLS,
   ALL_GACHA_ITEM_KEYS,
   SSR_PITY_LIMIT,
   isGachaLocked,
