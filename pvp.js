@@ -28,8 +28,9 @@ const {
 } = require("./storage");
 
 const PENDING_TIMEOUT_MS = 60_000;
-const TURN_TIMEOUT_MS = 8_000; // 8 วินาทีถ้าไม่กดระบบจะเลือกคาถาให้เอง
+const TURN_TIMEOUT_MS = 15_000; // 15 วินาทีให้คิดวางแผนแต่ละเทิร์น
 const MAX_MISSED_TURNS = 2; // ไม่กดครบ 2 ตา ตัดสินให้คนเลือดเยอะกว่าชนะทันที
+const PVP_MAX_POTIONS = 2; // จำกัดการใช้น้ำยาใน PvP สูงสุด 2 ขวด/คน/แมตช์ (กันสแปมยาไม่ตาย)
 const WIN_REWARD = 200;
 const LOSE_PENALTY = 100; // คนแพ้เสียเงิน 100 G (หักไม่ให้ติดลบ)
 
@@ -157,55 +158,55 @@ function notifyPvpEnded(channelId) {
   }
 }
 
-// เพิ่ม weight (ค่ายิ่งมากยิ่งสุ่มออกบ่อย) พร้อมชื่อและคำอธิบายสั้นกระชับภาษาไทย
+// คาถาสนามประลอง PvP (ปรับสมดุลสายวางแผน: ไม่แรงเว่อร์ ต้องอ่านทางเกราะ/ดีบัฟ/แรงเวท!)
 const SPELLS = {
-  // โจมตี
+  // โจมตี & แก้ทาง
   expelliarmus: {
     name: "ปลดอาวุธ",
-    desc: "12-18 ดาเมจ • อ่อนแรง 35%",
+    desc: "8-12 ดาเมจ • อ่อนแรง 50% (-30% ดาเมจ)",
     cost: 15,
-    minDmg: 12,
-    maxDmg: 18,
+    minDmg: 8,
+    maxDmg: 12,
     emoji: "⚡",
     style: ButtonStyle.Primary,
     weight: 22,
   },
   diffindo: {
     name: "เฉือนคมมีด",
-    desc: "16-22 ดาเมจ • เจาะเกราะ",
+    desc: "11-15 ดาเมจ • ทะลุเกราะ 100%",
     cost: 20,
-    minDmg: 16,
-    maxDmg: 22,
+    minDmg: 11,
+    maxDmg: 15,
     emoji: "🗡️",
     style: ButtonStyle.Primary,
     weight: 18,
   },
   incendio: {
     name: "เพลิงผลาญ",
-    desc: "10-15 ดาเมจ • เผา -7/เทิร์น (2 เทิร์น)",
-    cost: 25,
-    minDmg: 10,
-    maxDmg: 15,
+    desc: "7-10 ดาเมจ • เผา -5/เทิร์น (2 เทิร์น)",
+    cost: 20,
+    minDmg: 7,
+    maxDmg: 10,
     emoji: "🔥",
     style: ButtonStyle.Danger,
     weight: 16,
   },
   stupefy: {
     name: "สะกดนิ่ง",
-    desc: "24-32 ดาเมจ",
-    cost: 30,
-    minDmg: 24,
-    maxDmg: 32,
+    desc: "15-20 ดาเมจ",
+    cost: 28,
+    minDmg: 15,
+    maxDmg: 20,
     emoji: "💥",
     style: ButtonStyle.Danger,
     weight: 16,
   },
   bombarda: {
     name: "ระเบิดกัมปนาท",
-    desc: "34-44 ดาเมจ",
-    cost: 45,
-    minDmg: 34,
-    maxDmg: 44,
+    desc: "20-26 ดาเมจ",
+    cost: 40,
+    minDmg: 20,
+    maxDmg: 26,
     emoji: "💣",
     style: ButtonStyle.Danger,
     weight: 10,
@@ -221,8 +222,8 @@ const SPELLS = {
   },
   episkey: {
     name: "ฟื้นฟูบาดแผล",
-    desc: "ฮีลเลือด +18-25",
-    cost: 20,
+    desc: "ฮีลเลือด +14-18",
+    cost: 25,
     emoji: "💚",
     style: ButtonStyle.Success,
     limit: 2,
@@ -230,40 +231,40 @@ const SPELLS = {
   },
   patronum: {
     name: "คาถาผู้พิทักษ์",
-    desc: "ล้างดีบัฟ + ฮีล 10 + แรง +15",
+    desc: "ล้างดีบัฟ + ฮีล 8 + แรง +15",
     cost: -15,
     emoji: "🦌",
     style: ButtonStyle.Success,
-    weight: 12,
+    weight: 13,
   },
 
-  // ป่วน / ดีบัฟ
+  // ป่วน / คุมจังหวะ
   petrificus: {
     name: "แช่แข็งตัว",
-    desc: "8-12 ดาเมจ • แช่แข็ง 45%",
-    cost: 40,
-    minDmg: 8,
-    maxDmg: 12,
+    desc: "6-10 ดาเมจ • แช่แข็ง 40%",
+    cost: 35,
+    minDmg: 6,
+    maxDmg: 10,
     emoji: "🧊",
     style: ButtonStyle.Secondary,
     weight: 10,
   },
   confundo: {
     name: "คาถางงงวย",
-    desc: "สับสน 50% ตีตัวเอง",
+    desc: "สับสน 50% ตีตัวเอง (8-12)",
     cost: 25,
     emoji: "🌀",
     style: ButtonStyle.Secondary,
-    weight: 12,
+    weight: 13,
   },
 
-  // ศาสตร์มืด / คาถาต้องห้าม (เรทออกน้อยกว่า)
+  // ศาสตร์มืด / คาถาต้องห้าม (แรงขึ้นแต่แลกแรงเวทสูง ไม่ปิดเกมในทีเดียว!)
   sectumsempra: {
     name: "คมดาบโลหิต",
-    desc: "32-42 ดาเมจ • เลือดออก -10/เทิร์น",
-    cost: 55,
-    minDmg: 32,
-    maxDmg: 42,
+    desc: "18-24 ดาเมจ • เลือดออก -6/เทิร์น (2 เทิร์น)",
+    cost: 45,
+    minDmg: 18,
+    maxDmg: 24,
     emoji: "🩸",
     style: ButtonStyle.Danger,
     limit: 1,
@@ -271,10 +272,10 @@ const SPELLS = {
   },
   crucio: {
     name: "คำสาปกรีดแทง",
-    desc: "42-52 ดาเมจ • ทะลุเกราะ",
-    cost: 65,
-    minDmg: 42,
-    maxDmg: 52,
+    desc: "24-30 ดาเมจ • ทะลุเกราะ",
+    cost: 55,
+    minDmg: 24,
+    maxDmg: 30,
     emoji: "💀",
     style: ButtonStyle.Danger,
     limit: 1,
@@ -282,10 +283,10 @@ const SPELLS = {
   },
   imperio: {
     name: "คำสาปสะกดใจ",
-    desc: "บังคับตีตัวเอง 20-28",
-    cost: 60,
-    minDmg: 20,
-    maxDmg: 28,
+    desc: "บังคับตีตัวเอง 16-22",
+    cost: 45,
+    minDmg: 16,
+    maxDmg: 22,
     emoji: "🎭",
     style: ButtonStyle.Danger,
     limit: 1,
@@ -293,10 +294,10 @@ const SPELLS = {
   },
   avada: {
     name: "คำสาปพิฆาต",
-    desc: "75-95 ทะลุเกราะ (พลาด 25% ถ้าเลือด >50)",
-    cost: 95,
-    minDmg: 75,
-    maxDmg: 95,
+    desc: "34-42 ทะลุเกราะ (พลาด 25% ถ้าเลือด >50)",
+    cost: 80,
+    minDmg: 34,
+    maxDmg: 42,
     emoji: "☠️",
     style: ButtonStyle.Danger,
     limit: 1,
@@ -419,52 +420,30 @@ function rollTurnEvent(player) {
 }
 
 function createPlayer(id, name) {
-  const economy = loadEconomy();
-  const user = getEconomyUser(economy, id);
-
-  let pierceRuneUsed = false;
-  let antiHealUsed = false;
-  let titanPowerUsed = false;
-  if (user.buffs) {
-    if (user.buffs.pierceRune) {
-      delete user.buffs.pierceRune;
-      pierceRuneUsed = true;
-    }
-    if (user.buffs.antiHeal) {
-      delete user.buffs.antiHeal;
-      antiHealUsed = true;
-    }
-    if (user.buffs.titanPower) {
-      delete user.buffs.titanPower;
-      titanPowerUsed = true;
-    }
-  }
-  saveEconomy(economy);
-
-  const wandInfo = getWandEffectiveInfo(user, user.equippedWand);
-  const armorInfo = getArmorEffectiveInfo(user);
-  const eq = getEquipmentBonusSummary(user);
+  // ⚖️ โหมด PvP วางแผนยุติธรรม: ไม่นับโบนัสไม้/เกราะ/เครื่องประดับ/บัฟดันเจี้ยน ทุกคนเริ่ม 100 HP & 100 แรงเท่าเทียมกัน!
   const skillSetup = getUserSkillSetup(id);
-  const maxSt = getMaxStamina(user.debt) + wandInfo.bonusStamina + eq.bonusMp;
-  const startHp = 100 + eq.bonusHp;
+  const startHp = 100;
+  const maxSt = 100;
 
   return {
     id,
     name,
-    wandName: wandInfo.displayName,
-    wandDmg: wandInfo.totalDmg + eq.accBonusDmg,
-    wandCrit: wandInfo.bonusCrit + eq.accBonusCrit + (titanPowerUsed ? 0.15 : 0),
-    armorName: armorInfo.name,
-    armorReduce: eq.dmgReduce,
-    dmgMult: 1 + eq.dmgMult + (titanPowerUsed ? 0.45 : 0),
-    armorPierce: eq.armorPierce || pierceRuneUsed,
-    antiHeal: Math.max(eq.antiHeal, antiHealUsed ? 0.8 : 0),
-    lifesteal: eq.lifesteal,
-    mpRegen: eq.mpRegen,
+    wandName: "ไม้มาตรฐานสนามประลอง",
+    wandDmg: 0,
+    wandCrit: 0,
+    armorName: null,
+    armorReduce: 0,
+    dmgMult: 1.0,
+    armorPierce: false,
+    antiHeal: 0,
+    lifesteal: 0,
+    mpRegen: 0,
     advLevel: skillSetup.level,
     sigSkill: skillSetup.pvpSignature,
     sigUsed: false,
     luckyCrit: false,
+    potionsUsed: 0,
+    maxPotions: PVP_MAX_POTIONS,
     hp: startHp,
     maxHp: startHp,
     stamina: maxSt,
@@ -513,15 +492,9 @@ function formatHandGuide(player) {
   lines.push(
     `${SPELLS.protego.emoji} **${SPELLS.protego.name}** — ${SPELLS.protego.desc}`
   );
-
-  if (player.wandDmg > 0 || player.wandCrit > 0) {
-    const bonuses = [];
-    if (player.wandDmg > 0) bonuses.push(`ดาเมจ +${player.wandDmg}`);
-    if (player.wandCrit > 0) {
-      bonuses.push(`คริ +${Math.round(player.wandCrit * 100)}%`);
-    }
-    lines.push(`🪄 *โบนัสไม้: ${bonuses.join(" | ")}*`);
-  }
+  lines.push(
+    `⚖️ *โหมดวางแผน: ไม่นับของสวมใส่/ม้วนคาถา • ใช้ได้เฉพาะน้ำยา (เหลือ **${Math.max(0, (player.maxPotions || PVP_MAX_POTIONS) - (player.potionsUsed || 0))}/${player.maxPotions || PVP_MAX_POTIONS}** ขวด)*`
+  );
 
   return lines.join("\n");
 }
@@ -567,7 +540,7 @@ function buildDuelEmbed(duel, lastLog = "เริ่มการประลอ
       }
     )
     .setFooter({
-      text: `⏱️ เวลาเลือก ${TURN_TIMEOUT_MS / 1000} วิ • ไม่กดสุ่มท่าให้ • ไม่กด ${MAX_MISSED_TURNS} ตาติดตัดสินจากเลือด`,
+      text: `⚖️ โหมดวางแผน (ไม่นับอุปกรณ์/ม้วนคาถา • ใช้ยาได้ ${PVP_MAX_POTIONS} ขวด) • เวลาคิด ${TURN_TIMEOUT_MS / 1000} วิ`,
     })
     .setColor(0x9b59b6);
 }
@@ -613,15 +586,19 @@ function buildHandRow(player, duelId) {
   return row;
 }
 
-// แถว 2: น้ำยาจากร้านค้า (กดใช้ฟรี ไม่เสียเทิร์น)
+// แถว 2: น้ำยาจากร้านค้า (ปรับค่าสมดุลใน PvP + จำกัดสูงสุด 2 ขวด/แมตช์ • กดใช้ฟรีไม่เสียเทิร์น)
 function buildPotionRow(player, duelId, inv) {
+  const used = player.potionsUsed || 0;
+  const maxPots = player.maxPotions || PVP_MAX_POTIONS;
+  if (used >= maxPots) return null;
+
   const buttons = [];
 
   if ((inv.pepperup || 0) > 0) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:pepperup`)
-        .setLabel(`น้ำยาชูกำลัง +40 แรง [${inv.pepperup}]`)
+        .setLabel(`ชูกำลัง +25 แรง [${inv.pepperup}]`)
         .setEmoji("🧪")
         .setStyle(ButtonStyle.Primary)
         .setDisabled(player.stamina >= player.maxStamina)
@@ -632,7 +609,7 @@ function buildPotionRow(player, duelId, inv) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:episkey_kit`)
-        .setLabel(`ฟื้นฟู +30 [${inv.episkey_kit}]`)
+        .setLabel(`ฟื้นฟู +20 [${inv.episkey_kit}]`)
         .setEmoji("💚")
         .setStyle(ButtonStyle.Success)
         .setDisabled(player.hp >= maxHp)
@@ -642,7 +619,7 @@ function buildPotionRow(player, duelId, inv) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:heal_elixir`)
-        .setLabel(`ฟื้นฟู +100 [${inv.heal_elixir}]`)
+        .setLabel(`ฟื้นฟูขั้นสูง +35 [${inv.heal_elixir}]`)
         .setEmoji("❤️")
         .setStyle(ButtonStyle.Success)
         .setDisabled(player.hp >= maxHp)
@@ -652,7 +629,7 @@ function buildPotionRow(player, duelId, inv) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:mana_elixir`)
-        .setLabel(`น้ำยามานา +100 [${inv.mana_elixir}]`)
+        .setLabel(`มานา +40 แรง [${inv.mana_elixir}]`)
         .setEmoji("💧")
         .setStyle(ButtonStyle.Primary)
         .setDisabled(player.stamina >= player.maxStamina)
@@ -662,39 +639,10 @@ function buildPotionRow(player, duelId, inv) {
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`duel:item:${duelId}:felix_felicis`)
-        .setLabel(`น้ำยานำโชค คริ 100% [${inv.felix_felicis}]`)
+        .setLabel(`นำโชค คริ×1.35 [${inv.felix_felicis}]`)
         .setEmoji("🍀")
         .setStyle(ButtonStyle.Success)
         .setDisabled(player.luckyCrit)
-    );
-  }
-
-  return buttons.length > 0 ? new ActionRowBuilder().addComponents(buttons) : null;
-}
-
-// แถว 3: ม้วนคาถาต้องห้ามจากร้านค้า (ร่ายได้ทันทีแม้มือสุ่มไม่ได้)
-function buildScrollRow(player, duelId, inv) {
-  const scrollKeys = [
-    "sectum_scroll",
-    "crucio_scroll",
-    "imperio_scroll",
-    "avada_scroll",
-  ];
-  const buttons = [];
-
-  for (const scrollKey of scrollKeys) {
-    const qty = inv[scrollKey] || 0;
-    if (qty <= 0) continue;
-
-    const item = SHOP_ITEMS[scrollKey];
-    const spell = SPELLS[item.spellKey];
-    buttons.push(
-      new ButtonBuilder()
-        .setCustomId(`duel:scroll:${duelId}:${scrollKey}`)
-        .setLabel(`ม้วน ${spell.name} (-${spell.cost}) [${qty}]`)
-        .setEmoji("📜")
-        .setStyle(ButtonStyle.Danger)
-        .setDisabled(player.stamina < spell.cost)
     );
   }
 
@@ -708,9 +656,9 @@ function buildDuelComponents(player, duelId) {
 
   const rows = [buildHandRow(player, duelId)];
 
-  // แถวสกิลประจำตัว PvP (Signature Skill — 1 ครั้ง/แมตช์)
+  // แถวสกิลประจำตัว PvP (Signature Skill — ปรับสมดุลแล้ว ใช้ได้ 1 ครั้ง/แมตช์)
   const sig = player.sigSkill ? SKILLS[player.sigSkill] : null;
-  if (sig && !player.sigUsed) {
+  if (sig && !sig.dungeonOnly && !player.sigUsed) {
     const costLabel =
       sig.pvpCost < 0 ? `+${Math.abs(sig.pvpCost)}` : `-${sig.pvpCost}`;
     rows.push(
@@ -725,10 +673,9 @@ function buildDuelComponents(player, duelId) {
     );
   }
 
+  // ใช้ได้เฉพาะน้ำยาเท่านั้น (ไม่ให้ใช้ม้วนคาถาต้องห้าม/อุปกรณ์ใน PvP!)
   const potionRow = buildPotionRow(player, duelId, inv);
   if (potionRow) rows.push(potionRow);
-  const scrollRow = buildScrollRow(player, duelId, inv);
-  if (scrollRow) rows.push(scrollRow);
 
   return rows;
 }
@@ -773,14 +720,15 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "mana_surge") {
+    attacker.stamina = Math.min(attacker.maxStamina, attacker.stamina + 45);
     logs.push(
-      `⭐💠 ${actorTag} ใช้สกิลประจำตัว **ธารามานา** ฟื้นแรงเวทเต็มพิกัด **+100**!`
+      `⭐💠 ${actorTag} ใช้สกิลประจำตัว **ธารามานา** ฟื้นแรงเวท **+45**!`
     );
     return;
   }
   if (skillKey === "heal") {
-    const healed = Math.min(maxHp - attacker.hp, 25);
-    attacker.hp = Math.min(maxHp, attacker.hp + 25);
+    const healed = Math.min(maxHp - attacker.hp, 18);
+    attacker.hp = Math.min(maxHp, attacker.hp + 18);
     logs.push(
       `⭐💚 ${actorTag} ใช้สกิลประจำตัว **ฟื้นฟูบาดแผล** ฮีลเลือด **+${healed}**!`
     );
@@ -791,8 +739,8 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     attacker.bleed = 0;
     attacker.weaken = 0;
     attacker.confuse = 0;
-    const healed = Math.min(maxHp - attacker.hp, 15);
-    attacker.hp = Math.min(maxHp, attacker.hp + 15);
+    const healed = Math.min(maxHp - attacker.hp, 12);
+    attacker.hp = Math.min(maxHp, attacker.hp + 12);
     logs.push(
       `⭐🦌 ${actorTag} ใช้สกิลประจำตัว **คาถาผู้พิทักษ์** ล้างดีบัฟ + ฮีล **+${healed}** + ฟื้นแรง +20!`
     );
@@ -801,8 +749,8 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
   if (skillKey === "party_heal") {
     attacker.burn = 0;
     attacker.bleed = 0;
-    const healed = Math.min(maxHp - attacker.hp, 32);
-    attacker.hp = Math.min(maxHp, attacker.hp + 32);
+    const healed = Math.min(maxHp - attacker.hp, 22);
+    attacker.hp = Math.min(maxHp, attacker.hp + 22);
     logs.push(
       `⭐✨ ${actorTag} ใช้สกิลประจำตัว **แสงฟื้นฟูหมู่** ล้างไฟไหม้/เลือดออก + ฮีลเลือด **+${healed}**!`
     );
@@ -810,8 +758,8 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
   }
   if (skillKey === "party_shield") {
     attacker.shield = true;
-    const healed = Math.min(maxHp - attacker.hp, 15);
-    attacker.hp = Math.min(maxHp, attacker.hp + 15);
+    const healed = Math.min(maxHp - attacker.hp, 10);
+    attacker.hp = Math.min(maxHp, attacker.hp + 10);
     attacker.stamina = Math.min(attacker.maxStamina, attacker.stamina + 15);
     logs.push(
       `⭐🏰 ${actorTag} ใช้สกิลประจำตัว **ม่านพลังฮอกวอตส์** กางเกราะ -50% + ฮีล **+${healed}** + ฟื้นแรง +15!`
@@ -820,7 +768,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
   }
 
   if (skillKey === "slash") {
-    const r = applyDamage(defender, randInt(18, 24), {
+    const r = applyDamage(defender, randInt(12, 16), {
       pierce: "full",
       attacker,
     });
@@ -831,7 +779,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "heavy") {
-    const r = applyDamage(defender, randInt(16, 22), { attacker });
+    const r = applyDamage(defender, randInt(11, 15), { attacker });
     defender.burn = Math.max(defender.burn, 2);
     logs.push(
       `⭐🔥 ${actorTag} ใช้สกิลประจำตัว **เพลิงผลาญ** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + ไฟไหม้!`
@@ -839,8 +787,8 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "freeze") {
-    const r = applyDamage(defender, randInt(12, 18), { attacker });
-    const froze = Math.random() < 0.55;
+    const r = applyDamage(defender, randInt(8, 12), { attacker });
+    const froze = Math.random() < 0.45;
     if (froze) defender.stun = 1;
     logs.push(
       `⭐🧊 ${actorTag} ใช้สกิลประจำตัว **แช่แข็งตัว** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}${froze ? " ❄️ **แช่แข็งข้ามเทิร์น!**" : ""}`
@@ -848,7 +796,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "confundo") {
-    const r = applyDamage(defender, randInt(10, 15), { attacker });
+    const r = applyDamage(defender, randInt(8, 11), { attacker });
     defender.confuse = 1;
     logs.push(
       `⭐🌀 ${actorTag} ใช้สกิลประจำตัว **คาถางงงวย** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + ติดสับสน!`
@@ -857,8 +805,8 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
   }
   if (skillKey === "lightning") {
     const prevCrit = attacker.wandCrit;
-    attacker.wandCrit = (prevCrit || 0) + 0.35;
-    const r = applyDamage(defender, randInt(22, 30), { attacker });
+    attacker.wandCrit = (prevCrit || 0) + 0.25;
+    const r = applyDamage(defender, randInt(15, 20), { attacker });
     attacker.wandCrit = prevCrit;
     logs.push(
       `⭐⚡ ${actorTag} ใช้สกิลประจำตัว **พายุสายฟ้า** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}!`
@@ -866,14 +814,14 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "bombarda") {
-    const r = applyDamage(defender, randInt(34, 44), { attacker });
+    const r = applyDamage(defender, randInt(20, 26), { attacker });
     logs.push(
       `⭐💣 ${actorTag} ใช้สกิลประจำตัว **ระเบิดกัมปนาท** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}!`
     );
     return;
   }
   if (skillKey === "basilisk_venom") {
-    const r = applyDamage(defender, randInt(16, 22), { attacker });
+    const r = applyDamage(defender, randInt(11, 15), { attacker });
     defender.bleed = Math.max(defender.bleed, 2);
     logs.push(
       `⭐🐍 ${actorTag} ใช้สกิลประจำตัว **พิษบาซิลิสก์** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + พิษกัดกร่อน 2 เทิร์น!`
@@ -881,8 +829,8 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "life_drain") {
-    const r = applyDamage(defender, randInt(24, 32), { attacker });
-    const drain = Math.max(8, Math.round(r.dmg * 0.5));
+    const r = applyDamage(defender, randInt(15, 20), { attacker });
+    const drain = Math.max(6, Math.round(r.dmg * 0.45));
     const healed = Math.min(maxHp - attacker.hp, drain);
     attacker.hp = Math.min(maxHp, attacker.hp + drain);
     logs.push(
@@ -891,7 +839,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "fiendfyre") {
-    const r = applyDamage(defender, randInt(36, 46), {
+    const r = applyDamage(defender, randInt(20, 26), {
       pierce: "full",
       attacker,
     });
@@ -902,7 +850,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "reducto") {
-    const r = applyDamage(defender, randInt(20, 28), {
+    const r = applyDamage(defender, randInt(14, 19), {
       pierce: "full",
       attacker,
     });
@@ -912,7 +860,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "confringo") {
-    const r = applyDamage(defender, randInt(30, 40), { attacker });
+    const r = applyDamage(defender, randInt(18, 24), { attacker });
     defender.burn = Math.max(defender.burn, 2);
     defender.weaken = Math.max(defender.weaken, 1);
     logs.push(
@@ -921,14 +869,14 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "meteor_hex") {
-    const r = applyDamage(defender, randInt(40, 50), { attacker });
+    const r = applyDamage(defender, randInt(22, 28), { attacker });
     logs.push(
       `⭐🌠 ${actorTag} ใช้สกิลประจำตัว **อุกกาบาตเวท** ถล่ม ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}!!`
     );
     return;
   }
   if (skillKey === "incarcerous") {
-    const r = applyDamage(defender, randInt(16, 22), { attacker });
+    const r = applyDamage(defender, randInt(11, 15), { attacker });
     defender.weaken = Math.max(defender.weaken, 2);
     defender.bleed = Math.max(defender.bleed, 2);
     logs.push(
@@ -937,8 +885,8 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "time_freeze") {
-    const r = applyDamage(defender, randInt(18, 24), { attacker });
-    const froze = Math.random() < 0.75;
+    const r = applyDamage(defender, randInt(12, 16), { attacker });
+    const froze = Math.random() < 0.5;
     if (froze) defender.stun = 1;
     logs.push(
       `⭐⏳ ${actorTag} ใช้สกิลประจำตัว **หยุดเวลา** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}${froze ? " ❄️ **หยุดเวลาข้ามเทิร์น!**" : ""}`
@@ -950,24 +898,23 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     attacker.bleed = 0;
     attacker.weaken = 0;
     attacker.confuse = 0;
-    const healed = Math.min(maxHp - attacker.hp, 35);
-    attacker.hp = Math.min(maxHp, attacker.hp + 35);
+    const healed = Math.min(maxHp - attacker.hp, 20);
+    attacker.hp = Math.min(maxHp, attacker.hp + 20);
     attacker.shield = true;
-    attacker.luckyCrit = true;
     logs.push(
-      `⭐🐦 ${actorTag} ใช้สกิลประจำตัว **บทเพลงฟีนิกซ์** ล้างดีบัฟ + ฮีล **+${healed}** + กางเกราะ + คริ 100% รอบหน้า!`
+      `⭐🐦 ${actorTag} ใช้สกิลประจำตัว **บทเพลงฟีนิกซ์** ล้างดีบัฟ + ฮีล **+${healed}** + กางเกราะ!`
     );
     return;
   }
   if (skillKey === "dark_bolt") {
-    const r = applyDamage(defender, randInt(18, 25), { attacker });
+    const r = applyDamage(defender, randInt(12, 17), { attacker });
     logs.push(
       `⭐🌑 ${actorTag} ใช้สกิลประจำตัว **ศรความมืด** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}!`
     );
     return;
   }
   if (skillKey === "curse_weak") {
-    const r = applyDamage(defender, randInt(16, 22), { attacker });
+    const r = applyDamage(defender, randInt(11, 15), { attacker });
     defender.weaken = Math.max(defender.weaken, 2);
     defender.burn = Math.max(defender.burn, 2);
     logs.push(
@@ -976,7 +923,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "crucio_mastery") {
-    const r = applyDamage(defender, randInt(38, 48), {
+    const r = applyDamage(defender, randInt(22, 28), {
       pierce: "full",
       attacker,
     });
@@ -987,7 +934,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "avada_mastery") {
-    const r = applyDamage(defender, randInt(46, 56), {
+    const r = applyDamage(defender, randInt(26, 32), {
       pierce: "full",
       attacker,
     });
@@ -997,7 +944,7 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "celestial_bolt") {
-    const r = applyDamage(defender, randInt(52, 66), {
+    const r = applyDamage(defender, randInt(24, 30), {
       pierce: "full",
       attacker,
     });
@@ -1007,13 +954,11 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "abyss_rend") {
-    const r = applyDamage(defender, randInt(56, 70), {
+    const r = applyDamage(defender, randInt(22, 28), {
       pierce: "full",
       attacker,
     });
-    const rawDrain = Math.max(8, Math.round(r.dmg * 0.35));
-    const antiCut = defender?.antiHeal > 0 ? 1 - defender.antiHeal : 1;
-    const drain = Math.max(1, Math.round(rawDrain * antiCut));
+    const drain = Math.max(6, Math.round(r.dmg * 0.35));
     const healed = Math.min(maxHp - attacker.hp, drain);
     attacker.hp = Math.min(maxHp, attacker.hp + drain);
     logs.push(
@@ -1022,12 +967,10 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "phoenix_nova") {
-    const r = applyDamage(defender, randInt(36, 46), { attacker });
+    const r = applyDamage(defender, randInt(18, 24), { attacker });
     defender.burn = Math.max(defender.burn, 2);
-    const antiCut = defender?.antiHeal > 0 ? 1 - defender.antiHeal : 1;
-    const healAmt = Math.max(1, Math.round(30 * antiCut));
-    const healed = Math.min(maxHp - attacker.hp, healAmt);
-    attacker.hp = Math.min(maxHp, attacker.hp + healAmt);
+    const healed = Math.min(maxHp - attacker.hp, 16);
+    attacker.hp = Math.min(maxHp, attacker.hp + 16);
     attacker.shield = true;
     logs.push(
       `⭐🌞 ${actorTag} ปลดปล่อย **สุริยันพิพากษาฟีนิกซ์** เผา ${targetTag} **${r.dmg}**${r.note} + ฮีล **+${healed}** + กางเกราะ!`
@@ -1035,19 +978,20 @@ function executeSignatureSpellInPvp(skillKey, attacker, defender, logs) {
     return;
   }
   if (skillKey === "silencio_maxima") {
-    const r = applyDamage(defender, randInt(28, 36), { attacker });
+    const r = applyDamage(defender, randInt(16, 22), { attacker });
     defender.weaken = Math.max(defender.weaken, 2);
-    defender.stamina = Math.max(0, defender.stamina - 25);
+    defender.stamina = Math.max(0, defender.stamina - 20);
     logs.push(
-      `⭐🔇 ${actorTag} ร่าย **ปิดผนึกอาคมสูงสุด** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + อ่อนแรง 2 ตา + สูบแรง -25!`
+      `⭐🔇 ${actorTag} ร่าย **ปิดผนึกอาคมสูงสุด** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} + อ่อนแรง 2 ตา + สูบแรง -20!`
     );
     return;
   }
   if (skillKey === "chrono_lock") {
-    const r = applyDamage(defender, randInt(32, 42), { attacker });
-    defender.stun = 1;
+    const r = applyDamage(defender, randInt(16, 22), { attacker });
+    const froze = Math.random() < 0.5;
+    if (froze) defender.stun = 1;
     logs.push(
-      `⭐⛓️ ${actorTag} ร่าย **ตรึงกาลอเวจี** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note} ❄️ **หยุดนิ่งข้ามเทิร์น 100%!**`
+      `⭐⛓️ ${actorTag} ร่าย **ตรึงกาลอเวจี** ใส่ ${targetTag} ทำดาเมจ **${r.dmg}**${r.note}${froze ? " ❄️ **หยุดนิ่งข้ามเทิร์น!**" : ""}`
     );
     return;
   }
@@ -1058,13 +1002,10 @@ function applyDamage(
   rawDmg,
   { pierce = "none", attacker = null, allowCrit = true } = {}
 ) {
-  let dmg = rawDmg + (attacker ? attacker.wandDmg : 0);
-  if (attacker && attacker.dmgMult > 1.01) {
-    dmg = Math.round(dmg * attacker.dmgMult);
-  }
+  let dmg = rawDmg;
   let critNote = "";
 
-  const critRate = 0.15 + (attacker ? attacker.wandCrit : 0);
+  const critRate = 0.1 + (attacker ? attacker.wandCrit || 0 : 0);
   if (
     allowCrit &&
     ((attacker && attacker.luckyCrit) || Math.random() < critRate)
@@ -1075,7 +1016,7 @@ function applyDamage(
     } else {
       critNote = " **💥 คริติคอล!**";
     }
-    dmg = Math.round(dmg * 1.5);
+    dmg = Math.round(dmg * 1.35);
   }
 
   if (attacker && attacker.weaken > 0) {
@@ -1125,14 +1066,14 @@ function applyDotOnTurnStart(player) {
   const logs = [];
   const tag = getTargetTag(player);
   if (player.burn > 0) {
-    player.hp = Math.max(0, player.hp - 7);
+    player.hp = Math.max(0, player.hp - 5);
     player.burn -= 1;
-    logs.push(`🔥 ${tag} โดนไฟไหม้ **-7 เลือด**`);
+    logs.push(`🔥 ${tag} โดนไฟไหม้ **-5 เลือด**`);
   }
   if (player.bleed > 0) {
-    player.hp = Math.max(0, player.hp - 10);
+    player.hp = Math.max(0, player.hp - 6);
     player.bleed -= 1;
-    logs.push(`🩸 ${tag} เสียเลือด **-10 เลือด**`);
+    logs.push(`🩸 ${tag} เสียเลือด **-6 เลือด**`);
   }
   return logs;
 }
@@ -1386,7 +1327,7 @@ function executeSpellEffect(
           { attacker }
         );
         let extra = "";
-        if (Math.random() < 0.35) {
+        if (Math.random() < 0.5) {
           defender.weaken = 1;
           extra = " + **อ่อนแรง**!";
         }
@@ -1399,7 +1340,7 @@ function executeSpellEffect(
         const { dmg, shieldNote, critNote } = applyDamage(
           defender,
           randInt(spell.minDmg, spell.maxDmg),
-          { pierce: "half", attacker }
+          { pierce: "full", attacker }
         );
         logs.push(
           `🗡️ ${atkTag} ใช้ **${spell.name}** ใส่ ${defTag} **-${dmg}**${critNote}${shieldNote}`
@@ -1448,7 +1389,7 @@ function executeSpellEffect(
         break;
       }
       case "episkey": {
-        const heal = randInt(18, 25);
+        const heal = randInt(14, 18);
         attacker.hp = Math.min(atkMaxHp, attacker.hp + heal);
         logs.push(`💚 ${atkTag} ใช้ **${spell.name}** ฟื้นเลือด **+${heal}**`);
         break;
@@ -1459,9 +1400,9 @@ function executeSpellEffect(
         attacker.weaken = 0;
         attacker.stun = 0;
         attacker.confuse = 0;
-        attacker.hp = Math.min(atkMaxHp, attacker.hp + 10);
+        attacker.hp = Math.min(atkMaxHp, attacker.hp + 8);
         logs.push(
-          `🦌 ${atkTag} เสก **${spell.name}** ล้างดีบัฟ + เลือด **+10** + แรง **+15**`
+          `🦌 ${atkTag} เสก **${spell.name}** ล้างดีบัฟ + เลือด **+8** + แรง **+15**`
         );
         break;
       }
@@ -1472,7 +1413,7 @@ function executeSpellEffect(
           { attacker }
         );
         let extra = "";
-        if (Math.random() < 0.45) {
+        if (Math.random() < 0.4) {
           defender.stun = 1;
           extra = " + **แข็งค้าง 1 เทิร์น**!";
         }
@@ -1512,7 +1453,7 @@ function executeSpellEffect(
         break;
       }
       case "imperio": {
-        const selfDmg = randInt(spell.minDmg, spell.maxDmg) + attacker.wandDmg;
+        const selfDmg = randInt(spell.minDmg, spell.maxDmg);
         defender.hp = Math.max(0, defender.hp - selfDmg);
         logs.push(
           `🎭 ${scrollPrefix}${atkTag} ใช้ **${spell.name}** บังคับ ${defTag} ตีตัวเอง **-${selfDmg}**`
@@ -2079,6 +2020,14 @@ async function handleDuelInteraction(interaction) {
     }
 
     const player = duel.turn === duel.p1.id ? duel.p1 : duel.p2;
+    const maxPots = player.maxPotions || PVP_MAX_POTIONS;
+    if ((player.potionsUsed || 0) >= maxPots) {
+      return interaction.reply({
+        content: `❌ ใช้โควตาน้ำยาครบ **${maxPots}/${maxPots} ขวด** สำหรับแมตช์นี้แล้วเพื่อน!`,
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
     const economy = loadEconomy();
     const user = getEconomyUser(economy, player.id);
 
@@ -2090,6 +2039,7 @@ async function handleDuelInteraction(interaction) {
     }
 
     let log = "";
+    const potTag = `*(โควตายา ${(player.potionsUsed || 0) + 1}/${maxPots} • ร่ายคาถาต่อได้เลย)*`;
     if (itemKey === "pepperup") {
       if (player.stamina >= player.maxStamina) {
         return interaction.reply({
@@ -2097,8 +2047,8 @@ async function handleDuelInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
-      player.stamina = Math.min(player.maxStamina, player.stamina + 40);
-      log = `🧪 <@${player.id}> ดื่ม **น้ำยาชูกำลัง** ฟื้นแรง **+40**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      player.stamina = Math.min(player.maxStamina, player.stamina + 25);
+      log = `🧪 <@${player.id}> ดื่ม **น้ำยาชูกำลัง** ฟื้นแรง **+25**! ${potTag}`;
     } else if (itemKey === "episkey_kit") {
       const maxHp = player.maxHp || 100;
       if (player.hp >= maxHp) {
@@ -2107,9 +2057,9 @@ async function handleDuelInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
-      const healed = Math.min(maxHp - player.hp, 30);
-      player.hp = Math.min(maxHp, player.hp + 30);
-      log = `💚 <@${player.id}> ดื่ม **น้ำยาฟื้นฟู** ฟื้นเลือด **+${healed}**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      const healed = Math.min(maxHp - player.hp, 20);
+      player.hp = Math.min(maxHp, player.hp + 20);
+      log = `💚 <@${player.id}> ดื่ม **น้ำยาฟื้นฟู** ฟื้นเลือด **+${healed}**! ${potTag}`;
     } else if (itemKey === "heal_elixir") {
       const maxHp = player.maxHp || 100;
       if (player.hp >= maxHp) {
@@ -2118,9 +2068,9 @@ async function handleDuelInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
-      const healed = Math.min(maxHp - player.hp, 100);
-      player.hp = Math.min(maxHp, player.hp + 100);
-      log = `❤️ <@${player.id}> ดื่ม **น้ำยาฟื้นฟูขั้นสูง** ฟื้นเลือด **+${healed}**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      const healed = Math.min(maxHp - player.hp, 35);
+      player.hp = Math.min(maxHp, player.hp + 35);
+      log = `❤️ <@${player.id}> ดื่ม **น้ำยาฟื้นฟูขั้นสูง** ฟื้นเลือด **+${healed}**! ${potTag}`;
     } else if (itemKey === "mana_elixir") {
       if (player.stamina >= player.maxStamina) {
         return interaction.reply({
@@ -2128,9 +2078,9 @@ async function handleDuelInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
-      const gained = Math.min(player.maxStamina - player.stamina, 100);
-      player.stamina = Math.min(player.maxStamina, player.stamina + 100);
-      log = `💧 <@${player.id}> ดื่ม **น้ำยามานาบริสุทธิ์** ฟื้นแรง/มานา **+${gained}**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      const gained = Math.min(player.maxStamina - player.stamina, 40);
+      player.stamina = Math.min(player.maxStamina, player.stamina + 40);
+      log = `💧 <@${player.id}> ดื่ม **น้ำยามานาบริสุทธิ์** ฟื้นแรง **+${gained}**! ${potTag}`;
     } else if (itemKey === "felix_felicis") {
       if (player.luckyCrit) {
         return interaction.reply({
@@ -2139,7 +2089,7 @@ async function handleDuelInteraction(interaction) {
         });
       }
       player.luckyCrit = true;
-      log = `🍀 <@${player.id}> ดื่ม **น้ำยานำโชค** โจมตีครั้งถัดไป **คริติคอล 100%**! *(ยังไม่จบเทิร์น ร่ายคาถาต่อได้เลย)*`;
+      log = `🍀 <@${player.id}> ดื่ม **น้ำยานำโชค** โจมตีครั้งถัดไป **คริติคอล ×1.35**! ${potTag}`;
     } else {
       return false;
     }
@@ -2151,6 +2101,7 @@ async function handleDuelInteraction(interaction) {
 
     try {
       player.missedTurns = 0;
+      player.potionsUsed = (player.potionsUsed || 0) + 1;
       user.inventory[itemKey] -= 1;
       if (user.inventory[itemKey] <= 0) delete user.inventory[itemKey];
       saveEconomy(economy);
@@ -2228,14 +2179,14 @@ async function handleDuelInteraction(interaction) {
       }
 
       if (defender.burn > 0) {
-        defender.hp = Math.max(0, defender.hp - 7);
+        defender.hp = Math.max(0, defender.hp - 5);
         defender.burn -= 1;
-        logs.push(`🔥 <@${defender.id}> โดนไฟไหม้ **-7 เลือด**`);
+        logs.push(`🔥 <@${defender.id}> โดนไฟไหม้ **-5 เลือด**`);
       }
       if (defender.bleed > 0) {
-        defender.hp = Math.max(0, defender.hp - 10);
+        defender.hp = Math.max(0, defender.hp - 6);
         defender.bleed -= 1;
-        logs.push(`🩸 <@${defender.id}> เสียเลือดต่อเนื่อง **-10 เลือด**`);
+        logs.push(`🩸 <@${defender.id}> เสียเลือดต่อเนื่อง **-6 เลือด**`);
       }
       if (defender.hp <= 0) {
         await finishMatch(
@@ -2269,79 +2220,12 @@ async function handleDuelInteraction(interaction) {
     return true;
   }
 
-  // ใช้ม้วนคาถาต้องห้ามจากกระเป๋า (จบเทิร์นเหมือนร่ายคาถาปกติ)
+  // ห้ามใช้ม้วนคาถาต้องห้ามในโหมด PvP วางแผน!
   if (type === "scroll") {
-    const scrollKey = parts[3];
-    const duel = activeDuels.get(duelId);
-    if (!duel) {
-      await interaction.message?.edit({ components: [] }).catch(() => {});
-      return interaction.reply({
-        content: "แมตช์นี้จบไปแล้ว (หรือบอทเพิ่งรีสตาร์ตอัปเดต) กดเปิดลานใหม่ได้เลยเพื่อน",
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-    if (interaction.user.id !== duel.turn) {
-      return interaction.reply({
-        content: "ใจเย็น ยังไม่ถึงเทิร์นของมึง!",
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-    if (duel.busy) {
-      return interaction.reply({
-        content: "⏳ ระบบกำลังเดินเทิร์นอยู่ รอแป๊บเพื่อน",
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    const item = SHOP_ITEMS[scrollKey];
-    if (!item || item.type !== "scroll") return false;
-    const spell = SPELLS[item.spellKey];
-    if (!spell) return false;
-
-    const attacker = duel.turn === duel.p1.id ? duel.p1 : duel.p2;
-    const defender = duel.turn === duel.p1.id ? duel.p2 : duel.p1;
-
-    if (attacker.stamina < spell.cost) {
-      return interaction.reply({
-        content: `แรงไม่พอร่ายม้วน **${spell.name}** (ต้องใช้ ${spell.cost} แรง)`,
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    const economy = loadEconomy();
-    const user = getEconomyUser(economy, attacker.id);
-    if (!user.inventory[scrollKey] || user.inventory[scrollKey] <= 0) {
-      return interaction.reply({
-        content: "ไม่มีม้วนคาถานี้ในกระเป๋าแล้วเพื่อน",
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    if (duel.turnTimer) clearTimeout(duel.turnTimer);
-    duel.turnToken += 1;
-    duel.busy = true;
-    duel.message = interaction.message;
-
-    try {
-      attacker.missedTurns = 0;
-      user.inventory[scrollKey] -= 1;
-      if (user.inventory[scrollKey] <= 0) delete user.inventory[scrollKey];
-      saveEconomy(economy);
-
-      await resolveSpellTurn(
-        (payload) => interaction.update(payload),
-        duelId,
-        duel,
-        attacker,
-        defender,
-        item.spellKey,
-        spell,
-        { fromScroll: true }
-      );
-    } finally {
-      if (activeDuels.has(duelId)) duel.busy = false;
-    }
-    return true;
+    return interaction.reply({
+      content: "❌ โหมด PvP วางแผนห้ามใช้ม้วนคาถาต้องห้ามและอุปกรณ์ครับ *(ใช้ได้เฉพาะคาถาและน้ำยาเท่านั้น!)*",
+      flags: MessageFlags.Ephemeral,
+    });
   }
 
   // กดร่ายคาถาปกติ / เกราะเวท / ยอมแพ้
@@ -2488,6 +2372,7 @@ module.exports = {
   LOSE_PENALTY,
   TURN_TIMEOUT_MS,
   MAX_MISSED_TURNS,
+  PVP_MAX_POTIONS,
   inFlightCreates,
   generateMatchId,
   registerExternalBusyChecker,

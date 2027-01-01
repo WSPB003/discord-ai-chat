@@ -23,6 +23,7 @@ const {
   LOSE_PENALTY,
   TURN_TIMEOUT_MS,
   MAX_MISSED_TURNS,
+  PVP_MAX_POTIONS,
   inFlightCreates,
   generateMatchId,
   registerExternalBusyChecker,
@@ -206,6 +207,8 @@ function createTeamEntity(teamKey, rawMembers, mode) {
     maxHp,
     stamina: maxStamina,
     maxStamina,
+    potionsUsed: 0,
+    maxPotions: (PVP_MAX_POTIONS || 2) * members.length,
     wandDmg: 0,
     wandCrit: 0,
     advLevel: 1,
@@ -449,7 +452,7 @@ function buildTeamBattleEmbed(match, lastLog) {
       }
     )
     .setFooter({
-      text: `⏱️ เวลาเลือก ${TURN_TIMEOUT_MS / 1000} วิ • ไม่กดสุ่มท่าให้ • ไม่กด ${MAX_MISSED_TURNS} ตาติดตัดสินจากเลือดทีม`,
+      text: `⚖️ โหมดวางแผน (ไม่นับอุปกรณ์/ม้วนคาถา • ใช้ยาได้ ${PVP_MAX_POTIONS || 2} ขวด/คน) • เวลาคิด ${TURN_TIMEOUT_MS / 1000} วิ`,
     })
     .setColor(match.activeTeamKey === "A" ? 0xe74c3c : 0x3498db);
 }
@@ -514,86 +517,64 @@ function buildTeamBattleComponents(match, matchId) {
     );
   }
 
-  // แถว 2: น้ำยาจากกระเป๋าของคนถึงตา (เติมให้หลอดรวมของทีม ไม่เสียเทิร์น)
+  // แถว 2: น้ำยาจากกระเป๋าของคนถึงตา (ปรับสมดุลใน PvP + จำกัดโควตายา • ห้ามใช้ม้วนคาถา/อุปกรณ์!)
+  const teamPotUsed = activeTeam.potionsUsed || 0;
+  const teamPotMax = activeTeam.maxPotions || (PVP_MAX_POTIONS || 2) * activeTeam.members.length;
   const potionButtons = [];
-  if ((inv.pepperup || 0) > 0) {
-    potionButtons.push(
-      new ButtonBuilder()
-        .setCustomId(`team:item:${matchId}:pepperup`)
-        .setLabel(`น้ำยาชูกำลัง +40 แรง [${inv.pepperup}]`)
-        .setEmoji("🧪")
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(activeTeam.stamina >= activeTeam.maxStamina)
-    );
-  }
-  if ((inv.episkey_kit || 0) > 0) {
-    potionButtons.push(
-      new ButtonBuilder()
-        .setCustomId(`team:item:${matchId}:episkey_kit`)
-        .setLabel(`ฟื้นฟู +30 [${inv.episkey_kit}]`)
-        .setEmoji("💚")
-        .setStyle(ButtonStyle.Success)
-        .setDisabled(activeTeam.hp >= activeTeam.maxHp)
-    );
-  }
-  if ((inv.heal_elixir || 0) > 0) {
-    potionButtons.push(
-      new ButtonBuilder()
-        .setCustomId(`team:item:${matchId}:heal_elixir`)
-        .setLabel(`ฟื้นฟู +100 [${inv.heal_elixir}]`)
-        .setEmoji("❤️")
-        .setStyle(ButtonStyle.Success)
-        .setDisabled(activeTeam.hp >= activeTeam.maxHp)
-    );
-  }
-  if ((inv.mana_elixir || 0) > 0) {
-    potionButtons.push(
-      new ButtonBuilder()
-        .setCustomId(`team:item:${matchId}:mana_elixir`)
-        .setLabel(`น้ำยามานา +100 [${inv.mana_elixir}]`)
-        .setEmoji("💧")
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(activeTeam.stamina >= activeTeam.maxStamina)
-    );
-  }
-  if ((inv.felix_felicis || 0) > 0) {
-    potionButtons.push(
-      new ButtonBuilder()
-        .setCustomId(`team:item:${matchId}:felix_felicis`)
-        .setLabel(`น้ำยานำโชค คริ 100% [${inv.felix_felicis}]`)
-        .setEmoji("🍀")
-        .setStyle(ButtonStyle.Success)
-        .setDisabled(activeTeam.luckyCrit)
-    );
+  if (teamPotUsed < teamPotMax) {
+    if ((inv.pepperup || 0) > 0) {
+      potionButtons.push(
+        new ButtonBuilder()
+          .setCustomId(`team:item:${matchId}:pepperup`)
+          .setLabel(`ชูกำลัง +25 แรง [${inv.pepperup}]`)
+          .setEmoji("🧪")
+          .setStyle(ButtonStyle.Primary)
+          .setDisabled(activeTeam.stamina >= activeTeam.maxStamina)
+      );
+    }
+    if ((inv.episkey_kit || 0) > 0) {
+      potionButtons.push(
+        new ButtonBuilder()
+          .setCustomId(`team:item:${matchId}:episkey_kit`)
+          .setLabel(`ฟื้นฟู +20 [${inv.episkey_kit}]`)
+          .setEmoji("💚")
+          .setStyle(ButtonStyle.Success)
+          .setDisabled(activeTeam.hp >= activeTeam.maxHp)
+      );
+    }
+    if ((inv.heal_elixir || 0) > 0) {
+      potionButtons.push(
+        new ButtonBuilder()
+          .setCustomId(`team:item:${matchId}:heal_elixir`)
+          .setLabel(`ฟื้นฟูขั้นสูง +35 [${inv.heal_elixir}]`)
+          .setEmoji("❤️")
+          .setStyle(ButtonStyle.Success)
+          .setDisabled(activeTeam.hp >= activeTeam.maxHp)
+      );
+    }
+    if ((inv.mana_elixir || 0) > 0) {
+      potionButtons.push(
+        new ButtonBuilder()
+          .setCustomId(`team:item:${matchId}:mana_elixir`)
+          .setLabel(`มานา +40 แรง [${inv.mana_elixir}]`)
+          .setEmoji("💧")
+          .setStyle(ButtonStyle.Primary)
+          .setDisabled(activeTeam.stamina >= activeTeam.maxStamina)
+      );
+    }
+    if ((inv.felix_felicis || 0) > 0) {
+      potionButtons.push(
+        new ButtonBuilder()
+          .setCustomId(`team:item:${matchId}:felix_felicis`)
+          .setLabel(`นำโชค คริ×1.35 [${inv.felix_felicis}]`)
+          .setEmoji("🍀")
+          .setStyle(ButtonStyle.Success)
+          .setDisabled(activeTeam.luckyCrit)
+      );
+    }
   }
   if (potionButtons.length > 0) {
     rows.push(new ActionRowBuilder().addComponents(potionButtons));
-  }
-
-  // แถว 3: ม้วนคาถาต้องห้ามจากกระเป๋าของคนถึงตา
-  const scrollKeys = [
-    "sectum_scroll",
-    "crucio_scroll",
-    "imperio_scroll",
-    "avada_scroll",
-  ];
-  const scrollButtons = [];
-  for (const scrollKey of scrollKeys) {
-    const qty = inv[scrollKey] || 0;
-    if (qty <= 0) continue;
-    const item = SHOP_ITEMS[scrollKey];
-    const spell = SPELLS[item.spellKey];
-    scrollButtons.push(
-      new ButtonBuilder()
-        .setCustomId(`team:scroll:${matchId}:${scrollKey}`)
-        .setLabel(`ม้วน ${spell.name} (-${spell.cost}) [${qty}]`)
-        .setEmoji("📜")
-        .setStyle(ButtonStyle.Danger)
-        .setDisabled(activeTeam.stamina < spell.cost)
-    );
-  }
-  if (scrollButtons.length > 0) {
-    rows.push(new ActionRowBuilder().addComponents(scrollButtons));
   }
 
   return rows;
@@ -1071,8 +1052,17 @@ async function handleTeamInteraction(interaction) {
   const defenderTeam = match.activeTeamKey === "A" ? match.teamB : match.teamA;
   const activeMember = getActiveMember(match);
 
-  // กดใช้น้ำยาจากกระเป๋าของคนถึงตา -> เติมให้ทีม (ไม่เสียเทิร์น)
+  // กดใช้น้ำยาจากกระเป๋าของคนถึงตา -> เติมให้ทีม (จำกัดโควตา + ปรับค่าสมดุล • ไม่เสียเทิร์น)
   if (type === "item") {
+    const teamPotMax =
+      attackerTeam.maxPotions || (PVP_MAX_POTIONS || 2) * attackerTeam.members.length;
+    if ((attackerTeam.potionsUsed || 0) >= teamPotMax) {
+      return interaction.reply({
+        content: `❌ ทีมใช้โควตาน้ำยาครบ **${teamPotMax}/${teamPotMax} ขวด** สำหรับแมตช์นี้แล้วเพื่อน!`,
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
     const itemKey = parts[3];
     const economy = loadEconomy();
     const user = getEconomyUser(economy, activeMember.id);
@@ -1084,6 +1074,7 @@ async function handleTeamInteraction(interaction) {
     }
 
     let log = "";
+    const potTag = `*(โควตายาทีม ${(attackerTeam.potionsUsed || 0) + 1}/${teamPotMax})*`;
     if (itemKey === "pepperup") {
       if (attackerTeam.stamina >= attackerTeam.maxStamina) {
         return interaction.reply({
@@ -1093,9 +1084,9 @@ async function handleTeamInteraction(interaction) {
       }
       attackerTeam.stamina = Math.min(
         attackerTeam.maxStamina,
-        attackerTeam.stamina + 40
+        attackerTeam.stamina + 25
       );
-      log = `🧪 <@${activeMember.id}> ใช้ **น้ำยาชูกำลัง** เติมแรงทีม **+40**!`;
+      log = `🧪 <@${activeMember.id}> ใช้ **น้ำยาชูกำลัง** เติมแรงทีม **+25**! ${potTag}`;
     } else if (itemKey === "episkey_kit") {
       if (attackerTeam.hp >= attackerTeam.maxHp) {
         return interaction.reply({
@@ -1103,9 +1094,9 @@ async function handleTeamInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
-      const healed = Math.min(attackerTeam.maxHp - attackerTeam.hp, 30);
-      attackerTeam.hp = Math.min(attackerTeam.maxHp, attackerTeam.hp + 30);
-      log = `💚 <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟู** ฮีลเลือดทีม **+${healed}**!`;
+      const healed = Math.min(attackerTeam.maxHp - attackerTeam.hp, 20);
+      attackerTeam.hp = Math.min(attackerTeam.maxHp, attackerTeam.hp + 20);
+      log = `💚 <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟู** ฮีลเลือดทีม **+${healed}**! ${potTag}`;
     } else if (itemKey === "heal_elixir") {
       if (attackerTeam.hp >= attackerTeam.maxHp) {
         return interaction.reply({
@@ -1113,9 +1104,9 @@ async function handleTeamInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
-      const healed = Math.min(attackerTeam.maxHp - attackerTeam.hp, 100);
-      attackerTeam.hp = Math.min(attackerTeam.maxHp, attackerTeam.hp + 100);
-      log = `❤️ <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟูขั้นสูง** ฮีลเลือดทีม **+${healed}**!`;
+      const healed = Math.min(attackerTeam.maxHp - attackerTeam.hp, 35);
+      attackerTeam.hp = Math.min(attackerTeam.maxHp, attackerTeam.hp + 35);
+      log = `❤️ <@${activeMember.id}> ใช้ **น้ำยาฟื้นฟูขั้นสูง** ฮีลเลือดทีม **+${healed}**! ${potTag}`;
     } else if (itemKey === "mana_elixir") {
       if (attackerTeam.stamina >= attackerTeam.maxStamina) {
         return interaction.reply({
@@ -1123,12 +1114,12 @@ async function handleTeamInteraction(interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
-      const gained = Math.min(attackerTeam.maxStamina - attackerTeam.stamina, 100);
+      const gained = Math.min(attackerTeam.maxStamina - attackerTeam.stamina, 40);
       attackerTeam.stamina = Math.min(
         attackerTeam.maxStamina,
-        attackerTeam.stamina + 100
+        attackerTeam.stamina + 40
       );
-      log = `💧 <@${activeMember.id}> ใช้ **น้ำยามานาบริสุทธิ์** เติมแรง/มานาทีม **+${gained}**!`;
+      log = `💧 <@${activeMember.id}> ใช้ **น้ำยามานาบริสุทธิ์** เติมแรงทีม **+${gained}**! ${potTag}`;
     } else if (itemKey === "felix_felicis") {
       if (attackerTeam.luckyCrit) {
         return interaction.reply({
@@ -1137,7 +1128,7 @@ async function handleTeamInteraction(interaction) {
         });
       }
       attackerTeam.luckyCrit = true;
-      log = `🍀 <@${activeMember.id}> ใช้ **น้ำยานำโชค** โจมตีครั้งถัดไป **คริติคอล 100%**!`;
+      log = `🍀 <@${activeMember.id}> ใช้ **น้ำยานำโชค** โจมตีครั้งถัดไป **คริติคอล ×1.35**! ${potTag}`;
     } else {
       return false;
     }
@@ -1149,6 +1140,7 @@ async function handleTeamInteraction(interaction) {
 
     try {
       attackerTeam.missedTurns = 0;
+      attackerTeam.potionsUsed = (attackerTeam.potionsUsed || 0) + 1;
       user.inventory[itemKey] -= 1;
       if (user.inventory[itemKey] <= 0) delete user.inventory[itemKey];
       saveEconomy(economy);
@@ -1207,14 +1199,14 @@ async function handleTeamInteraction(interaction) {
       }
 
       if (defenderTeam.burn > 0) {
-        defenderTeam.hp = Math.max(0, defenderTeam.hp - 7);
+        defenderTeam.hp = Math.max(0, defenderTeam.hp - 5);
         defenderTeam.burn -= 1;
-        logs.push(`🔥 ${defenderTeam.name} โดนไฟไหม้ **-7 เลือด**`);
+        logs.push(`🔥 ${defenderTeam.name} โดนไฟไหม้ **-5 เลือด**`);
       }
       if (defenderTeam.bleed > 0) {
-        defenderTeam.hp = Math.max(0, defenderTeam.hp - 10);
+        defenderTeam.hp = Math.max(0, defenderTeam.hp - 6);
         defenderTeam.bleed -= 1;
-        logs.push(`🩸 ${defenderTeam.name} เสียเลือดต่อเนื่อง **-10 เลือด**`);
+        logs.push(`🩸 ${defenderTeam.name} เสียเลือดต่อเนื่อง **-6 เลือด**`);
       }
       if (defenderTeam.hp <= 0) {
         await finishTeamMatch(
@@ -1249,55 +1241,12 @@ async function handleTeamInteraction(interaction) {
     return true;
   }
 
-  // ใช้ม้วนคาถาต้องห้าม
+  // ห้ามใช้ม้วนคาถาต้องห้ามในโหมด PvP วางแผน!
   if (type === "scroll") {
-    const scrollKey = parts[3];
-    const item = SHOP_ITEMS[scrollKey];
-    if (!item || item.type !== "scroll") return false;
-    const spell = SPELLS[item.spellKey];
-    if (!spell) return false;
-
-    if (attackerTeam.stamina < spell.cost) {
-      return interaction.reply({
-        content: `แรงทีมไม่พอร่ายม้วน **${spell.name}** (ต้องใช้ ${spell.cost} แรง)`,
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    const economy = loadEconomy();
-    const user = getEconomyUser(economy, activeMember.id);
-    if (!user.inventory[scrollKey] || user.inventory[scrollKey] <= 0) {
-      return interaction.reply({
-        content: "ไม่มีม้วนคาถานี้ในกระเป๋าแล้วเพื่อน",
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    if (match.turnTimer) clearTimeout(match.turnTimer);
-    match.turnToken += 1;
-    match.busy = true;
-    match.message = interaction.message;
-
-    try {
-      attackerTeam.missedTurns = 0;
-      user.inventory[scrollKey] -= 1;
-      if (user.inventory[scrollKey] <= 0) delete user.inventory[scrollKey];
-      saveEconomy(economy);
-
-      await resolveTeamTurn(
-        (payload) => interaction.update(payload),
-        id,
-        match,
-        attackerTeam,
-        defenderTeam,
-        item.spellKey,
-        spell,
-        { fromScroll: true }
-      );
-    } finally {
-      if (activeTeamBattles.has(id)) match.busy = false;
-    }
-    return true;
+    return interaction.reply({
+      content: "❌ โหมด PvP วางแผนห้ามใช้ม้วนคาถาต้องห้ามและอุปกรณ์ครับ *(ใช้ได้เฉพาะคาถาและน้ำยาเท่านั้น!)*",
+      flags: MessageFlags.Ephemeral,
+    });
   }
 
   // ร่ายคาถาปกติ / เกราะเวท / ยอมแพ้
