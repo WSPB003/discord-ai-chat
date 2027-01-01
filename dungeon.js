@@ -502,15 +502,15 @@ function getFloorSpec(floor, dungeonKey = "hogwarts") {
     };
   }
 
-  // ===== ☠️ ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (50 ชั้น • โหดมหาภัยทุกชั้น!) =====
+  // ===== ☠️ ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (50 ชั้น — ค่าดั้งเดิมไม่ปรับเพิ่ม!) =====
   if (dKey === "deatheater") {
     const f = Math.max(1, Math.min(DE_MAX_FLOOR, Math.floor(floor)));
     const zone = getDeZoneForFloor(f);
     const isBoss = f % 5 === 0;
     const isNightmare = true;
-    const isAbyssZone = true; // ทุกชั้น 1–50 ตีหมู่ AoE โหดทุกตา!
-    const isAbyssBoss = isBoss; // บอสทุก 5 ชั้น (5–50) ใช้ชุดสกิลอเวจี + คืนชีพร่างแท้จริง!
-    const isApexBoss = isBoss && f >= 25; // บอสชั้น 25, 30, 35, 40, 45, 50 มีลบล้างสกิล + กระจกสะท้อนสกิล 100%!
+    const isAbyssZone = f >= 11;
+    const isAbyssBoss = isBoss && f >= 15;
+    const isApexBoss = isBoss && f >= 40; // บอสชั้น 40, 45, 50 มีลบล้างสกิลทั้งหมด + สะท้อนสกิล 100%!
 
     const enemyName = isBoss
       ? zone.bossName
@@ -518,16 +518,16 @@ function getFloorSpec(floor, dungeonKey = "hogwarts") {
 
     const bossHpMult = isBoss
       ? f >= 50
-        ? 2.4
-        : f >= 35
-          ? 2.0
-          : 1.65
+        ? 1.95
+        : f >= 40
+          ? 1.75
+          : 1.5
       : 1.0;
     const baseHp = Math.round(
-      (20000 + f * 3200 + Math.pow(f, 2.0) * 95) * bossHpMult
+      (4200 + f * 650 + Math.pow(f, 1.85) * 14) * bossHpMult
     );
-    const minDmg = Math.round((210 + f * 11) * (isBoss ? 1.22 : 1.0));
-    const maxDmg = Math.round((315 + f * 16) * (isBoss ? 1.25 : 1.0));
+    const minDmg = Math.round((105 + f * 4.4) * (isBoss ? 1.2 : 1.0));
+    const maxDmg = Math.round((155 + f * 6.4) * (isBoss ? 1.22 : 1.0));
 
     const staminaCost = f <= 20 ? 25 : 30;
     const goldMin =
@@ -792,6 +792,7 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     mindImmune: 0, // ภูมิคุ้มกันครอบงำจิตใจชั่วคราวหลังหลุดออกมา
     turnSkipped: 0, // ถูกบอสดันเจี้ยนใหม่ขัดเทิร์น (ข้ามคิวรอบถัดไป!)
     skipImmune: 0, // กันโดนขัดเทิร์นซ้ำติดกัน 2 เทิร์น
+    deathCause: null, // สาเหตุการตาย (บันทึกไว้แสดงตอนหมดสติ & หน้าแพ้!)
     loadout: skillSetup.dungeonLoadout,
     skillCds: {}, // skillKey -> remaining turns
     buffUsed:
@@ -1302,6 +1303,48 @@ function buildDungeonChooserPayload(userId, actionMode) {
   return { embeds: [embed], components: [row] };
 }
 
+// ===== ⚠️ Alert แจ้งเตือนก่อนเข้าเล่น ⚯ ดันเจี้ยนเครื่องรางยมทูต (แนะนำให้เล่นเป็นทีม!) =====
+function buildHallowsTeamAlertPayload(actionSub, rUser) {
+  const isHighest = actionSub === "highest";
+  const nextFloor = rUser?.hlMaxFloor || 1;
+  const confirmId = isHighest
+    ? "dungeon:solo:highest_ok:hallows"
+    : "dungeon:solo:pick_ok:hallows";
+  const backMode = isHighest ? "solo_highest" : "solo_pick";
+
+  const embed = new EmbedBuilder()
+    .setTitle("⚠️ คำเตือนสำคัญ!! ดันเจี้ยนเครื่องรางยมทูต — แนะนำให้เล่นเป็นทีม!!")
+    .setDescription(
+      `🚨 **คุณกำลังจะเข้า ⚯ ดันเจี้ยนเครื่องรางยมทูต (${isHighest ? `ลุยเดี่ยวชั้นสูงสุด: ชั้น ${nextFloor}` : "เลือกชั้นลุยเดี่ยว"})**\n\n` +
+        `👥 **ดันเจี้ยนนี้โหดมากและออกแบบมาให้ "เล่นเป็นทีม (เปิดตี้ลงด้วยกัน)"!!**\n` +
+        `• ☠️ **บอสทุก 5 ชั้น (5, 10, 15, 20, 25, 30) มีสกิล "โจมตีจุดตาย"** ฆ่าผู้เล่น 1 คนตายทันทีในพริบตา! *(ลงคนเดียวถ้าไม่มีขนนกฟีนิกซ์คือตายจบรอบทันที!)*\n` +
+        `• 🧠 **บอสครอบงำจิตใจ + 💫 ขัดเทิร์น + ตีหมู่แรงมากทุกชั้น**\n` +
+        `• 🛡️ ควรมีเพื่อนสายซัพพอร์ต / ช่วยชุบชีวิต / ช่วยกันกด **\`🕯️ ปลดคำสาปจิตใจ\`**\n\n` +
+        `👉 แนะนำกดปุ่มสีเขียว **👥 เปลี่ยนไปเปิดตี้ (แนะนำ!)** ด้านล่างเพื่อชวนเพื่อนลงด้วยกันครับ!`
+    )
+    .setColor(0xe74c3c);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("dungeon:party:pick:hallows")
+      .setLabel("เปลี่ยนไปเปิดตี้ (แนะนำ!)")
+      .setEmoji("👥")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(confirmId)
+      .setLabel("ยืนยันลุยเดี่ยวต่อ")
+      .setEmoji("⚠️")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`dungeon:pick_dungeon:${backMode}`)
+      .setLabel("เลือกดันเจี้ยนอื่น")
+      .setEmoji("⬅️")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row] };
+}
+
 // ===== โปรไฟล์ & อันดับหอคอย =====
 function buildDungeonProfileEmbed(userId, displayName) {
   const rpgStats = loadRpgStats();
@@ -1587,6 +1630,12 @@ function formatFighterBuffs(f) {
   return tags.length > 0 ? ` ${tags.join(" ")}` : "";
 }
 
+function recordDeathIfKo(target, cause) {
+  if (target && target.hp <= 0 && !target.deathCause) {
+    target.deathCause = cause;
+  }
+}
+
 // ===== คำนวณการออกท่าของผู้เล่น (รองรับสกิลประจำตัวครบทุกสกิล + เกราะเวทบอส/สะท้อนสกิล/ลบล้างสกิล/คืนชีพร่างแท้จริง!) =====
 function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
   const prevBossHp = battle.bossHp;
@@ -1607,6 +1656,10 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
       mc.hp = Math.max(0, mc.hp - dealtToBoss);
       if (mc.hp <= 0) {
         mc.mindControlled = false;
+        recordDeathIfKo(
+          mc,
+          `💥 โดนลูกหลง 100% จาก ${fighter.name} ตีบอส (ขณะอยู่ฝั่งบอส)`
+        );
         res.logs.push(
           `💥🧠 **โดนลูกหลงเต็มๆ 100%!!** **${mc.name}** *(ที่ถูกดึงอยู่ฝั่งบอส)* รับดาเมจไปด้วย **-${fmt(dealtToBoss)} HP** 💀 *(หมดสติหลุดจากฝั่งบอส!)*`
         );
@@ -1673,6 +1726,7 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
       Math.max(15, Math.round(dealtToBoss * 0.3))
     );
     fighter.hp = Math.max(0, fighter.hp - reflectDmg);
+    recordDeathIfKo(fighter, `🪞 โดนเกราะสะท้อนดาเมจของ ${battle.spec.enemyName}`);
     res.logs.push(
       `🪞 **เกราะสะท้อนของบอส** สะท้อนดาเมจกลับใส่ **${fighter.name}** **-${reflectDmg} HP**!${fighter.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
     );
@@ -1690,6 +1744,10 @@ function applyPlayerMove(fighter, battle, moveType, allies = [fighter]) {
       Math.max(35, Math.round(dealtToBoss * 0.45))
     );
     fighter.hp = Math.max(0, fighter.hp - passiveReflect);
+    recordDeathIfKo(
+      fighter,
+      `🪞⚡ โดนออร่าสะท้อนสกิล (${SKILLS[moveType].name}) ของ ${battle.spec.enemyName}`
+    );
     res.logs.push(
       `🪞⚡ **ออร่าสะท้อนสกิลของบอสชั้น ${battle.spec.floor}!** สะท้อนพลังคาถา **${SKILLS[moveType].name}** กลับใส่ **${fighter.name}** **-${passiveReflect} HP**!!${fighter.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
     );
@@ -1794,6 +1852,7 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     fallen.hp = Math.max(1, Math.round(fallen.maxHp * 0.6));
     fallen.mp = Math.min(fallen.maxMp, fallen.mp + 40);
     fallen.mindControlled = false;
+    fallen.deathCause = null;
     logs.push(
       `🪶✨ **${fighter.name}** โบก **ขนนกฟีนิกซ์ชุบชีวิต!!** ชุบชีวิต **${fallen.name}** กลับมาสู้ต่อด้วยเลือด **${fallen.hp}/${fallen.maxHp} HP** *(ไม่เสียเทิร์น!)*`
     );
@@ -1817,6 +1876,7 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       fallen.hp = Math.max(1, Math.round(fallen.maxHp * 0.7));
       fallen.mp = Math.min(fallen.maxMp, fallen.mp + 50);
       fallen.mindControlled = false;
+      fallen.deathCause = null;
     }
     logs.push(
       `🪶🌟 **${fighter.name}** ปลดปล่อย **ขนนกคืนชีพหมู่ (Hallows)!!** ชุบชีวิตเพื่อนที่หมดสติทั้งหมด **${fallenList.length} คน** กลับมาพร้อมเลือด **70% HP + 50 MP** *(ไม่เสียเทิร์น!)*`
@@ -1982,6 +2042,10 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
         Math.max(55, afterArmor)
       );
       fighter.hp = Math.max(0, fighter.hp - reflectDmg);
+      recordDeathIfKo(
+        fighter,
+        `🪞💥 โดนกระจกสะท้อนสกิล 100% (${skillDef.name}) สะท้อนใส่ตัวเอง`
+      );
 
       let extraEffect = "";
       let skillNullifyAppliedNow = false;
@@ -2463,6 +2527,7 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       f.shield = true;
       f.skillNullified = 0;
       f.mindControlled = false;
+      f.deathCause = null;
     }
     const pctLabel = Math.round(50 * supportHealMult);
     const revNote =
@@ -2654,13 +2719,15 @@ function applyBossTurn(battle, targets) {
   if (battle.bossFatalCd > 0) battle.bossFatalCd -= 1;
 
   const dotCap =
-    battle.spec?.isDeathEater || battle.spec?.isHallows
+    battle.spec?.isHallows
       ? 4500
-      : battle.spec?.floor >= 30
-        ? 1500
-        : battle.spec?.isApexBoss
-          ? 1200
-          : Infinity;
+      : battle.spec?.isDeathEater
+        ? 1800
+        : battle.spec?.floor >= 30
+          ? 1500
+          : battle.spec?.isApexBoss
+            ? 1200
+            : Infinity;
 
   if (battle.bossBurn > 0) {
     const burnDmg = Math.min(dotCap, Math.max(12, Math.round(battle.bossMaxHp * 0.045)));
@@ -2746,6 +2813,7 @@ function applyBossTurn(battle, targets) {
     }
     tDmg = Math.min(Math.round(victim.maxHp * 0.65), Math.max(20, tDmg));
     victim.hp = Math.max(0, victim.hp - tDmg);
+    recordDeathIfKo(victim, `🧠⚔️ โดนเพื่อนฝั่งบอส (${ctrl.name}) ฟาดตาย`);
     const noteStr = tNotes.length > 0 ? ` *(${tNotes.join(", ")})*` : "";
     const koStr = victim.hp <= 0 ? " 💀 *(หมดสติ!)*" : "";
     logs.push(
@@ -2773,6 +2841,7 @@ function applyBossTurn(battle, targets) {
       }
       sDmg = Math.min(Math.round(soloT.maxHp * 0.35), Math.max(20, sDmg));
       soloT.hp = Math.max(0, soloT.hp - sDmg);
+      recordDeathIfKo(soloT, `🧠🌑 โดนเงาจิตใจฝั่งบอสสังหาร`);
       logs.push(
         `🧠🌑 **เงาจิตใจฝั่งบอส** โจมตีใส่ **${soloT.name}** **-${fmt(sDmg)} HP**!${soloT.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
       );
@@ -2818,9 +2887,8 @@ function applyBossTurn(battle, targets) {
   const isNightmare = Boolean(battle.spec.isNightmare);
   const isAbyssBoss = Boolean(battle.spec.isAbyssBoss);
   const isApexBoss = Boolean(battle.spec.isApexBoss);
-  const isNewDungeon = Boolean(
-    battle.spec?.isHallows || battle.spec?.isDeathEater
-  );
+  // ⚯ เฉพาะดันเจี้ยนเครื่องรางยมทูตเท่านั้นที่มีชุดท่าเสริมความโหด + ขัดเทิร์นผู้เล่น! (ป้อมผู้เสพฯ 50 ชั้น & ฮอกวอตส์เหมือนเดิม!)
+  const isNewDungeon = Boolean(battle.spec?.isHallows);
 
   // โหมดนรก (ชั้น 20+): บอส/มอนสเตอร์เลือดต่ำกว่า 50% เข้าโหมดคลั่งถาวร (+20% ATK)!
   if (
@@ -2842,7 +2910,12 @@ function applyBossTurn(battle, targets) {
     battle.bossWeaken -= 1;
   }
 
-  const applyHitToTarget = (target, rawDmg, { pierceShield = false } = {}) => {
+  let activeBossSkillCause = `👹 โดน ${battle.spec.enemyName} โจมตี`;
+  const applyHitToTarget = (
+    target,
+    rawDmg,
+    { pierceShield = false, cause = "" } = {}
+  ) => {
     let dmg = Math.round(rawDmg * enrageMult);
     const notes = [];
     if (weakenActive) {
@@ -2866,6 +2939,7 @@ function applyBossTurn(battle, targets) {
       notes.push(`ชุดเกราะ -${Math.round(target.armorReduce * 100)}%`);
     }
     target.hp = Math.max(0, target.hp - dmg);
+    recordDeathIfKo(target, cause || activeBossSkillCause);
     return {
       dmg,
       modNote: notes.length > 0 ? ` *(${notes.join(", ")})*` : "",
@@ -2901,6 +2975,9 @@ function applyBossTurn(battle, targets) {
 
     // 1) ⚡💫 คลื่นสยบจังหวะ / ระฆังหยุดสติ (ตีหมู่ AoE + สูบ MP + ขัดเทิร์นผู้เล่น 1–3 คน!)
     if (picked === "new_turn_disrupt") {
+      activeBossSkillCause = isHL
+        ? "⚡💫 โดนระฆังหยุดสติยมทูต"
+        : "⚡💫 โดนคำสาปตรึงร่างหมู่";
       const hits = [];
       const mult = alive.length > 1 ? 0.85 : 1.15;
       for (const t of alive) {
@@ -2925,6 +3002,7 @@ function applyBossTurn(battle, targets) {
 
     // 2) 🌩️ พายุอสุนีสุ่มฟาด (ยิงสายฟ้าสุ่ม 4–5 นัดซ้อน โดนซ้ำคนเดิมได้ + ขัดเทิร์น 1 คน!)
     if (picked === "new_chain_barrage") {
+      activeBossSkillCause = "🌩️⚡ โดนพายุอสุนีสุ่มฟาด";
       const boltCount = battle.spec.isBoss ? 5 : 4;
       const hitMap = new Map();
       const victimSet = new Set();
@@ -2958,6 +3036,7 @@ function applyBossTurn(battle, targets) {
 
     // 3) 🎯⏳ พันธนาการข่มจอมเวท (ล็อกเป้าผู้เล่นที่ดาเมจ/เลเวลแรงสุด + ดันคูลดาวน์ +1 + ขัดเทิร์น!)
     if (picked === "new_mvp_suppress") {
+      activeBossSkillCause = "🎯⏳ โดนพันธนาการข่มจอมเวท";
       const sortedByPower = [...alive].sort(
         (a, b) =>
           (b.bonusDmg || 0) * (b.dragonBloodMult || 1) +
@@ -2989,6 +3068,7 @@ function applyBossTurn(battle, targets) {
 
     // 4) 🩸🎯 คมเคียวปลิดชีพคนเลือดน้อย (เจาะเกราะ 100% ใส่คนที่เลือดน้อยสุด — ถ้าฆ่าได้บอสฮีลตัวเอง!)
     if (picked === "new_reaper_execute") {
+      activeBossSkillCause = "🩸🎯 โดนคมเคียวปลิดชีพ (เจาะเกราะ 100%)";
       const sortedByLowHp = [...alive].sort((a, b) => a.hp - b.hp);
       const count = alive.length >= 5 ? 2 : 1;
       const preyList = sortedByLowHp.slice(0, count);
@@ -3015,6 +3095,7 @@ function applyBossTurn(battle, targets) {
 
     // 5) 🌑 หลุมดำสูบพลัง & ล้างเกราะ (AoE ล้างเกราะ + ลบบัฟเสริมพลัง + สูบ -35 MP + บอสกางเกราะเวท!)
     if (picked === "new_void_collapse") {
+      activeBossSkillCause = "🌑🌀 โดนหลุมดำสูบอาคม";
       battle.bossShield = 1;
       const hits = [];
       const mult = alive.length > 1 ? 0.85 : 1.15;
@@ -3033,6 +3114,7 @@ function applyBossTurn(battle, targets) {
 
     // 6) 🔥❄️ เพลิงน้ำแข็งคู่พิฆาต (แบ่งครึ่งตี้: ครึ่งแรกโดนไฟเจาะเกราะ / ครึ่งหลังโดนน้ำแข็งสูบ MP + ขัดเทิร์น!)
     if (picked === "new_twin_curse") {
+      activeBossSkillCause = "🔥❄️ โดนเพลิงน้ำแข็งคู่พิฆาต";
       if (alive.length === 1) {
         const t = alive[0];
         const r1 = applyHitToTarget(t, Math.round(baseRoll * 0.7), { pierceShield: true });
@@ -3126,6 +3208,10 @@ function applyBossTurn(battle, targets) {
         victim.shield = false;
         victim.empowered = false;
         victim.turnSkipped = 0;
+        recordDeathIfKo(
+          victim,
+          `☠️💀 โดนสกิล "โจมตีจุดตาย" ของ ${battle.spec.enemyName} ฆ่าทันที`
+        );
         battle.bossFatalCd = 2; // เว้นอย่างน้อย 1 เทิร์นก่อนใช้ซ้ำได้
         logs.push(
           `☠️💀 **${battle.spec.enemyName}** ปลดปล่อยท่าปลิดชีพ **โจมตีจุดตาย (Death's Fatal Strike)!!** ทะลุเกราะสังหาร **${victim.name}** **ตายทันทีในพริบตา!! 💀** *(0/${victim.maxHp} HP — ชุบได้ด้วยขนนกฟีนิกซ์ / คืนชีพหมู่ / มหาวิหารเมอร์ลิน!)*`
@@ -3139,6 +3225,7 @@ function applyBossTurn(battle, targets) {
 
       // 0A) 🌀 ม่านลบล้างอาคมสูงสุด (บอสชั้น 29+): ลบล้างบัฟ + ผนึกสกิลผู้เล่นทั้งหมด + รีเซ็ตคูลดาวน์ + ล้างดีบัฟบนบอส + ตีหมู่ AoE!
       if (picked === "apex_nullify_all") {
+        activeBossSkillCause = "🌀🚫 โดนม่านลบล้างอาคมสูงสุด";
         // ล้างดีบัฟทุกอย่างที่ผู้เล่นใส่ไว้บนตัวบอส!
         battle.bossBurn = 0;
         battle.bossBleed = 0;
@@ -3173,6 +3260,7 @@ function applyBossTurn(battle, targets) {
 
       // 0B) 🪞 กระจกสะท้อนสกิลต้องห้าม (บอสชั้น 29+): กางกระจกสะท้อนสกิล 100% กลับใส่ผู้เล่น + ตีหมู่ AoE!
       if (picked === "apex_skill_reflect") {
+        activeBossSkillCause = "🪞☠️ โดนคลื่นกระจกสะท้อนสกิลต้องห้าม";
         battle.bossSkillReflect = 1;
         const hits = [];
         const mult = alive.length > 1 ? 0.85 : 1.15;
@@ -3188,6 +3276,7 @@ function applyBossTurn(battle, targets) {
 
       // 1) 🩸 ดูดเลือดอเวจี (ตีหมู่ AoE แรงมาก + ดูดเลือดฟื้น 65% ของดาเมจรวม!)
       if (picked === "abyss_lifesteal") {
+        activeBossSkillCause = "🩸 โดนสูบโลหิตอเวจี (ตีหมู่)";
         let totalDealt = 0;
         const hits = [];
         const mult = alive.length > 1 ? 0.95 : 1.35;
@@ -3206,6 +3295,7 @@ function applyBossTurn(battle, targets) {
 
       // 2) 🛡️ กางเกราะเวทมนตร์ (ลดดาเมจที่บอสได้รับ -50% ตลอดรอบหน้า + คลื่นกระแทกตีหมู่ AoE!)
       if (picked === "abyss_magic_shield") {
+        activeBossSkillCause = "🛡️ โดนคลื่นเกราะเวทมนตร์ทมิฬ";
         battle.bossShield = 1;
         const hits = [];
         const mult = alive.length > 1 ? 0.85 : 1.15;
@@ -3221,6 +3311,7 @@ function applyBossTurn(battle, targets) {
 
       // 3) 🪞 กางเกราะสะท้อนการโจมตี (สะท้อน 30% ดาเมจกลับใส่คนตีตลอดรอบหน้า + คลื่นพลังตีหมู่แรง!)
       if (picked === "abyss_reflect_shield") {
+        activeBossSkillCause = "🪞 โดนคลื่นเกราะกระจกสะท้อนเวท";
         battle.bossReflect = 1;
         const hits = [];
         const mult = alive.length > 1 ? 0.75 : 1.05;
@@ -3253,6 +3344,10 @@ function applyBossTurn(battle, targets) {
             shieldNote = " *(ติดเกราะ -50%)*";
           }
           victim.hp = Math.max(0, victim.hp - ffDmg);
+          recordDeathIfKo(
+            victim,
+            `🧠⚡ โดนคำสาปบังคับจิตใจ Imperio ให้ ${controlled.name} ฟาดตาย`
+          );
           const ko = victim.hp <= 0 ? " 💀 *(หมดสติ!)*" : "";
           logs.push(
             `🧠⚡ **${battle.spec.enemyName}** ร่าย **คำสาปบังคับจิตใจ (Imperio)!!** ควบคุม **${controlled.name}** ให้หันไม้กายสิทธิ์ซัดเพื่อนร่วมตี้ **${victim.name}** ไป **-${ffDmg} HP**${shieldNote}${ko}!!`
@@ -3267,6 +3362,7 @@ function applyBossTurn(battle, targets) {
             )
           );
           t.hp = Math.max(0, t.hp - selfDmg);
+          recordDeathIfKo(t, "🧠⚡ โดนคำสาปบังคับจิตใจ Imperio บังคับยิงตัวเองตาย");
           t.mp = Math.max(0, t.mp - 15);
           const ko = t.hp <= 0 ? " 💀 *(หมดสติ!)*" : "";
           logs.push(
@@ -3278,6 +3374,7 @@ function applyBossTurn(battle, targets) {
 
       // 5) ⚔️ เวทตีเจาะเกราะ 100% (ตีหมู่ AoE ทะลุเกราะเวททุกคนเต็มๆ + แรงสุดขีด!)
       if (picked === "abyss_true_pierce") {
+        activeBossSkillCause = "⚔️💥 โดนเวททะลวงเกราะมรณะ (เจาะเกราะ 100%)";
         const hits = [];
         const mult = alive.length > 1 ? 1.15 : 1.55;
         for (const t of alive) {
@@ -3296,6 +3393,7 @@ function applyBossTurn(battle, targets) {
       if (picked === "abyss_legendary_spell") {
         const legRoll = randInt(1, 4);
         if (legRoll === 1) {
+          activeBossSkillCause = "🌠🔥 โดนคาถาตำนาน อุกกาบาตเวท";
           // 🌠 อุกกาบาตเวท (AoE กวาดทั้งตี้แรงมาก!)
           const hits = [];
           for (const t of alive) {
@@ -3309,6 +3407,7 @@ function applyBossTurn(battle, targets) {
             `🌠🔥 **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **อุกกาบาตเวท (Meteor Hex — ตีหมู่ AoE)!!** ถล่มทั้งสนาม → ${hits.join(" | ")}`
           );
         } else if (legRoll === 2) {
+          activeBossSkillCause = "☄️🔥 โดนคาถาตำนาน เพลิงปีศาจ Fiendfyre";
           // ☄️ เพลิงปีศาจ Fiendfyre (AoE เจาะเกราะบางส่วน + เผา MP!)
           const hits = [];
           for (const t of alive) {
@@ -3324,6 +3423,7 @@ function applyBossTurn(battle, targets) {
             `☄️🔥 **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **เพลิงปีศาจ (Fiendfyre — ตีหมู่เจาะเกราะ)!!** สูบ -20 MP ทุกคน → ${hits.join(" | ")}`
           );
         } else if (legRoll === 3) {
+          activeBossSkillCause = "💀⚡ โดนคาถาตำนาน กรีดแทงขั้นสุด";
           // 💀 กรีดแทงขั้นสุด (Crucio Mastery — ตีหมู่ AoE เจาะเกราะ 100% + สูบ MP + ลบบัฟ!)
           const hits = [];
           for (const t of alive) {
@@ -3340,6 +3440,7 @@ function applyBossTurn(battle, targets) {
             `💀⚡ **${battle.spec.enemyName}** ปลดปล่อยคาถาตำนาน **กรีดแทงขั้นสุด (Crucio Mastery — ตีหมู่เจาะเกราะ 100%)!!** สูบ -25 MP ทุกคน → ${hits.join(" | ")}`
           );
         } else {
+          activeBossSkillCause = "☠️⚡ โดนคาถาตำนาน คำสาปพิฆาตต้องห้าม";
           // ☠️ คำสาปพิฆาตต้องห้าม (Avada Mastery — ตีหมู่ AoE เจาะเกราะ 100% แรงสุดขีด!)
           const hits = [];
           for (const t of alive) {
@@ -3359,6 +3460,7 @@ function applyBossTurn(battle, targets) {
 
       // 7) 🌪️ มหาพายุอเวจี (ตีหมู่ AoE กวาดทั้งตี้แรงมาก + สูบ -20 MP!)
       if (picked === "abyss_aoe_cataclysm") {
+        activeBossSkillCause = "🌪️💀 โดนมหาพายุอเวจี";
         const hits = [];
         for (const t of alive) {
           const res = applyHitToTarget(
@@ -3379,11 +3481,13 @@ function applyBossTurn(battle, targets) {
       if (picked === "abyss_heal") {
         battle.bossHealCount = (battle.bossHealCount || 0) + 1;
         const rawHeal = Math.min(
-          battle.spec?.isDeathEater || battle.spec?.isHallows
+          battle.spec?.isHallows
             ? 25000
-            : battle.spec?.floor >= 30
-              ? 7000
-              : Infinity,
+            : battle.spec?.isDeathEater
+              ? 10000
+              : battle.spec?.floor >= 30
+                ? 7000
+                : Infinity,
           Math.max(120, Math.round(battle.bossMaxHp * 0.14))
         );
         const { actual: actualHeal, antiNote } = applyBossHealWithAntiHeal(rawHeal);
@@ -3467,6 +3571,7 @@ function applyBossTurn(battle, targets) {
 
     // 1) พายุศาสตร์มืด (AoE กวาดทั้งตี้ + สูบ MP ทุกคน)
     if (picked === "aoe_storm") {
+      activeBossSkillCause = "🌊 โดนพายุศาสตร์มืด";
       if (alive.length > 1) {
         const hitSummaries = [];
         for (const t of alive) {
@@ -3490,6 +3595,7 @@ function applyBossTurn(battle, targets) {
 
     // 2) คลื่นเพลิงนรก (AoE เจาะเกราะบางส่วน กวาดเผาทั้งสนาม!)
     if (picked === "aoe_hellfire") {
+      activeBossSkillCause = "🔥 โดนคลื่นเพลิงนรก";
       if (alive.length > 1) {
         const hitSummaries = [];
         for (const t of alive) {
@@ -3515,6 +3621,7 @@ function applyBossTurn(battle, targets) {
 
     // 3) คำสาปสูบวิญญาณหมู่ (AoE ดูดเลือดจากทุกคนในตี้มาฟื้นให้บอส!)
     if (picked === "aoe_soul_harvest") {
+      activeBossSkillCause = "🩸 โดนคำสาปสูบวิญญาณหมู่";
       if (alive.length > 1) {
         let totalDealt = 0;
         const hitSummaries = [];
@@ -3542,6 +3649,7 @@ function applyBossTurn(battle, targets) {
 
     // 4) คลื่นเยือกแข็งสลายเวท (AoE กวาดทั้งตี้ + สูบ -20 MP + ลบบัฟเสริมพลังทุกคน!)
     if (picked === "aoe_frostwave") {
+      activeBossSkillCause = "❄️ โดนคลื่นเยือกแข็งสลายเวท";
       if (alive.length > 1) {
         const hitSummaries = [];
         for (const t of alive) {
@@ -3566,6 +3674,7 @@ function applyBossTurn(battle, targets) {
     }
 
     // 5) ท่าไม้ตายประจำโซน (เป้าหมายเดี่ยวสุดโหด ×1.45 เจาะเกราะบางส่วน!)
+    activeBossSkillCause = `💢 โดนท่าไม้ตาย "${battle.spec.bossSkill}"`;
     const target = alive[randInt(0, alive.length - 1)];
     const res = applyHitToTarget(target, Math.round(baseRoll * 1.45), {
       pierceShield: true,
@@ -3597,6 +3706,9 @@ function applyBossTurn(battle, targets) {
 
   // ชั้น 25–29 (มอนสเตอร์เขตอเวจี): ตีหมู่ AoE แรงทุกเทิร์น!
   if (battle.spec.isAbyssZone && alive.length > 1) {
+    activeBossSkillCause = isSpecial
+      ? `💢 โดน "${battle.spec.bossSkill}" (ตีหมู่)`
+      : `👹⚡ โดน ${battle.spec.enemyName} กวาดตีหมู่`;
     const mult = isSpecial ? 1.15 : 0.9;
     const hits = [];
     for (const t of alive) {
@@ -3612,6 +3724,9 @@ function applyBossTurn(battle, targets) {
     return logs;
   }
 
+  activeBossSkillCause = isSpecial
+    ? `💢 โดนท่าไม้ตาย "${battle.spec.bossSkill}"`
+    : `👹 โดน ${battle.spec.enemyName} โจมตี`;
   const target = alive[randInt(0, alive.length - 1)];
   const rawDmg = isSpecial ? Math.round(baseRoll * 1.35) : baseRoll;
   const res = applyHitToTarget(target, rawDmg);
@@ -3962,7 +4077,8 @@ function buildPartyMemberFields(party) {
     const dead = f.hp <= 0;
     const isTurn = idx === party.turnIndex && !dead;
     if (dead) {
-      return `**${num}.** 💀 ~~<@${f.id}>~~ *(Lv.${f.level})*`;
+      const causeTag = f.deathCause ? ` • ${f.deathCause}` : "";
+      return `**${num}.** 💀 ~~<@${f.id}>~~ *(Lv.${f.level}${causeTag})*`;
     }
     const hpBar = makeCompactBar(f.hp, f.maxHp, 5);
     const mpBar = makeCompactBar(f.mp, f.maxMp, 5);
@@ -4206,6 +4322,14 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
     }
   } else {
     const memberIds = party.fighters.map((f) => f.id);
+    const deathLines = party.fighters.map((f) => {
+      const cause =
+        f.deathCause ||
+        (f.mindControlled
+          ? "🧠 ถูกบอสครอบงำอยู่ฝั่งบอสจนทีมพ่ายแพ้"
+          : `👹 โดน ${spec.enemyName} โจมตีจนหมดสติ`);
+      return `• <@${f.id}> — ${cause}`;
+    });
     const failLines = memberIds.map((uid) => {
       const c = grantConsolationXp(uid, spec);
       return `• <@${uid}> ได้ EXP ปลอบใจ **+${c.consolationXp} XP**`;
@@ -4225,10 +4349,11 @@ async function finishPartyDungeon(party, won, interaction = null, lastLogs = [])
         : "บาดเจ็บเบา";
 
     const embed = new EmbedBuilder()
-      .setTitle(`💀 ตี้พ่ายแพ้ที่ดันเจี้ยนชั้น ${spec.floor}!`)
+      .setTitle(`💀 ตี้พ่ายแพ้ที่ ${spec.dungeonName || "ดันเจี้ยน"} ชั้น ${spec.floor}!`)
       .setDescription(
         clampEmbedDesc(
-          `${logHeader}${tierEmoji} ทุกคนในตี้ (${party.fighters.length} คน) **${tierLabel}** ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${spec.hospitalMinutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(spec.hospitalCost)} G**)*\n\n` +
+          `${logHeader}☠️ **สาเหตุการตายของสมาชิก:**\n${deathLines.join("\n")}\n\n` +
+            `${tierEmoji} ทุกคนในตี้ (${party.fighters.length} คน) **${tierLabel}** ถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์** พักฟื้น **${spec.hospitalMinutes} นาที** *(ค่ารักษาด่วนคนละ **${fmt(spec.hospitalCost)} G**)*\n\n` +
             `${failLines.join("\n")}`
         )
       )
@@ -4379,6 +4504,10 @@ async function advancePartyTurn(
           followDmg = Math.max(1, Math.round(followDmg * (1 - lone.armorReduce)));
         }
         lone.hp = Math.max(0, lone.hp - followDmg);
+        recordDeathIfKo(
+          lone,
+          `⚡ โดน ${party.spec.enemyName} ฟาดซ้ำตอนติดขัดเทิร์น`
+        );
         logs.push(
           `⚡ **${party.spec.enemyName}** ฉวยจังหวะที่ **${lone.name}** โดนขัดเทิร์นฟาดซ้ำ **-${fmt(followDmg)} HP**!${lone.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
         );
@@ -4698,7 +4827,7 @@ async function handleDungeonInteraction(interaction) {
 
   if (action === "solo") {
     const sub = parts[2];
-    if (sub === "highest") {
+    if (sub === "highest" || sub === "highest_ok") {
       const dKey = normalizeDungeonKey(parts[3]);
       const rpgStats = loadRpgStats();
       const rUser = getRpgUser(rpgStats, userId);
@@ -4719,6 +4848,16 @@ async function handleDungeonInteraction(interaction) {
         }
         return true;
       }
+      // ⚠️ แจ้ง Alert แนะนำให้เล่นเป็นทีมก่อนเข้า ⚯ ดันเจี้ยนเครื่องรางยมทูตแบบเดี่ยว!
+      if (dKey === "hallows" && sub === "highest") {
+        const alertPayload = buildHallowsTeamAlertPayload("highest", rUser);
+        if (isFromEphemeral) {
+          await interaction.update(alertPayload);
+        } else {
+          await interaction.reply({ ...alertPayload, flags: MessageFlags.Ephemeral });
+        }
+        return true;
+      }
       const targetFloor =
         dKey === "hallows"
           ? rUser.hlMaxFloor || 1
@@ -4731,7 +4870,7 @@ async function handleDungeonInteraction(interaction) {
       });
       return true;
     }
-    if (sub === "pick") {
+    if (sub === "pick" || sub === "pick_ok") {
       const dKey = normalizeDungeonKey(parts[3]);
       const rUser = getRpgUser(loadRpgStats(), userId);
       if ((dKey === "deatheater" || dKey === "hallows") && !hasUnlockedDeathEaterDungeon(rUser)) {
@@ -4748,6 +4887,16 @@ async function handleDungeonInteraction(interaction) {
           await interaction.update(lockMsg);
         } else {
           await interaction.reply({ ...lockMsg, flags: MessageFlags.Ephemeral });
+        }
+        return true;
+      }
+      // ⚠️ แจ้ง Alert แนะนำให้เล่นเป็นทีมก่อนเข้า ⚯ ดันเจี้ยนเครื่องรางยมทูตแบบเดี่ยว!
+      if (dKey === "hallows" && sub === "pick") {
+        const alertPayload = buildHallowsTeamAlertPayload("pick", rUser);
+        if (isFromEphemeral) {
+          await interaction.update(alertPayload);
+        } else {
+          await interaction.reply({ ...alertPayload, flags: MessageFlags.Ephemeral });
         }
         return true;
       }
@@ -4880,6 +5029,10 @@ async function handleDungeonInteraction(interaction) {
           );
         }
         run.fighter.hp = Math.max(0, run.fighter.hp - followDmg);
+        recordDeathIfKo(
+          run.fighter,
+          `⚡ โดน ${run.spec.enemyName} ฟาดซ้ำตอนติดขัดเทิร์น`
+        );
         logs.push(
           `💫 **${run.fighter.name}** ถูกบอส **ขัดเทิร์น!!** เสียจังหวะขยับตัวไม่ได้ 1 รอบ — **${run.spec.enemyName}** ฉวยโอกาสฟาดซ้ำทันที **-${fmt(followDmg)} HP**!${run.fighter.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
         );
@@ -4964,6 +5117,7 @@ async function handleDungeonInteraction(interaction) {
         saveEconomy(ecoRev);
         run.fighter.hp = Math.max(1, Math.round(run.fighter.maxHp * 0.5));
         run.fighter.mp = Math.min(run.fighter.maxMp, run.fighter.mp + 50);
+        run.fighter.deathCause = null;
         logs.push(
           `🪶✨ **ขนนกฟีนิกซ์ชุบชีวิตทำงานอัตโนมัติ!!** เปลวเพลิงสีทองคืนชีพให้ **${run.fighter.name}** กลับมาสู้ต่อด้วย **${run.fighter.hp}/${run.fighter.maxHp} HP**!`
         );
@@ -5016,13 +5170,18 @@ async function handleDungeonInteraction(interaction) {
           ? " *(หรือใช้ 🧪 น้ำยาฟื้นฟู 2 ขวดฟรี!)*"
           : " *(หรือใช้ 🧪 น้ำยาฟื้นฟู 1 ขวดฟรี!)*";
 
+      const soloDeathCause =
+        run.fighter.deathCause ||
+        `👹 โดน ${run.spec.enemyName} โจมตีจนหมดสติ`;
+
       await interaction.update({
         content: "",
         embeds: [
           new EmbedBuilder()
-            .setTitle(`💀 พ่ายแพ้ที่ดันเจี้ยนชั้น ${run.spec.floor}!`)
+            .setTitle(`💀 พ่ายแพ้ที่ ${run.spec.dungeonName || "ดันเจี้ยน"} ชั้น ${run.spec.floor}!`)
             .setDescription(
               `${logs.join("\n")}\n\n` +
+                `☠️ **สาเหตุการตาย:** **${soloDeathCause}**\n\n` +
                 `${tierEmoji} คุณ **${tierLabel}** และถูกหามส่ง **🏥 ห้องพยาบาลฮอกวอตส์**!\n` +
                 `⏳ พักฟื้น: **${run.spec.hospitalMinutes} นาที** • 💊 ค่ารักษาด่วน: **${fmt(run.spec.hospitalCost)} G**${potHint}\n` +
                 `⭐ ได้ EXP ปลอบใจ: **+${c.consolationXp} XP**`
@@ -5036,7 +5195,7 @@ async function handleDungeonInteraction(interaction) {
         severity: run.spec.hospitalSeverity,
         minutes: run.spec.hospitalMinutes,
         healCost: run.spec.hospitalCost,
-        reason: `แพ้ ${run.spec.enemyName} ที่ดันเจี้ยนชั้น ${run.spec.floor}`,
+        reason: `แพ้ ${run.spec.enemyName} ที่ชั้น ${run.spec.floor} (${soloDeathCause.replace(/[*_`]/g, "")})`,
         guildId: interaction.guildId || null,
       });
       return true;
@@ -5284,6 +5443,7 @@ async function handleDungeonInteraction(interaction) {
         fleeLogs.push("⚠️ **พิธีปลดคำสาปจิตใจถูกยกเลิก!** เพราะมีคนถอยหนีออกจากสนาม");
       }
       cur.hp = 0;
+      cur.deathCause = "🏃 ถอยหนีออกจากสนามรบ";
       fleeLogs.push(`🏃 <@${userId}> หนีออกจากสนามรบไปแล้ว!`);
       await advancePartyTurn(party, interaction, fleeLogs);
       return true;
@@ -5411,6 +5571,7 @@ module.exports = {
   findNextActingPlayerIndex,
   buildCombatButtons,
   buildPartyMemberFields,
+  buildHallowsTeamAlertPayload,
   isDungeonCommand,
   buildDungeonPanelPayload,
   handleDungeonCommand,
