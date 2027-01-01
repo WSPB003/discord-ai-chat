@@ -2651,6 +2651,7 @@ function applyBossTurn(battle, targets) {
   if (battle.bossShield > 0) battle.bossShield -= 1;
   if (battle.bossReflect > 0) battle.bossReflect -= 1;
   if (battle.bossSkillReflect > 0) battle.bossSkillReflect -= 1;
+  if (battle.bossFatalCd > 0) battle.bossFatalCd -= 1;
 
   const dotCap =
     battle.spec?.isDeathEater || battle.spec?.isHallows
@@ -3090,6 +3091,14 @@ function applyBossTurn(battle, targets) {
       // เฉพาะบอสดันเจี้ยนใหม่: เพิ่มชุดท่าหลากหลาย + ท่าขัดเทิร์นผู้เล่น!
       abyssSkillPool.push(...NEW_DUNGEON_VARIED_SKILLS, "new_turn_disrupt");
     }
+    if (
+      battle.spec?.isHallows &&
+      battle.spec?.isBoss &&
+      (battle.bossFatalCd || 0) <= 0
+    ) {
+      // ☠️ เฉพาะบอสทุก 5 ชั้นของดันเจี้ยนเครื่องรางยมทูต (5,10,15,20,25,30): สกิลโจมตีจุดตาย ฆ่าผู้เล่น 1 คนทันที!
+      abyssSkillPool.push("hallows_fatal_strike", "hallows_fatal_strike");
+    }
     if (isApexBoss) {
       // บอสชั้น 29–30: เพิ่มสกิลสุดโหด "ลบล้างสกิลผู้เล่นทั้งหมด" และ "กระจกสะท้อนสกิล 100%" (น้ำหนักสูง!)
       abyssSkillPool.push(
@@ -3109,6 +3118,20 @@ function applyBossTurn(battle, targets) {
     // บอสชั้น 29+ ออกสกิลพิเศษทุกเทิร์น 100%! (ชั้น 25 ออก 85% / เทิร์นคู่ 100%)
     if (isApexBoss || battle.turn % 2 === 0 || Math.random() < 0.85) {
       const picked = abyssSkillPool[randInt(0, abyssSkillPool.length - 1)];
+
+      // ☠️💀 โจมตีจุดตาย (เฉพาะบอสทุก 5 ชั้นของดันเจี้ยนเครื่องรางยมทูต): ทะลุเกราะปลิดชีพผู้เล่น 1 คนตายทันที!
+      if (picked === "hallows_fatal_strike") {
+        const victim = alive[randInt(0, alive.length - 1)];
+        victim.hp = 0;
+        victim.shield = false;
+        victim.empowered = false;
+        victim.turnSkipped = 0;
+        battle.bossFatalCd = 2; // เว้นอย่างน้อย 1 เทิร์นก่อนใช้ซ้ำได้
+        logs.push(
+          `☠️💀 **${battle.spec.enemyName}** ปลดปล่อยท่าปลิดชีพ **โจมตีจุดตาย (Death's Fatal Strike)!!** ทะลุเกราะสังหาร **${victim.name}** **ตายทันทีในพริบตา!! 💀** *(0/${victim.maxHp} HP — ชุบได้ด้วยขนนกฟีนิกซ์ / คืนชีพหมู่ / มหาวิหารเมอร์ลิน!)*`
+        );
+        return logs;
+      }
 
       if (isNewDungeon && runNewDungeonVariedSkill(picked)) {
         return logs;
