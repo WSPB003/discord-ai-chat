@@ -456,16 +456,19 @@ function getFloorSpec(floor, dungeonKey = "hogwarts") {
 
     const bossHpMult = isBoss
       ? f >= 30
-        ? 2.6
+        ? 3.4
         : f >= 20
-          ? 2.1
-          : 1.75
+          ? 2.8
+          : f >= 15
+            ? 2.35
+            : 1.75
       : 1.0;
     const baseHp = Math.round(
       (28000 + f * 4800 + Math.pow(f, 2.05) * 140) * bossHpMult
     );
-    const minDmg = Math.round((260 + f * 18) * (isBoss ? 1.25 : 1.0));
-    const maxDmg = Math.round((390 + f * 26) * (isBoss ? 1.28 : 1.0));
+    const bossF15AtkMult = isBoss && f >= 15 ? 1.18 : 1.0;
+    const minDmg = Math.round((260 + f * 18) * (isBoss ? 1.25 : 1.0) * bossF15AtkMult);
+    const maxDmg = Math.round((390 + f * 26) * (isBoss ? 1.28 : 1.0) * bossF15AtkMult);
 
     const staminaCost = f <= 15 ? 25 : 30;
     const goldMin =
@@ -1981,6 +1984,16 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
         notes.push("🛡️ เกราะเวทบอส -50%");
       }
     }
+    // 🚨 บอสดันเจี้ยนเครื่องรางยมทูตชั้น 15+ (ลงคนเดียว): ออร่าต้านสู้เดี่ยว ลดดาเมจที่บอสได้รับ -60%!
+    if (
+      battle.spec?.isHallows &&
+      battle.spec?.isBoss &&
+      battle.spec?.floor >= 15 &&
+      (allies || []).length === 1
+    ) {
+      dmg = Math.max(1, Math.round(dmg * 0.4));
+      notes.push("👥 เกราะต้านสู้เดี่ยว -60%");
+    }
     return { dmg, note: notes.length > 0 ? ` *(${notes.join(" • ")})*` : "" };
   };
 
@@ -3264,7 +3277,14 @@ function tryHallowsMindPull(battle, targets, logs) {
       !t.mindWardUsed &&
       (t.mindImmune || 0) <= 0
     ) {
-      const pullChance = battle.turn === 1 ? 0.7 : 0.4;
+      const pullChance =
+        battle.spec?.isBoss && battle.spec?.floor >= 15
+          ? battle.turn === 1
+            ? 1.0
+            : 0.75
+          : battle.turn === 1
+            ? 0.7
+            : 0.4;
       if (Math.random() < pullChance) {
         battle.soloMindShadow = true;
         logs.push(
@@ -3524,9 +3544,17 @@ function applyBossTurn(battle, targets) {
     );
   }
 
+  const isSoloHallowsHighBoss = Boolean(
+    battle.spec?.isHallows &&
+      battle.spec?.isBoss &&
+      battle.spec?.floor >= 15 &&
+      targets.length === 1
+  );
+
   const enrageMult =
     (battle.bossEnraged ? 1.2 : 1.0) *
-    (battle.bossTrueForm ? (isApexBoss ? 1.35 : 1.25) : 1.0);
+    (battle.bossTrueForm ? (isApexBoss ? 1.35 : 1.25) : 1.0) *
+    (isSoloHallowsHighBoss ? 1.65 : 1.0);
   const weakenActive = battle.bossWeaken > 0;
   if (weakenActive) {
     battle.bossWeaken -= 1;
@@ -3557,8 +3585,15 @@ function applyBossTurn(battle, targets) {
       target.shield = false;
     }
     if (target.armorReduce > 0) {
-      dmg = Math.max(1, Math.round(dmg * (1 - target.armorReduce)));
-      notes.push(`ชุดเกราะ -${Math.round(target.armorReduce * 100)}%`);
+      const effReduce = isSoloHallowsHighBoss
+        ? target.armorReduce * 0.5
+        : target.armorReduce;
+      dmg = Math.max(1, Math.round(dmg * (1 - effReduce)));
+      notes.push(`ชุดเกราะ -${Math.round(effReduce * 100)}%`);
+    }
+    if (isSoloHallowsHighBoss) {
+      target.mp = Math.max(0, target.mp - 25);
+      notes.push("🚨 แรงกดดันสู้เดี่ยว ×1.65 & -25 MP");
     }
     target.hp = Math.max(0, target.hp - dmg);
     recordDeathIfKo(target, cause || activeBossSkillCause);
@@ -3802,6 +3837,9 @@ function applyBossTurn(battle, targets) {
     ) {
       // ☠️ เฉพาะบอสทุก 5 ชั้นของดันเจี้ยนเครื่องรางยมทูต (5,10,15,20,25,30): สกิลโจมตีจุดตาย ฆ่าผู้เล่น 1 คนทันที!
       abyssSkillPool.push("hallows_fatal_strike", "hallows_fatal_strike");
+      if (isSoloHallowsHighBoss) {
+        abyssSkillPool.push("hallows_fatal_strike", "hallows_fatal_strike");
+      }
     }
     if (isApexBoss) {
       // บอสชั้น 29–30: เพิ่มสกิลสุดโหด "ลบล้างสกิลผู้เล่นทั้งหมด" และ "กระจกสะท้อนสกิล 100%" (น้ำหนักสูง!)
@@ -4532,6 +4570,10 @@ function buildSoloBattlePayload(run, logText = "") {
   const shadowLine = run.soloMindShadow
     ? `\n🧠🌑 **ฝั่งบอส:** เงาจิตใจของคุณกำลังโจมตีคุณอยู่! *(กด **🕯️ ปลดคำสาปจิตใจ** เพื่อดึงจิตกลับ)*`
     : "";
+  const soloBossWarn =
+    spec.isHallows && spec.isBoss && spec.floor >= 15
+      ? `\n🚨 **ออร่ามหาบอสแดนจิตใจ (ชั้น 15+):** ลงคนเดียวโดน **ลดดาเมจ -60% & บอสตีแรง ×1.65 & สูบ -25 MP/ตา!** *(แนะนำเปิดตี้ลงเป็นทีม!!)*`
+      : "";
 
   const hpColor = getPlayerHpBarEmoji(f.hp, f.maxHp);
   const embed = new EmbedBuilder()
@@ -4539,7 +4581,7 @@ function buildSoloBattlePayload(run, logText = "") {
     .setDescription(
       `${headerLog}` +
         `**${spec.enemyName}**${formatBossDebuffs(run)}\n` +
-        `❤️ **${fmt(run.bossHp)}/${fmt(run.bossMaxHp)}** ${makeHpBar(run.bossHp, run.bossMaxHp, 8, "🟥")}${shadowLine}\n\n` +
+        `❤️ **${fmt(run.bossHp)}/${fmt(run.bossMaxHp)}** ${makeHpBar(run.bossHp, run.bossMaxHp, 8, "🟥")}${shadowLine}${soloBossWarn}\n\n` +
         `🧙 **${f.name}** *(Lv.${f.level} • ${f.wandName})*${formatFighterBuffs(f)}\n` +
         `❤️ **HP:** ${makeHpBar(f.hp, f.maxHp, 8, hpColor)} **${f.hp}/${f.maxHp}**\n` +
         `💧 **MP:** ${makeHpBar(f.mp, f.maxMp, 8, "🟦")} **${f.mp}/${f.maxMp}**`
