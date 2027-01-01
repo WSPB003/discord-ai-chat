@@ -690,6 +690,328 @@ const SKILLS = {
     pvpCost: 0,
     pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
   },
+
+  // ===== 🌿 16 คาถาสายย่อยเฉพาะทาง (4 สายหลัก × 2 สายย่อย × 2 ท่า = 16 ท่าใหม่ • รวม 20 ท่าเฉพาะทาง!) =====
+  // --- 🔥 สายทำลายล้าง • สายย่อย 1A: เพลิงผลาญ (Inferno) ---
+  spec_dest_inferno_wave: {
+    key: "spec_dest_inferno_wave",
+    emoji: "🔥",
+    name: "คลื่นอัคคีนรก (Inferno Wave)",
+    shortLabel: "อัคคีนรก",
+    category: "ทำลายล้าง",
+    tier: "master",
+    specialtyOnly: "destruction",
+    subBranch: "dest_inferno",
+    prereq: null,
+    dungeonOnly: true,
+    price: 120000,
+    mpCost: 65,
+    cooldown: 1,
+    style: ButtonStyle.Danger,
+    desc: "🔥 [ย่อย: เพลิงผลาญ] ×3.2 ดาเมจ + เผา 4 ตา *(ถ้าบอสติดไฟอยู่แล้ว จุดระเบิดแรงเพิ่ม +40%!)* (65 MP • CD 1)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_dest_solar_flare: {
+    key: "spec_dest_solar_flare",
+    emoji: "☀️",
+    name: "แสงสุริยันเผาเกราะ (Solar Flare)",
+    shortLabel: "สุริยันเผาเกราะ",
+    category: "ทำลายล้าง",
+    tier: "master",
+    specialtyOnly: "destruction",
+    subBranch: "dest_inferno",
+    prereq: "spec_dest_inferno_wave",
+    dungeonOnly: true,
+    price: 250000,
+    mpCost: 110,
+    cooldown: 2,
+    style: ButtonStyle.Danger,
+    desc: "☀️ [ย่อย: เพลิงผลาญ] ×5.0 ดาเมจ + **ทำลายเกราะเวทบอส 100%** + เปราะ +20% (3 ตา) + เผา 3 ตา! (110 MP • CD 2)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  // --- 🔥 สายทำลายล้าง • สายย่อย 1B: อัสนีคริติคอล (Storm Crit) ---
+  spec_dest_thunder_spear: {
+    key: "spec_dest_thunder_spear",
+    emoji: "⚡",
+    name: "หอกสายฟ้าทะลวง (Thunder Spear)",
+    shortLabel: "หอกสายฟ้า",
+    category: "ทำลายล้าง",
+    tier: "master",
+    specialtyOnly: "destruction",
+    subBranch: "dest_storm",
+    prereq: null,
+    dungeonOnly: true,
+    price: 120000,
+    mpCost: 70,
+    cooldown: 1,
+    style: ButtonStyle.Danger,
+    desc: "⚡ [ย่อย: อัสนีคริ] ×3.4 ดาเมจ + **เจาะเกราะ 100%** + คริติคอล +45%! (70 MP • CD 1)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_dest_starfall: {
+    key: "spec_dest_starfall",
+    emoji: "🌠",
+    name: "ดาราพิพากษา (Starfall Judgment)",
+    shortLabel: "ดาราพิพากษา",
+    category: "ทำลายล้าง",
+    tier: "master",
+    specialtyOnly: "destruction",
+    subBranch: "dest_storm",
+    prereq: "spec_dest_thunder_spear",
+    dungeonOnly: true,
+    price: 250000,
+    mpCost: 130,
+    cooldown: 3,
+    style: ButtonStyle.Danger,
+    desc: "🌠 [ย่อย: อัสนีคริ] ×5.8 ดาเมจ + **การันตีคริติคอล 100%** + เสริมพลังตาหน้า +35%! (130 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+
+  // --- 🧊 สายคุมเกม • สายย่อย 2A: เหมันต์แช่แข็ง (Frost Lock) ---
+  spec_ctrl_glacial_prison: {
+    key: "spec_ctrl_glacial_prison",
+    emoji: "❄️",
+    name: "คุกน้ำแข็งนิรันดร์ (Glacial Prison)",
+    shortLabel: "คุกน้ำแข็ง",
+    category: "คุมเกม",
+    tier: "master",
+    specialtyOnly: "control",
+    subBranch: "ctrl_frost",
+    prereq: null,
+    dungeonOnly: true,
+    price: 120000,
+    mpCost: 65,
+    cooldown: 2,
+    style: ButtonStyle.Primary,
+    desc: "❄️ [ย่อย: เหมันต์] ×2.6 ดาเมจ + **แช่แข็งบอสโอกาส 95%** + อ่อนแรง 2 ตา! (65 MP • CD 2)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_ctrl_blizzard_seal: {
+    key: "spec_ctrl_blizzard_seal",
+    emoji: "🌨️",
+    name: "พายุหิมะสะกดบอส (Blizzard Seal)",
+    shortLabel: "พายุสะกดบอส",
+    category: "คุมเกม",
+    tier: "master",
+    specialtyOnly: "control",
+    subBranch: "ctrl_frost",
+    prereq: "spec_ctrl_glacial_prison",
+    dungeonOnly: true,
+    price: 250000,
+    mpCost: 100,
+    cooldown: 3,
+    style: ButtonStyle.Primary,
+    desc: "🌨️ [ย่อย: เหมันต์] ×3.8 ดาเมจ + สับสน 3 ตา + อ่อนแรง 3 ตา + เปราะ +20% (3 ตา)! (100 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  // --- 🧊 สายคุมเกม • สายย่อย 2B: มิติกาลลบล้าง (Chrono Nullify) ---
+  spec_ctrl_mirror_break: {
+    key: "spec_ctrl_mirror_break",
+    emoji: "🪞",
+    name: "ค้อนสลายกระจกเวท (Mirror Breaker)",
+    shortLabel: "สลายกระจกเวท",
+    category: "คุมเกม",
+    tier: "master",
+    specialtyOnly: "control",
+    subBranch: "ctrl_chrono",
+    prereq: null,
+    dungeonOnly: true,
+    price: 120000,
+    mpCost: 55,
+    cooldown: 1,
+    style: ButtonStyle.Primary,
+    desc: "🪞 [ย่อย: มิติกาล] **ทะลุ & ทุบกระจกสะท้อนสกิล 100% + เกราะบอสแตกทันที!** + ×2.4 ดาเมจ + ฟื้น +25 MP! (55 MP • CD 1)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_ctrl_chrono_rewind: {
+    key: "spec_ctrl_chrono_rewind",
+    emoji: "🕰️",
+    name: "ย้อนเวลาคืนสติ (Chrono Rewind)",
+    shortLabel: "ย้อนเวลาคืนสติ",
+    category: "คุมเกม",
+    tier: "master",
+    specialtyOnly: "control",
+    subBranch: "ctrl_chrono",
+    prereq: "spec_ctrl_mirror_break",
+    dungeonOnly: true,
+    noMiscast: true,
+    price: 250000,
+    mpCost: 90,
+    cooldown: 3,
+    style: ButtonStyle.Primary,
+    desc: "🕰️ [ย่อย: มิติกาล] **ล้างขัดเทิร์น & ผนึกสกิลทั้งทีม + ลดคูลดาวน์สกิลทุกคน -1 ตา + ปิดผนึกสกิลบอส 1 ตา!** (90 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+
+  // --- 🛡️ สายซัพพอร์ต • สายย่อย 3A: นักบุญฟื้นคืนชีพ (Holy Healer) ---
+  spec_sup_divine_mend: {
+    key: "spec_sup_divine_mend",
+    emoji: "💚",
+    name: "แสงเทพฟื้นชีวิต (Divine Mend)",
+    shortLabel: "แสงเทพฟื้นชีวิต",
+    category: "ซัพพอร์ต",
+    tier: "master",
+    specialtyOnly: "support",
+    subBranch: "sup_holy",
+    prereq: null,
+    dungeonOnly: true,
+    noMiscast: true,
+    price: 120000,
+    mpCost: 55,
+    cooldown: 1,
+    style: ButtonStyle.Success,
+    desc: "💚 [ย่อย: นักบุญ] ฮีลฝั่งผู้เล่นทุกคน **+40% HP** (×1.35 พาสซีฟ!) + ล้างขัดเทิร์น & ผนึกสกิลทุกคน! (55 MP • CD 1)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_sup_phoenix_rebirth: {
+    key: "spec_sup_phoenix_rebirth",
+    emoji: "🪶",
+    name: "อัญเชิญฟีนิกซ์คืนชีพหมู่ (Phoenix Rebirth)",
+    shortLabel: "ฟีนิกซ์คืนชีพ",
+    category: "ซัพพอร์ต",
+    tier: "master",
+    specialtyOnly: "support",
+    subBranch: "sup_holy",
+    prereq: "spec_sup_divine_mend",
+    dungeonOnly: true,
+    noMiscast: true,
+    price: 250000,
+    mpCost: 110,
+    cooldown: 3,
+    style: ButtonStyle.Success,
+    desc: "🪶 [ย่อย: นักบุญ] **ชุบเพื่อนที่หมดสติทั้งหมดในตี้ (ทุกคน!)** กลับมาเลือด 55% HP + กางเกราะให้ทั้งทีม! (110 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  // --- 🛡️ สายซัพพอร์ต • สายย่อย 3B: ปราการบัฟทีม (Aegis Enchanter) ---
+  spec_sup_mana_fountain: {
+    key: "spec_sup_mana_fountain",
+    emoji: "💧",
+    name: "น้ำพุเวทมนตร์หมู่ (Mana Fountain)",
+    shortLabel: "น้ำพุเวทหมู่",
+    category: "ซัพพอร์ต",
+    tier: "master",
+    specialtyOnly: "support",
+    subBranch: "sup_aegis",
+    prereq: null,
+    dungeonOnly: true,
+    noMiscast: true,
+    price: 120000,
+    mpCost: 0,
+    cooldown: 2,
+    style: ButtonStyle.Success,
+    desc: "💧 [ย่อย: ปราการ] **เติมมานา +80 MP ให้ฝั่งผู้เล่นทุกคน** + กางเกราะหมู่ -55%! (0 MP • CD 2)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_sup_mind_aegis: {
+    key: "spec_sup_mind_aegis",
+    emoji: "🕯️",
+    name: "ม่านคุ้มครองจิตใจ (Mind Aegis)",
+    shortLabel: "ม่านคุ้มครองจิต",
+    category: "ซัพพอร์ต",
+    tier: "master",
+    specialtyOnly: "support",
+    subBranch: "sup_aegis",
+    prereq: "spec_sup_mana_fountain",
+    dungeonOnly: true,
+    noMiscast: true,
+    price: 250000,
+    mpCost: 95,
+    cooldown: 3,
+    style: ButtonStyle.Success,
+    desc: "🕯️ [ย่อย: ปราการ] กางเกราะหมู่ + บัฟตีแรง +35% + **กันโดนดึงเข้าฝั่งบอส & กันขัดเทิร์น 2 ตา ให้ทั้งทีม!!** (95 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+
+  // --- 🌑 สายศาสตร์มืด • สายย่อย 4A: แวมไพร์สูบโลหิต (Blood Reaper) ---
+  spec_dark_crimson_pact: {
+    key: "spec_dark_crimson_pact",
+    emoji: "🩸",
+    name: "พันธสัญญาโลหิต (Crimson Pact)",
+    shortLabel: "สัญญาโลหิต",
+    category: "ศาสตร์มืด",
+    tier: "master",
+    specialtyOnly: "dark",
+    subBranch: "dark_blood",
+    prereq: null,
+    dungeonOnly: true,
+    price: 120000,
+    mpCost: 65,
+    cooldown: 1,
+    style: ButtonStyle.Danger,
+    desc: "🩸 [ย่อย: สูบโลหิต] ×3.3 ดาเมจ เจาะเกราะ 100% + เลือดออก 4 ตา + **ดูดเลือด 55%!** (65 MP • CD 1)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_dark_blood_feast: {
+    key: "spec_dark_blood_feast",
+    emoji: "🧛",
+    name: "งานเลี้ยงโลหิตอเวจี (Blood Feast)",
+    shortLabel: "งานเลี้ยงโลหิต",
+    category: "ศาสตร์มืด",
+    tier: "master",
+    specialtyOnly: "dark",
+    subBranch: "dark_blood",
+    prereq: "spec_dark_crimson_pact",
+    dungeonOnly: true,
+    price: 250000,
+    mpCost: 115,
+    cooldown: 3,
+    style: ButtonStyle.Danger,
+    desc: "🧛 [ย่อย: สูบโลหิต] ×4.8 ดาเมจ + **ดูดเลือดฮีลฝั่งผู้เล่นทุกคน +25% HP** + ตัดฮีลบอส -90% (3 ตา)! (115 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  // --- 🌑 สายศาสตร์มืด • สายย่อย 4B: คำสาปพิฆาตต้องห้าม (Forbidden Hex) ---
+  spec_dark_plague_hex: {
+    key: "spec_dark_plague_hex",
+    emoji: "☠️",
+    name: "คำสาปกาฬโรคต้องห้าม (Plague Hex)",
+    shortLabel: "คำสาปกาฬโรค",
+    category: "ศาสตร์มืด",
+    tier: "master",
+    specialtyOnly: "dark",
+    subBranch: "dark_curse",
+    prereq: null,
+    dungeonOnly: true,
+    price: 120000,
+    mpCost: 65,
+    cooldown: 2,
+    style: ButtonStyle.Danger,
+    desc: "☠️ [ย่อย: คำสาปพิฆาต] ×3.0 ดาเมจ + **ยัด 4 ดีบัฟรวด (เผา + เลือดออก + พิษ + เปราะ 3 ตา)!!** (65 MP • CD 2)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
+  spec_dark_oblivion: {
+    key: "spec_dark_oblivion",
+    emoji: "🕳️",
+    name: "ห้วงอเวจีดับสูญ (Abyssal Oblivion)",
+    shortLabel: "ห้วงอเวจีดับสูญ",
+    category: "ศาสตร์มืด",
+    tier: "master",
+    specialtyOnly: "dark",
+    subBranch: "dark_curse",
+    prereq: "spec_dark_plague_hex",
+    dungeonOnly: true,
+    price: 250000,
+    mpCost: 140,
+    cooldown: 3,
+    style: ButtonStyle.Danger,
+    desc: "🕳️ [ย่อย: คำสาปพิฆาต] ×6.0 ดาเมจ เจาะเกราะ 100% + **แรงเพิ่ม +15% ต่อทุกดีบัฟบนบอส (สูงสุด +90%!)** + ตัดฮีล 100%! (140 MP • CD 3)",
+    pvpCost: 0,
+    pvpDesc: "⛔ เฉพาะลงดันเจี้ยนเท่านั้น",
+  },
 };
 
 const SPEC_MIN_LEVEL = 25;
@@ -710,6 +1032,22 @@ const SPECIALTY_PATHS = {
     ultimateKey: "spec_supernova",
     color: 0xe74c3c,
     passiveDesc: "คาถาสายทำลายล้างทุกท่า **ตีแรงขึ้น +25%** และ **คริติคอล +10%** (ในดันเจี้ยน)",
+    subBranches: [
+      {
+        key: "dest_inferno",
+        emoji: "🔥",
+        name: "สายย่อยเพลิงผลาญ (Inferno Burn)",
+        desc: "เน้นไฟไหม้แรง จุดระเบิดซ้ำ และทำลายเกราะเวทบอส 100%",
+        skills: ["spec_dest_inferno_wave", "spec_dest_solar_flare"],
+      },
+      {
+        key: "dest_storm",
+        emoji: "⚡",
+        name: "สายย่อยอัสนีคริติคอล (Storm Crit)",
+        desc: "เน้นเจาะเกราะ 100% คริพุ่งสูง และการันตีคริ 100%",
+        skills: ["spec_dest_thunder_spear", "spec_dest_starfall"],
+      },
+    ],
   },
   control: {
     key: "control",
@@ -720,6 +1058,22 @@ const SPECIALTY_PATHS = {
     ultimateKey: "spec_time_shatter",
     color: 0x3498db,
     passiveDesc: "สกิลคุมเกม **ติดสถานะง่ายขึ้น +25%** และ **ลดคูลดาวน์สายคุมเกม -1 เทิร์น** (ต่ำสุด 1)",
+    subBranches: [
+      {
+        key: "ctrl_frost",
+        emoji: "❄️",
+        name: "สายย่อยเหมันต์แช่แข็ง (Frost Lock)",
+        desc: "เน้นแช่แข็งบอสโอกาส 95% + สับสน/อ่อนแรง/เปราะต่อเนื่อง",
+        skills: ["spec_ctrl_glacial_prison", "spec_ctrl_blizzard_seal"],
+      },
+      {
+        key: "ctrl_chrono",
+        emoji: "🕰️",
+        name: "สายย่อยมิติกาลลบล้าง (Chrono Nullify)",
+        desc: "เน้นทุบกระจกสะท้อนสกิล 100% + ล้างขัดเทิร์น & ลด CD ทั้งทีม",
+        skills: ["spec_ctrl_mirror_break", "spec_ctrl_chrono_rewind"],
+      },
+    ],
   },
   support: {
     key: "support",
@@ -730,6 +1084,22 @@ const SPECIALTY_PATHS = {
     ultimateKey: "spec_merlin_sanctuary",
     color: 0x2ecc71,
     passiveDesc: "สกิลฮีลทุกท่า **แรงขึ้น +35%** และ **เติม +15 MP ให้เพื่อนทั้งตี้** เมื่อใช้สกิลซัพพอร์ต",
+    subBranches: [
+      {
+        key: "sup_holy",
+        emoji: "💚",
+        name: "สายย่อยนักบุญคืนชีพ (Holy Healer)",
+        desc: "เน้นฮีลแรง ล้างดีบัฟ และชุบชีวิตเพื่อนที่ตายหมดทั้งตี้!",
+        skills: ["spec_sup_divine_mend", "spec_sup_phoenix_rebirth"],
+      },
+      {
+        key: "sup_aegis",
+        emoji: "🕯️",
+        name: "สายย่อยปราการคุ้มครองจิต (Aegis Enchanter)",
+        desc: "เน้นแจกมานา +80 ทั้งทีม + กันบอสดึงเข้าฝั่งบอส & กันขัดเทิร์น!",
+        skills: ["spec_sup_mana_fountain", "spec_sup_mind_aegis"],
+      },
+    ],
   },
   dark: {
     key: "dark",
@@ -740,8 +1110,31 @@ const SPECIALTY_PATHS = {
     ultimateKey: "spec_soul_eclipse",
     color: 0x9b59b6,
     passiveDesc: "คาถาศาสตร์มืดทุกท่า **ดูดเลือด +20% อัตโนมัติ** และ **ตัดฮีลบอส -50% ติดตัว**",
+    subBranches: [
+      {
+        key: "dark_blood",
+        emoji: "🩸",
+        name: "สายย่อยแวมไพร์สูบโลหิต (Blood Reaper)",
+        desc: "เน้นดูดเลือดมหาศาล 55% และฮีลเลือดให้ทั้งทีมจากการตีบอส",
+        skills: ["spec_dark_crimson_pact", "spec_dark_blood_feast"],
+      },
+      {
+        key: "dark_curse",
+        emoji: "☠️",
+        name: "สายย่อยคำสาปพิฆาตต้องห้าม (Forbidden Hex)",
+        desc: "เน้นยัด 4 ดีบัฟรวดแล้วระเบิดดาเมจตามจำนวนดีบัฟสูงสุด +90%!",
+        skills: ["spec_dark_plague_hex", "spec_dark_oblivion"],
+      },
+    ],
   },
 };
+
+function getAllSpecialtySkillKeys(pathKey) {
+  const p = SPECIALTY_PATHS[pathKey];
+  if (!p) return [];
+  const subKeys = (p.subBranches || []).flatMap((sb) => sb.skills || []);
+  return [p.ultimateKey, ...subKeys].filter(Boolean);
+}
 
 const SPECIALTY_ORDER = ["destruction", "control", "support", "dark"];
 
@@ -1235,20 +1628,24 @@ function buildSpecialtyMenuView(userId, notice = "") {
     const ult = SKILLS[p.ultimateKey];
     const el = checkSpecialtyEligibility(userId, key);
     const activeTag = setup.specialty === key ? " ✅ **[สายปัจจุบัน]**" : "";
+    const subNames = (p.subBranches || [])
+      .map((sb) => `${sb.emoji} ${sb.name.split(" (")[0]}`)
+      .join(" | ");
     const reqStatus =
       setup.specialty === key
-        ? "✅ ปลดล็อกใช้งานอยู่"
+        ? "✅ ปลดล็อกแล้ว (กดปุ่ม 🌿 เรียนคาถาสายย่อย ด้านล่าง!)"
         : `${el.checks.levelOk ? "✅" : "❌"} Lv.${SPEC_MIN_LEVEL}+ • ${el.checks.floorOk ? "✅" : "❌"} ชั้น ${SPEC_MIN_FLOOR}+ • ${el.checks.catCountOk ? "✅" : "❌"} เรียน ${el.catLearnedCount}/${SPEC_MIN_CAT_SKILLS} ท่า • ${el.checks.masterOk ? "✅" : "❌"} Master ${el.catMasterCount}/${SPEC_MIN_CAT_MASTER} • ${el.checks.goldOk ? "✅" : "❌"} ${fmt(el.cost)} G`;
     return (
       `${p.emoji} **${p.title}** (${p.shortLabel})${activeTag}\n` +
       `• *Passive:* ${p.passiveDesc}\n` +
-      `• *มหาคาถาขั้นกว่า:* ${ult.emoji} **${ult.name}** — ${ult.desc}\n` +
+      `• *มหาคาถาหลัก:* ${ult.emoji} **${ult.name}**\n` +
+      `• *2 สายย่อย (+4 ท่าพิเศษ):* ${subNames}\n` +
       `• *เงื่อนไข:* ${reqStatus}`
     );
   });
 
   const embed = new EmbedBuilder()
-    .setTitle("🌟 ศูนย์ปลุกพลังสายเฉพาะทาง (1 คน เลือกได้ 1 สาย!)")
+    .setTitle("🌟 ศูนย์ปลุกพลังสายเฉพาะทาง & สายย่อย (1 คน เลือกได้ 1 สาย!)")
     .setDescription(
       `${header}💰 เงินสด: **${fmt(ecoUser.galleons)} G** | ⭐ เลเวล: **Lv.${setup.level}**\n` +
         `${statusLine}\n\n` +
@@ -1271,23 +1668,130 @@ function buildSpecialtyMenuView(userId, notice = "") {
 
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
+      .setCustomId("skill:spec_spells")
+      .setLabel("เรียนคาถาสายย่อย (4 ท่า)")
+      .setEmoji("🌿")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(!curSpec),
+    new ButtonBuilder()
       .setCustomId("skill:equip_dungeon")
       .setLabel("จัดสกิลดันเจี้ยน")
       .setEmoji("⚔️")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId("skill:shop")
-      .setLabel("เรียนคาถาเพิ่ม")
+      .setLabel("เรียนคาถาพื้นฐาน")
       .setEmoji("🎓")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("skill:mybook")
-      .setLabel("สมุดคาถาของฉัน")
+      .setLabel("สมุดคาถา")
       .setEmoji("📖")
       .setStyle(ButtonStyle.Secondary)
   );
 
   return { embeds: [embed], components: [row1, row2] };
+}
+
+// ===== 🌿 หน้าเรียนคาถาสายย่อยเฉพาะทาง (2 สายย่อย × 2 ท่า + มหาคาถาหลัก = 5 ท่าเฉพาะสาย!) =====
+function buildSpecialtySpellsView(userId, notice = "") {
+  const setup = getUserSkillSetup(userId);
+  const p = setup.specialtyInfo;
+  if (!p) {
+    return buildSpecialtyMenuView(
+      userId,
+      "🔒 คุณยังไม่ได้ปลุกพลังสายเฉพาะทาง! เลือกสายหลักก่อนเพื่อปลดล็อกคาถาสายย่อยนะครับ"
+    );
+  }
+  const ecoUser = getEconomyUser(loadEconomy(), userId);
+  const ult = SKILLS[p.ultimateKey];
+  const header = notice ? `> ${notice}\n\n` : "";
+
+  const branchBlocks = (p.subBranches || []).map((sb, idx) => {
+    const skillLines = sb.skills.map((sKey) => {
+      const s = SKILLS[sKey];
+      const owned = setup.learned.includes(sKey);
+      const preOk = hasPrereqMet(setup.learned, sKey);
+      const status = owned
+        ? "✅ **เรียนแล้ว**"
+        : !preOk
+          ? `🔒 *ต้องเรียน ${SKILLS[s.prereq]?.shortLabel} ก่อน*`
+          : `💰 **${fmt(s.price)} G**`;
+      return `• ${s.emoji} **${s.name}** (${status})\n  ${s.desc}`;
+    });
+    return (
+      `### ${sb.emoji} สายย่อย ${idx + 1}: ${sb.name}\n` +
+      `*${sb.desc}*\n` +
+      `${skillLines.join("\n")}`
+    );
+  });
+
+  const allSubKeys = (p.subBranches || []).flatMap((sb) => sb.skills || []);
+  const learnableOptions = allSubKeys
+    .filter((k) => !setup.learned.includes(k))
+    .map((k) => {
+      const s = SKILLS[k];
+      const preOk = hasPrereqMet(setup.learned, k);
+      const canAfford = (ecoUser.galleons || 0) >= s.price;
+      const tag = !preOk
+        ? `🔒 ต้องเรียน ${SKILLS[s.prereq]?.shortLabel} ก่อน`
+        : canAfford
+          ? `✅ เรียนได้ทันที! (${fmt(s.price)} G)`
+          : `❌ เงินไม่พอ (${fmt(s.price)} G)`;
+      return {
+        label: `${s.name} — ${fmt(s.price)} G`.slice(0, 100),
+        description: tag.slice(0, 100),
+        value: k,
+        emoji: s.emoji,
+      };
+    });
+
+  const learnedCount = getAllSpecialtySkillKeys(p.key).filter((k) =>
+    setup.learned.includes(k)
+  ).length;
+
+  const embed = new EmbedBuilder()
+    .setTitle(`🌿 คาถาสายย่อยเฉพาะทาง: ${p.emoji} ${p.title}`)
+    .setDescription(
+      `${header}💰 เงินสด: **${fmt(ecoUser.galleons)} G** | 📚 เรียนครบแล้ว: **${learnedCount}/5 ท่าเฉพาะทาง**\n` +
+        `✨ **มหาคาถาหลัก (ฟรี):** ${ult.emoji} **${ult.name}** *(✅ ปลดล็อกแล้ว)*\n\n` +
+        `${branchBlocks.join("\n\n")}\n\n` +
+        `💡 *สามารถเรียนผสมได้ทั้ง 2 สายย่อยภายในสายหลักของคุณ แล้วไปเลือกใส่ 4 ช่องใน **⚔️ จัดสกิลดันเจี้ยน** ได้เลย!*`
+    )
+    .setColor(p.color);
+
+  const components = [];
+  if (learnableOptions.length > 0) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId("skill:spec_learn")
+          .setPlaceholder("🌿 เลือกคาถาสายย่อยที่ต้องการเรียน...")
+          .addOptions(learnableOptions)
+      )
+    );
+  }
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("skill:equip_dungeon")
+        .setLabel("จัดสกิลดันเจี้ยน (4 ช่อง)")
+        .setEmoji("⚔️")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId("skill:spec_menu")
+        .setLabel("กลับหน้าสายเฉพาะทาง")
+        .setEmoji("⬅️")
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId("skill:mybook")
+        .setLabel("สมุดคาถา")
+        .setEmoji("📖")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return { embeds: [embed], components };
 }
 
 function buildSpecialtyConfirmView(userId, pathKey) {
@@ -1314,7 +1818,7 @@ function buildSpecialtyConfirmView(userId, pathKey) {
     ? `\n⚠️ **คำเตือนการเปลี่ยนสายเฉพาะทาง (โหดมาก!):**\n` +
       `• 💸 เสียเงินค่าพิธีเปลี่ยนสาย: **-${fmt(SPEC_SWITCH_COST)} G**\n` +
       `• 📉 ลดเลเวลนักผจญภัย: **-${SPEC_SWITCH_LEVEL_PENALTY} Lv.** *(Lv.${el.level} → Lv.${Math.max(1, el.level - SPEC_SWITCH_LEVEL_PENALTY)})*\n` +
-      `• 🔥 **ลบมหาคาถาขั้นกว่าของสายเก่า (${SKILLS[el.curSpecInfo.ultimateKey]?.name}) ทิ้งถาวร!**\n`
+      `• 🔥 **ลบมหาคาถาหลัก & คาถาสายย่อยทั้งหมดของสายเก่า (${el.curSpecInfo.title}) ทิ้งถาวร!**\n`
     : "";
 
   const embed = new EmbedBuilder()
@@ -1913,6 +2417,65 @@ async function handleSkillInteraction(interaction) {
       return true;
     }
 
+    // 🌿 เรียนคาถาสายย่อยเฉพาะทาง (เฉพาะผู้ที่ปลุกพลังสายหลักนั้นแล้ว!)
+    if (interaction.customId === "skill:spec_learn") {
+      const skillKey = interaction.values[0];
+      const s = SKILLS[skillKey];
+      const stats = loadRpgStats();
+      const u = getRpgUser(stats, userId);
+      if (!s || !s.specialtyOnly || u.specialty !== s.specialtyOnly) {
+        await interaction.update(
+          buildSpecialtySpellsView(
+            userId,
+            "❌ คาถานี้ไม่ได้อยู่ในสายเฉพาะทางปัจจุบันของคุณครับ!"
+          )
+        );
+        return true;
+      }
+      if (u.learnedSkills.includes(skillKey)) {
+        await interaction.update(
+          buildSpecialtySpellsView(userId, `✅ คุณเรียน **${s.name}** ไปแล้ว!`)
+        );
+        return true;
+      }
+      if (!hasPrereqMet(u.learnedSkills, skillKey)) {
+        const pre = SKILLS[s.prereq];
+        await interaction.update(
+          buildSpecialtySpellsView(
+            userId,
+            `🔒 ต้องเรียน ${pre?.emoji || ""} **${pre?.name || s.prereq}** ในสายย่อยนี้ก่อนนะครับ!`
+          )
+        );
+        return true;
+      }
+
+      const eco = loadEconomy();
+      const ecoUser = getEconomyUser(eco, userId);
+      if ((ecoUser.galleons || 0) < s.price) {
+        await interaction.update(
+          buildSpecialtySpellsView(
+            userId,
+            `❌ เงินไม่พอเรียน ${s.emoji} **${s.name}** *(ต้องใช้ **${fmt(s.price)} G** • มี **${fmt(ecoUser.galleons)} G**)*`
+          )
+        );
+        return true;
+      }
+
+      ecoUser.galleons -= s.price;
+      u.learnedSkills.push(skillKey);
+      saveEconomy(eco);
+      saveRpgStats(stats);
+      flushAllCaches();
+
+      await interaction.update(
+        buildSpecialtySpellsView(
+          userId,
+          `🎉🌿 เรียนคาถาสายย่อย ${s.emoji} **${s.name}** สำเร็จ!! *(จ่าย -${fmt(s.price)} G — กด **⚔️ จัดสกิลดันเจี้ยน** เพื่อติดตั้งได้เลย!)*`
+        )
+      );
+      return true;
+    }
+
     if (
       interaction.customId === "skill:set_pvp" ||
       interaction.customId.startsWith("skill:set_pvp:")
@@ -1963,6 +2526,11 @@ async function handleSkillInteraction(interaction) {
     return true;
   }
 
+  if (action === "spec_spells") {
+    await respond(buildSpecialtySpellsView(userId));
+    return true;
+  }
+
   if (action === "spec_pick") {
     const pathKey = parts[2];
     await respond(buildSpecialtyConfirmView(userId, pathKey));
@@ -1990,16 +2558,16 @@ async function handleSkillInteraction(interaction) {
     ecoUser.galleons -= el.cost;
     let switchLog = "";
     if (el.isSwitch && el.curSpecInfo) {
-      const oldUlt = el.curSpecInfo.ultimateKey;
+      const oldKeys = new Set(getAllSpecialtySkillKeys(el.curSpecInfo.key));
       const prevLv = u.level;
       u.level = Math.max(1, u.level - SPEC_SWITCH_LEVEL_PENALTY);
       u.xp = 0;
-      u.learnedSkills = u.learnedSkills.filter((k) => k !== oldUlt);
-      u.dungeonLoadout = u.dungeonLoadout.filter((k) => k !== oldUlt);
+      u.learnedSkills = u.learnedSkills.filter((k) => !oldKeys.has(k));
+      u.dungeonLoadout = u.dungeonLoadout.filter((k) => !oldKeys.has(k));
       if (u.dungeonLoadout.length === 0) {
         u.dungeonLoadout = ["slash", "heavy", "shield", "heal"];
       }
-      switchLog = ` *(เปลี่ยนจาก ${el.curSpecInfo.emoji} ${el.curSpecInfo.title}: หัก -${fmt(el.cost)} G • Lv.${prevLv}→Lv.${u.level} • ลบ ${SKILLS[oldUlt]?.name} ถาวร!)*`;
+      switchLog = ` *(เปลี่ยนจาก ${el.curSpecInfo.emoji} ${el.curSpecInfo.title}: หัก -${fmt(el.cost)} G • Lv.${prevLv}→Lv.${u.level} • ลบคาถาเฉพาะทางสายเก่าทั้งหมดถาวร!)*`;
     }
 
     u.specialty = pathKey;
@@ -2304,7 +2872,9 @@ module.exports = {
   formatMiscastPct,
   isSkillCommand,
   getUserSkillSetup,
+  getAllSpecialtySkillKeys,
   checkSpecialtyEligibility,
+  buildSpecialtySpellsView,
   buildSkillPanelPayload,
   buildMySpellbookView,
   handleSkillCommand,

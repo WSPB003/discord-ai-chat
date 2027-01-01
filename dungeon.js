@@ -1605,6 +1605,11 @@ const SELF_SUPPORT_SKILLS = new Set([
   "party_shield",
   "phoenix_song",
   "spec_merlin_sanctuary",
+  "spec_ctrl_chrono_rewind",
+  "spec_sup_divine_mend",
+  "spec_sup_phoenix_rebirth",
+  "spec_sup_mana_fountain",
+  "spec_sup_mind_aegis",
 ]);
 
 const CONTROL_REFLECT_SKILLS = new Set([
@@ -1930,14 +1935,18 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
         moveType === "avada_mastery" ||
         moveType === "celestial_bolt" ||
         moveType === "dragon_heavens" ||
-        moveType === "spec_supernova";
+        moveType === "spec_supernova" ||
+        moveType === "spec_dest_solar_flare";
       if (shattersShield) {
         battle.bossShield = 0;
         notes.push("💥 ทะลุ & ทำลายเกราะเวทบอส!");
       } else if (
         fighter.armorPierce ||
         moveType === "abyss_rend" ||
-        moveType === "spec_soul_eclipse"
+        moveType === "spec_soul_eclipse" ||
+        moveType === "spec_dest_thunder_spear" ||
+        moveType === "spec_dark_crimson_pact" ||
+        moveType === "spec_dark_oblivion"
       ) {
         notes.push("🗡️ เจาะเกราะ 100%!");
       } else {
@@ -2026,7 +2035,8 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     if (
       battle.bossSkillReflect > 0 &&
       !SELF_SUPPORT_SKILLS.has(moveType) &&
-      moveType !== "spec_time_shatter"
+      moveType !== "spec_time_shatter" &&
+      moveType !== "spec_ctrl_mirror_break"
     ) {
       const floorMult = battle.spec?.floor >= 30 ? 1.55 : 1.35;
       const rawReflect = Math.round(
@@ -2558,6 +2568,285 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     fighter.hp = Math.min(fighter.maxHp, fighter.hp + drain);
     logs.push(
       `🌘☠️ **${fighter.name}** ปลดปล่อยคาถาขั้นกว่า **[สายศาสตร์มืด] สุริยคราสกลืนวิญญาณ!!** ทะลุเกราะ **${fmt(dmg)} ดาเมจ** *(ประหาร ×${execMult.toFixed(2)})* + ตัดฮีลบอส **100% (3 ตา)** + ดูดเลือด **+${healed} HP**!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // ===== 🌿 16 คาถาสายย่อยเฉพาะทาง (4 สายหลัก × 2 สายย่อย × 2 ท่า) =====
+  // --- 🔥 ทำลายล้าง: สายย่อย 1A เพลิงผลาญ ---
+  if (moveType === "spec_dest_inferno_wave") {
+    const detonateBonus = (battle.bossBurn || 0) > 0 ? 1.4 : 1.0;
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(44, 58) + fighter.bonusDmg) * 3.2 * detonateBonus),
+      0.15
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 4);
+    logs.push(
+      `🔥🌋 **${fighter.name}** ร่าย **[ย่อย: เพลิงผลาญ] คลื่นอัคคีนรก** ซัดบอส **${fmt(dmg)} ดาเมจ**${detonateBonus > 1 ? " 💥*(จุดระเบิดไฟซ้ำ +40%!)*" : ""} + เผา 4 ตา!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dest_solar_flare") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(52, 68) + fighter.bonusDmg) * 5.0),
+      0.25
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 3);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 3);
+    logs.push(
+      `☀️🔥 **${fighter.name}** ร่าย **[ย่อย: เพลิงผลาญ] แสงสุริยันเผาเกราะ** ทำลายเกราะเวทบอส **${fmt(dmg)} ดาเมจ!!** + เปราะ +20% (3 ตา) + เผา 3 ตา!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // --- 🔥 ทำลายล้าง: สายย่อย 1B อัสนีคริติคอล ---
+  if (moveType === "spec_dest_thunder_spear") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(44, 58) + fighter.bonusDmg) * 3.4),
+      0.45
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `⚡🗡️ **${fighter.name}** ขว้าง **[ย่อย: อัสนีคริ] หอกสายฟ้าทะลวง** เจาะเกราะ 100% **${fmt(dmg)} ดาเมจ!!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dest_starfall") {
+    const prevLucky = fighter.luckyCrit;
+    fighter.luckyCrit = true; // การันตีคริติคอล 100%!
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(56, 72) + fighter.bonusDmg) * 5.8),
+      0.5
+    );
+    fighter.luckyCrit = prevLucky;
+    fighter.empowered = true;
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `🌠⚡ **${fighter.name}** อัญเชิญ **[ย่อย: อัสนีคริ] ดาราพิพากษา!!** การันตีคริ 100% ถล่ม **${fmt(dmg)} ดาเมจ!!** + เสริมพลังตาหน้า +35%!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // --- 🧊 คุมเกม: สายย่อย 2A เหมันต์แช่แข็ง ---
+  if (moveType === "spec_ctrl_glacial_prison") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(38, 50) + fighter.bonusDmg) * 2.6),
+      0.1
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 2);
+    const froze = Math.random() < 0.95;
+    if (froze) battle.bossStun = 1;
+    logs.push(
+      `❄️🧊 **${fighter.name}** ร่าย **[ย่อย: เหมันต์] คุกน้ำแข็งนิรันดร์** ซัด **${fmt(dmg)} ดาเมจ** + อ่อนแรง 2 ตา${froze ? " ❄️ **บอสโดนแช่แข็งข้ามเทิร์น!!**" : ""}${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_ctrl_blizzard_seal") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(44, 58) + fighter.bonusDmg) * 3.8),
+      0.15
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossConfuse = Math.max(battle.bossConfuse || 0, 3);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 3);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 3);
+    logs.push(
+      `🌨️❄️ **${fighter.name}** ปลดปล่อย **[ย่อย: เหมันต์] พายุหิมะสะกดบอส** ซัด **${fmt(dmg)} ดาเมจ** + สับสน + อ่อนแรง + เปราะ +20% (3 ตา)!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // --- 🧊 คุมเกม: สายย่อย 2B มิติกาลลบล้าง ---
+  if (moveType === "spec_ctrl_mirror_break") {
+    const broken = [];
+    if (battle.bossSkillReflect > 0) {
+      battle.bossSkillReflect = 0;
+      broken.push("🪞กระจกสะท้อน 100%");
+    }
+    if (battle.bossReflect > 0) {
+      battle.bossReflect = 0;
+      broken.push("🪞เกราะสะท้อน");
+    }
+    if (battle.bossShield > 0) {
+      battle.bossShield = 0;
+      broken.push("🛡️เกราะเวท");
+    }
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(36, 48) + fighter.bonusDmg) * 2.4),
+      0.1
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    fighter.mp = Math.min(fighter.maxMp, fighter.mp + 25);
+    logs.push(
+      `🪞💥 **${fighter.name}** หวด **[ย่อย: มิติกาล] ค้อนสลายกระจกเวท** ซัด **${fmt(dmg)} ดาเมจ**${broken.length > 0 ? ` + **ทุบทำลาย ${broken.join(", ")} แตกทันที!!**` : ""} + ฟื้น +25 MP!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_ctrl_chrono_rewind") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.turnSkipped = 0;
+      a.skillNullified = 0;
+      for (const k of Object.keys(a.skillCds || {})) {
+        if (k !== "spec_ctrl_chrono_rewind" && a.skillCds[k] > 0) {
+          a.skillCds[k] = Math.max(0, a.skillCds[k] - 1);
+        }
+      }
+    }
+    battle.bossSilenced = Math.max(battle.bossSilenced || 0, 1);
+    logs.push(
+      `🕰️✨ **${fighter.name}** ร่าย **[ย่อย: มิติกาล] ย้อนเวลาคืนสติ!!** ล้างขัดเทิร์น & ผนึกสกิลทั้งทีม + **ลดคูลดาวน์สกิลทุกคน -1 ตา** + ปิดผนึกสกิลบอส 1 ตา!!`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // --- 🛡️ ซัพพอร์ต: สายย่อย 3A นักบุญคืนชีพ ---
+  if (moveType === "spec_sup_divine_mend") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.hp = Math.min(
+        a.maxHp,
+        a.hp + Math.round(a.maxHp * 0.4 * supportHealMult)
+      );
+      a.turnSkipped = 0;
+      a.skillNullified = 0;
+    }
+    const pctLabel = Math.round(40 * supportHealMult);
+    logs.push(
+      `💚✨ **${fighter.name}** ร่าย **[ย่อย: นักบุญ] แสงเทพฟื้นชีวิต** ฮีลฝั่งผู้เล่นทุกคน **+${pctLabel}% HP** + ล้างขัดเทิร์น & ผนึกสกิลเกลี้ยง!`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_sup_phoenix_rebirth") {
+    const fallenAll = allies.filter((a) => a.hp <= 0);
+    for (const f of fallenAll) {
+      f.hp = Math.max(1, Math.round(f.maxHp * 0.55));
+      f.mp = Math.min(f.maxMp, f.mp + 40);
+      f.shield = true;
+      f.mindControlled = false;
+      f.turnSkipped = 0;
+      f.skillNullified = 0;
+      f.deathCause = null;
+    }
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.shield = true;
+    }
+    logs.push(
+      fallenAll.length > 0
+        ? `🪶🔥 **${fighter.name}** ร่าย **[ย่อย: นักบุญ] อัญเชิญฟีนิกซ์คืนชีพหมู่!!** ชุบชีวิตเพื่อนที่ตายทั้งหมด **${fallenAll.length} คน** (${fallenAll.map((x) => x.name).join(", ")}) กลับมาเลือด 55% HP + กางเกราะหมู่!!`
+        : `🪶✨ **${fighter.name}** ร่าย **[ย่อย: นักบุญ] อัญเชิญฟีนิกซ์คืนชีพหมู่!** กางเกราะหมู่ให้ฝั่งผู้เล่นทุกคน *(ไม่มีคนตายให้ชุบ)*`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // --- 🛡️ ซัพพอร์ต: สายย่อย 3B ปราการคุ้มครองจิต ---
+  if (moveType === "spec_sup_mana_fountain") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.mp = Math.min(a.maxMp, a.mp + 80);
+      a.shield = true;
+    }
+    logs.push(
+      `💧🏰 **${fighter.name}** เปิด **[ย่อย: ปราการ] น้ำพุเวทมนตร์หมู่!!** เติมมานาให้ฝั่งผู้เล่นทุกคน **+80 MP** + กางเกราะหมู่ -55%!`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_sup_mind_aegis") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.shield = true;
+      a.empowered = true;
+      a.mindImmune = Math.max(a.mindImmune || 0, 2);
+      a.skipImmune = Math.max(a.skipImmune || 0, 2);
+    }
+    logs.push(
+      `🕯️🛡️ **${fighter.name}** กาง **[ย่อย: ปราการ] ม่านคุ้มครองจิตใจ!!** ทั้งทีมได้เกราะหมู่ + บัฟตีแรง +35% + **กันบอสดึงเข้าฝั่งบอส & กันขัดเทิร์น 2 ตา!!**`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // --- 🌑 ศาสตร์มืด: สายย่อย 4A แวมไพร์สูบโลหิต ---
+  if (moveType === "spec_dark_crimson_pact") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(44, 58) + fighter.bonusDmg) * 3.3),
+      0.15
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBleed = Math.max(battle.bossBleed || 0, 4);
+    const drain = Math.max(30, Math.round(dmg * 0.55));
+    const healed = Math.min(fighter.maxHp - fighter.hp, drain);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + drain);
+    logs.push(
+      `🩸🌑 **${fighter.name}** ร่าย **[ย่อย: สูบโลหิต] พันธสัญญาโลหิต** เจาะเกราะ **${fmt(dmg)} ดาเมจ** + เลือดออก 4 ตา + ดูดเลือด **+${healed} HP**!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dark_blood_feast") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(50, 66) + fighter.bonusDmg) * 4.8),
+      0.2
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossAntiHeal = Math.max(battle.bossAntiHeal || 0, 0.9);
+    battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 3);
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.25));
+    }
+    logs.push(
+      `🧛🩸 **${fighter.name}** เปิด **[ย่อย: สูบโลหิต] งานเลี้ยงโลหิตอเวจี!!** ซัด **${fmt(dmg)} ดาเมจ** + ฮีลฝั่งผู้เล่นทุกคน **+25% HP** + ตัดฮีลบอส -90% (3 ตา)!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // --- 🌑 ศาสตร์มืด: สายย่อย 4B คำสาปพิฆาตต้องห้าม ---
+  if (moveType === "spec_dark_plague_hex") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(42, 54) + fighter.bonusDmg) * 3.0),
+      0.1
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 3);
+    battle.bossBleed = Math.max(battle.bossBleed || 0, 3);
+    battle.bossPoison = Math.max(battle.bossPoison || 0, 3);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 3);
+    logs.push(
+      `☠️🧪 **${fighter.name}** สาป **[ย่อย: คำสาปพิฆาต] คำสาปกาฬโรคต้องห้าม!!** ซัด **${fmt(dmg)} ดาเมจ** + **ยัด 4 ดีบัฟรวด (เผา + เลือดออก + พิษ + เปราะ 3 ตา)!!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dark_oblivion") {
+    const debuffCount = [
+      battle.bossBurn > 0,
+      battle.bossBleed > 0,
+      battle.bossPoison > 0,
+      battle.bossVulnerable > 0,
+      battle.bossWeaken > 0,
+      battle.bossConfuse > 0,
+      battle.bossAntiHealTurns > 0,
+    ].filter(Boolean).length;
+    const debuffMult = 1 + Math.min(0.9, debuffCount * 0.15);
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(56, 72) + fighter.bonusDmg) * 6.0 * debuffMult),
+      0.2
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossAntiHeal = 1.0;
+    battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 2);
+    logs.push(
+      `🕳️☠️ **${fighter.name}** ปลดปล่อย **[ย่อย: คำสาปพิฆาต] ห้วงอเวจีดับสูญ!!** เจาะเกราะ **${fmt(dmg)} ดาเมจ** *(โบนัส ${debuffCount} ดีบัฟ ×${debuffMult.toFixed(2)})* + ตัดฮีล 100%!${note}`
     );
     return { ok: true, freeAction: false, logs };
   }
