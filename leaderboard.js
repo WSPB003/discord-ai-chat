@@ -28,6 +28,22 @@ const MANUAL_REFRESH_COOLDOWN_MS = 10 * 1000; // กันกดปุ่มร�
 const GUILD_FETCH_TTL_MS = 2 * 60 * 1000;
 const USER_NAME_TTL_MS = 10 * 60 * 1000;
 
+// รายชื่อ User ID แอดมินที่ยกเว้นไม่ให้นำขึ้นกระดานอันดับ (เพิ่มผ่าน env LEADERBOARD_EXCLUDE_IDS ได้)
+const DEFAULT_EXCLUDED_LB_IDS = ["534383658908385281"];
+
+function getExcludedLeaderboardIds() {
+  const extra = (process.env.LEADERBOARD_EXCLUDE_IDS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return new Set([...DEFAULT_EXCLUDED_LB_IDS, ...extra]);
+}
+
+function isExcludedFromLeaderboard(uid) {
+  if (!uid || String(uid).startsWith("__")) return true;
+  return getExcludedLeaderboardIds().has(String(uid));
+}
+
 let autoRefreshTimer = null;
 let lastManualRefreshAt = 0;
 const guildFetchedAt = new Map(); // guildId -> timestamp
@@ -143,7 +159,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadEconomy();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => {
           const cash = Number(u.galleons) || 0;
           const vault = Number(u.bankBalance) || 0;
@@ -171,7 +187,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadRpgStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           highest: Number(u.highestCleared) || 0,
@@ -203,7 +219,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadRpgStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           highest: Number(u.deHighestCleared) || 0,
@@ -234,7 +250,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadRpgStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           highest: Number(u.hlHighestCleared) || 0,
@@ -265,7 +281,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadPvpStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           wins: Number(u.wins) || 0,
@@ -299,7 +315,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadCasinoStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           netProfit: Number(u.netProfit) || 0,
@@ -330,7 +346,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadCrimeStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           totalStolen: Number(u.totalStolen) || 0,
@@ -358,7 +374,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadWorkStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           xp: Number(u.xp) || 0,
@@ -389,7 +405,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadMiningStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           gemsFound: Number(u.gemsFound) || 0,
@@ -418,7 +434,7 @@ const CATEGORIES = {
     getRows() {
       const data = loadRpgStats();
       return Object.entries(data)
-        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .filter(([uid, u]) => !isExcludedFromLeaderboard(uid) && u)
         .map(([uid, u]) => ({
           uid,
           visits: Number(u.hospitalVisits) || 0,
@@ -686,6 +702,9 @@ async function buildCategoryLeaderboardPayloadResolved(
 
 // ===== มุมมอง "อันดับของฉัน" ครบทั้ง 7 หมวดในหน้าเดียว! =====
 function buildUserRankCardPayload(targetId, displayName) {
+  const excludedNote = isExcludedFromLeaderboard(targetId)
+    ? "🛡️ *บัญชีแอดมินนี้ถูกยกเว้นไม่แสดงชื่อบนกระดานอันดับสาธารณะ*\n\n"
+    : "";
   const lines = CATEGORY_ORDER.map((key) => {
     const c = CATEGORIES[key];
     const rows = c.getRows();
@@ -699,7 +718,7 @@ function buildUserRankCardPayload(targetId, displayName) {
 
   const embed = new EmbedBuilder()
     .setTitle(`🔍 สรุปอันดับทุกสายของ ${displayName}`)
-    .setDescription(lines.join("\n"))
+    .setDescription(`${excludedNote}${lines.join("\n")}`)
     .setColor(0x3498db)
     .setTimestamp()
     .setFooter({ text: "🏆 หอเกียรติยศฮอกวอตส์ • เลือกดู Top 10 ของแต่ละหมวดได้จากเมนูด้านล่าง" });
@@ -920,6 +939,7 @@ async function handleLeaderboardInteraction(interaction) {
 module.exports = {
   CATEGORIES,
   CATEGORY_ORDER,
+  isExcludedFromLeaderboard,
   isLeaderboardCommand,
   buildLeaderboardPanelPayload,
   buildLeaderboardPanelPayloadResolved,
