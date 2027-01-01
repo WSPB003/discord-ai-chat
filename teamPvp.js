@@ -185,6 +185,11 @@ function createTeamEntity(teamKey, rawMembers, mode) {
       wandName: profile.wandName,
       wandDmg: profile.wandDmg,
       wandCrit: profile.wandCrit,
+      dmgMult: profile.dmgMult || 1.0,
+      armorPierce: Boolean(profile.armorPierce),
+      antiHeal: profile.antiHeal || 0,
+      lifesteal: profile.lifesteal || 0,
+      mpRegen: profile.mpRegen || 0,
       advLevel: profile.advLevel || 1,
       sigSkill: profile.sigSkill,
       sigUsed: false,
@@ -215,6 +220,11 @@ function createTeamEntity(teamKey, rawMembers, mode) {
     underdogStaminaRegen: 0,
     wandDmg: 0,
     wandCrit: 0,
+    dmgMult: 1.0,
+    armorPierce: false,
+    antiHeal: 0,
+    lifesteal: 0,
+    mpRegen: 0,
     advLevel: 1,
     shield: false,
     luckyCrit: false,
@@ -238,8 +248,14 @@ function createTeamEntity(teamKey, rawMembers, mode) {
 function pickNextMember(team) {
   const member = team.members[team.nextMemberIdx % team.members.length];
   team.nextMemberIdx = (team.nextMemberIdx + 1) % team.members.length;
-  team.wandDmg = member.wandDmg;
-  team.wandCrit = member.wandCrit;
+  team.wandName = member.wandName;
+  team.wandDmg = member.wandDmg || 0;
+  team.wandCrit = member.wandCrit || 0;
+  team.dmgMult = member.dmgMult || 1.0;
+  team.armorPierce = Boolean(member.armorPierce);
+  team.antiHeal = member.antiHeal || 0;
+  team.lifesteal = member.lifesteal || 0;
+  team.mpRegen = member.mpRegen || 0;
   team.advLevel = member.advLevel || 1;
   team.casterTag = `<@${member.id}>`;
   return member;
@@ -417,7 +433,11 @@ async function createTeamLobby({
 // ===== UI สนามประลองทีม (หลอดเลือด-หลอดแรงรวมทั้งทีม สวยกระชับเหมือน 1v1!) =====
 function formatSharedTeamField(team, currentTurnId) {
   const roster = team.members
-    .map((m) => (m.id === currentTurnId ? `👉 **${m.name}**` : `• ${m.name}`))
+    .map((m) =>
+      m.id === currentTurnId
+        ? `👉 **${m.name}** *(${m.wandName})*`
+        : `• ${m.name}`
+    )
     .join("\n");
 
   const underdogLine = team.isUnderdog
@@ -460,7 +480,7 @@ function buildTeamBattleEmbed(match, lastLog) {
       }
     )
     .setFooter({
-      text: `⚖️ โหมดวางแผน (ไม่นับอุปกรณ์/ม้วนคาถา • ใช้ยาได้ ${PVP_MAX_POTIONS || 2} ขวด/คน) • เวลาคิด ${TURN_TIMEOUT_MS / 1000} วิ`,
+      text: `🪄 เปิดเฉพาะไม้กายสิทธิ์ (ไม่นับเกราะ/เครื่องประดับ/ม้วนคาถา • ใช้ยาได้ ${PVP_MAX_POTIONS || 2} ขวด/คน) • เวลาคิด ${TURN_TIMEOUT_MS / 1000} วิ`,
     })
     .setColor(match.activeTeamKey === "A" ? 0xe74c3c : 0x3498db);
 }

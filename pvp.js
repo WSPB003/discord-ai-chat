@@ -420,24 +420,28 @@ function rollTurnEvent(player) {
 }
 
 function createPlayer(id, name) {
-  // ⚖️ โหมด PvP วางแผนยุติธรรม: ไม่นับโบนัสไม้/เกราะ/เครื่องประดับ/บัฟดันเจี้ยน ทุกคนเริ่ม 100 HP & 100 แรงเท่าเทียมกัน!
+  // 🪄 โหมด PvP เปิดใช้เฉพาะไม้กายสิทธิ์ (ไม่นับชุดเกราะ/เครื่องประดับ/บัฟดันเจี้ยน/ม้วนคาถา • ใช้ได้เฉพาะยา!)
+  const eco = loadEconomy();
+  const ecoUser = getEconomyUser(eco, id);
+  const wandInfo = getWandEffectiveInfo(ecoUser, ecoUser.equippedWand);
+  const wandItem = ecoUser.equippedWand ? SHOP_ITEMS[ecoUser.equippedWand] : null;
   const skillSetup = getUserSkillSetup(id);
   const startHp = 100;
-  const maxSt = 100;
+  const maxSt = 100 + (wandInfo.bonusStamina || 0);
 
   return {
     id,
     name,
-    wandName: "ไม้มาตรฐานสนามประลอง",
-    wandDmg: 0,
-    wandCrit: 0,
+    wandName: wandInfo.displayName || "ไม้มาตรฐานสนามประลอง",
+    wandDmg: wandInfo.totalDmg || 0,
+    wandCrit: wandInfo.bonusCrit || 0,
     armorName: null,
     armorReduce: 0,
-    dmgMult: 1.0,
-    armorPierce: false,
-    antiHeal: 0,
-    lifesteal: 0,
-    mpRegen: 0,
+    dmgMult: 1 + (wandItem?.dmgMult || 0),
+    armorPierce: Boolean(wandItem?.armorPierce),
+    antiHeal: wandItem?.antiHeal || 0,
+    lifesteal: wandItem?.lifesteal || 0,
+    mpRegen: wandItem?.mpRegen || 0,
     advLevel: skillSetup.level,
     sigSkill: skillSetup.pvpSignature,
     sigUsed: false,
@@ -493,7 +497,7 @@ function formatHandGuide(player) {
     `${SPELLS.protego.emoji} **${SPELLS.protego.name}** — ${SPELLS.protego.desc}`
   );
   lines.push(
-    `⚖️ *โหมดวางแผน: ไม่นับของสวมใส่/ม้วนคาถา • ใช้ได้เฉพาะน้ำยา (เหลือ **${Math.max(0, (player.maxPotions || PVP_MAX_POTIONS) - (player.potionsUsed || 0))}/${player.maxPotions || PVP_MAX_POTIONS}** ขวด)*`
+    `🪄 *เปิดใช้เฉพาะไม้กายสิทธิ์ (ไม่นับเกราะ/เครื่องประดับ/ม้วนคาถา • ใช้ยาได้ **${Math.max(0, (player.maxPotions || PVP_MAX_POTIONS) - (player.potionsUsed || 0))}/${player.maxPotions || PVP_MAX_POTIONS}** ขวด)*`
   );
 
   return lines.join("\n");
@@ -523,6 +527,7 @@ function buildDuelEmbed(duel, lastLog = "เริ่มการประลอ
       {
         name: `${p1Turn}${p1.name}${formatStatuses(p1)}`,
         value:
+          `🪄 *${p1.wandName}*\n` +
           `❤️ **${p1.hp}**/${p1.maxHp || 100}\n` +
           `💧 **${p1.stamina}**/${p1.maxStamina} ${makeBar(p1.stamina, p1.maxStamina, "🟦")}`,
         inline: true,
@@ -530,6 +535,7 @@ function buildDuelEmbed(duel, lastLog = "เริ่มการประลอ
       {
         name: `${p2Turn}${p2.name}${formatStatuses(p2)}`,
         value:
+          `🪄 *${p2.wandName}*\n` +
           `❤️ **${p2.hp}**/${p2.maxHp || 100}\n` +
           `💧 **${p2.stamina}**/${p2.maxStamina} ${makeBar(p2.stamina, p2.maxStamina, "🟦")}`,
         inline: true,
@@ -540,7 +546,7 @@ function buildDuelEmbed(duel, lastLog = "เริ่มการประลอ
       }
     )
     .setFooter({
-      text: `⚖️ โหมดวางแผน (ไม่นับอุปกรณ์/ม้วนคาถา • ใช้ยาได้ ${PVP_MAX_POTIONS} ขวด) • เวลาคิด ${TURN_TIMEOUT_MS / 1000} วิ`,
+      text: `🪄 เปิดเฉพาะไม้กายสิทธิ์ (ไม่นับเกราะ/เครื่องประดับ/ม้วนคาถา • ใช้ยาได้ ${PVP_MAX_POTIONS} ขวด) • เวลาคิด ${TURN_TIMEOUT_MS / 1000} วิ`,
     })
     .setColor(0x9b59b6);
 }
@@ -1002,7 +1008,10 @@ function applyDamage(
   rawDmg,
   { pierce = "none", attacker = null, allowCrit = true } = {}
 ) {
-  let dmg = rawDmg;
+  let dmg = rawDmg + (attacker ? attacker.wandDmg || 0 : 0);
+  if (attacker && attacker.dmgMult > 1.01) {
+    dmg = Math.round(dmg * attacker.dmgMult);
+  }
   if (attacker && attacker.underdogDmgMult > 1.01) {
     dmg = Math.round(dmg * attacker.underdogDmgMult);
   }
