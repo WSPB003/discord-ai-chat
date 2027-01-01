@@ -907,41 +907,23 @@ function buildDungeonPanelPayload() {
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId("dungeon:solo:highest:hogwarts")
-      .setLabel("ลุยสูงสุด: ฮอกวอตส์")
+      .setCustomId("dungeon:pick_dungeon:solo_highest")
+      .setLabel("ลุยชั้นสูงสุด (เดี่ยว)")
       .setEmoji("⚔️")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("dungeon:pick_dungeon:solo_pick")
+      .setLabel("เลือกชั้นฟาร์ม (เดี่ยว)")
+      .setEmoji("🗺️")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
-      .setCustomId("dungeon:solo:pick:hogwarts")
-      .setLabel("เลือกชั้น: ฮอกวอตส์")
-      .setEmoji("🗺️")
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId("dungeon:party:pick:hogwarts")
-      .setLabel("เปิดตี้: ฮอกวอตส์")
+      .setCustomId("dungeon:pick_dungeon:party_pick")
+      .setLabel("เปิดตี้ลงดัน (ไม่จำกัดคน)")
       .setEmoji("👥")
       .setStyle(ButtonStyle.Success)
   );
 
   const row2 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("dungeon:solo:highest:deatheater")
-      .setLabel("ลุยสูงสุด: ผู้เสพฯ (50 ชั้น)")
-      .setEmoji("☠️")
-      .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId("dungeon:solo:pick:deatheater")
-      .setLabel("เลือกชั้น: ผู้เสพฯ")
-      .setEmoji("🌑")
-      .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId("dungeon:party:pick:deatheater")
-      .setLabel("เปิดตี้: ผู้เสพฯ (50 ชั้น)")
-      .setEmoji("🔥")
-      .setStyle(ButtonStyle.Danger)
-  );
-
-  const row3 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("dungeon:profile")
       .setLabel("โปรไฟล์")
@@ -971,9 +953,81 @@ function buildDungeonPanelPayload() {
 
   return {
     embeds: [embed],
-    components: [row1, row2, row3],
+    components: [row1, row2],
     files: banner ? [banner.attachment] : [],
   };
+}
+
+// ===== หน้าเลือกดันเจี้ยน (เด้งหลังกดปุ่มลุยเดี่ยว / เลือกชั้น / เปิดตี้) =====
+function buildDungeonChooserPayload(userId, actionMode) {
+  const rUser = getRpgUser(loadRpgStats(), userId);
+  const deUnlocked = hasUnlockedDeathEaterDungeon(rUser);
+
+  const modeMeta = {
+    solo_highest: {
+      title: "⚔️ เลือกดันเจี้ยนที่จะลุยชั้นสูงสุด (เดี่ยว)",
+      hwId: "dungeon:solo:highest:hogwarts",
+      deId: "dungeon:solo:highest:deatheater",
+      hwLabel: `หอคอยฮอกวอตส์ (ชั้น ${rUser.maxFloor || 1})`,
+      deLabel: deUnlocked
+        ? `ป้อมผู้เสพฯ (ชั้น ${rUser.deMaxFloor || 1})`
+        : `ป้อมผู้เสพฯ (ผ่านชั้น ${DE_UNLOCK_OLD_FLOOR})`,
+    },
+    solo_pick: {
+      title: "🗺️ เลือกดันเจี้ยนที่จะเลือกชั้นฟาร์ม (เดี่ยว)",
+      hwId: "dungeon:solo:pick:hogwarts",
+      deId: "dungeon:solo:pick:deatheater",
+      hwLabel: "หอคอยฮอกวอตส์ (30 ชั้น)",
+      deLabel: deUnlocked
+        ? "ป้อมผู้เสพฯ (50 ชั้น)"
+        : `ป้อมผู้เสพฯ (ผ่านชั้น ${DE_UNLOCK_OLD_FLOOR})`,
+    },
+    party_pick: {
+      title: "👥 เลือกดันเจี้ยนที่จะเปิดตี้ (ไม่จำกัดคน)",
+      hwId: "dungeon:party:pick:hogwarts",
+      deId: "dungeon:party:pick:deatheater",
+      hwLabel: "หอคอยฮอกวอตส์ (30 ชั้น)",
+      deLabel: deUnlocked
+        ? "ป้อมผู้เสพฯ (50 ชั้น)"
+        : `ป้อมผู้เสพฯ (ผ่านชั้น ${DE_UNLOCK_OLD_FLOOR})`,
+    },
+  }[actionMode] || {
+    title: "🗺️ เลือกดันเจี้ยนที่จะเข้าลุย",
+    hwId: "dungeon:solo:pick:hogwarts",
+    deId: "dungeon:solo:pick:deatheater",
+    hwLabel: "หอคอยฮอกวอตส์ (30 ชั้น)",
+    deLabel: "ป้อมผู้เสพฯ (50 ชั้น)",
+  };
+
+  const deDesc = deUnlocked
+    ? `ปลดล็อกถึง **ชั้น ${rUser.deMaxFloor || 1}/${DE_MAX_FLOOR}** *(ผ่านสูงสุดชั้น ${rUser.deHighestCleared || 0})* • ของดรอปโหดกว่า + **ลุ้นกล่องสุ่มเข้าคลัง!**`
+    : `🔒 **ยังล็อกอยู่** — ต้องผ่าน **หอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR}** ก่อน *(คุณผ่านแล้ว ${rUser.highestCleared || 0}/${DE_UNLOCK_OLD_FLOOR})*`;
+
+  const embed = new EmbedBuilder()
+    .setTitle(modeMeta.title)
+    .setDescription(
+      `เลือกดันเจี้ยนที่ต้องการเข้าไปลุยด้านล่างเลยครับ:\n\n` +
+        `🏰 **1. หอคอยฮอกวอตส์ (30 ชั้น)**\n` +
+        `• ปลดล็อกถึง **ชั้น ${rUser.maxFloor || 1}/${MAX_FLOOR}** *(ผ่านสูงสุดชั้น ${rUser.highestCleared || 0})*\n\n` +
+        `☠️ **2. ป้อมปราการผู้เสพความตาย (50 ชั้น)**\n` +
+        `• ${deDesc}`
+    )
+    .setColor(0x9b59b6);
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(modeMeta.hwId)
+      .setLabel(modeMeta.hwLabel)
+      .setEmoji("🏰")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(modeMeta.deId)
+      .setLabel(modeMeta.deLabel)
+      .setEmoji(deUnlocked ? "☠️" : "🔒")
+      .setStyle(deUnlocked ? ButtonStyle.Danger : ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row] };
 }
 
 // ===== โปรไฟล์ & อันดับหอคอย =====
@@ -3484,6 +3538,20 @@ async function handleDungeonInteraction(interaction) {
 
   const parts = interaction.customId.split(":");
   const action = parts[1];
+  const isFromEphemeral = interaction.message?.flags?.has(
+    MessageFlags.Ephemeral
+  );
+
+  if (action === "pick_dungeon") {
+    const actionMode = parts[2] || "solo_pick";
+    const payload = buildDungeonChooserPayload(userId, actionMode);
+    if (isFromEphemeral) {
+      await interaction.update(payload);
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
 
   if (action === "unstick") {
     await unstickUserDungeon(userId);
@@ -3518,30 +3586,39 @@ async function handleDungeonInteraction(interaction) {
       const rpgStats = loadRpgStats();
       const rUser = getRpgUser(rpgStats, userId);
       if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
-        await interaction.reply({
-          content: getDeathEaterLockMessage(rUser),
-          flags: MessageFlags.Ephemeral,
-        });
+        const lockMsg = { content: getDeathEaterLockMessage(rUser), embeds: [], components: [] };
+        if (isFromEphemeral) {
+          await interaction.update(lockMsg);
+        } else {
+          await interaction.reply({ ...lockMsg, flags: MessageFlags.Ephemeral });
+        }
         return true;
       }
       const targetFloor = dKey === "deatheater" ? rUser.deMaxFloor || 1 : rUser.maxFloor || 1;
-      await startSoloDungeon(interaction, targetFloor, { isUpdate: false, dungeonKey: dKey });
+      await startSoloDungeon(interaction, targetFloor, {
+        isUpdate: isFromEphemeral,
+        dungeonKey: dKey,
+      });
       return true;
     }
     if (sub === "pick") {
       const dKey = normalizeDungeonKey(parts[3]);
       const rUser = getRpgUser(loadRpgStats(), userId);
       if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
-        await interaction.reply({
-          content: getDeathEaterLockMessage(rUser),
-          flags: MessageFlags.Ephemeral,
-        });
+        const lockMsg = { content: getDeathEaterLockMessage(rUser), embeds: [], components: [] };
+        if (isFromEphemeral) {
+          await interaction.update(lockMsg);
+        } else {
+          await interaction.reply({ ...lockMsg, flags: MessageFlags.Ephemeral });
+        }
         return true;
       }
-      await interaction.reply({
-        ...buildZonePickerPayload(userId, "solo", dKey),
-        flags: MessageFlags.Ephemeral,
-      });
+      const zPayload = buildZonePickerPayload(userId, "solo", dKey);
+      if (isFromEphemeral) {
+        await interaction.update(zPayload);
+      } else {
+        await interaction.reply({ ...zPayload, flags: MessageFlags.Ephemeral });
+      }
       return true;
     }
     if (sub === "again") {
@@ -3557,16 +3634,20 @@ async function handleDungeonInteraction(interaction) {
     const dKey = normalizeDungeonKey(parts[3]);
     const rUser = getRpgUser(loadRpgStats(), userId);
     if (dKey === "deatheater" && !hasUnlockedDeathEaterDungeon(rUser)) {
-      await interaction.reply({
-        content: getDeathEaterLockMessage(rUser),
-        flags: MessageFlags.Ephemeral,
-      });
+      const lockMsg = { content: getDeathEaterLockMessage(rUser), embeds: [], components: [] };
+      if (isFromEphemeral) {
+        await interaction.update(lockMsg);
+      } else {
+        await interaction.reply({ ...lockMsg, flags: MessageFlags.Ephemeral });
+      }
       return true;
     }
-    await interaction.reply({
-      ...buildZonePickerPayload(userId, "party", dKey),
-      flags: MessageFlags.Ephemeral,
-    });
+    const zPayload = buildZonePickerPayload(userId, "party", dKey);
+    if (isFromEphemeral) {
+      await interaction.update(zPayload);
+    } else {
+      await interaction.reply({ ...zPayload, flags: MessageFlags.Ephemeral });
+    }
     return true;
   }
 
