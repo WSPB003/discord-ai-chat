@@ -113,6 +113,9 @@ function formatActiveBuffsLine(buffs = {}) {
   if (buffs.pierceRune) tags.push("🗡️ เจาะเกราะ 100%");
   if (buffs.antiHeal) tags.push("🩸 ตัดดูดเลือด -80%");
   if (buffs.titanPower) tags.push("💥 ตีแรง +45% & คริ +15%");
+  if (buffs.mindWard) tags.push("🕯️ กันจิต 100% & +30% DMG");
+  if (buffs.bossSlayer) tags.push("🔥 สังหารบอส +75% DMG & +200 HP");
+  if (buffs.bossGodBuff) tags.push("🌌 ตราเทพ +110% DMG & กันจิต 100%");
   return tags.length > 0 ? `\n✨ **บัฟที่เปิดใช้อยู่:** ${tags.join(" • ")}` : "";
 }
 
@@ -241,6 +244,36 @@ function useActiveItemFromVault(userId, itemKey) {
     return {
       ok: true,
       notice: "🕯️ เปิดใช้ **ยันต์สกัดใจสมบูรณ์** สำเร็จ! ลงดันเจี้ยนรอบหน้า **กันโดนบอสครอบงำจิตใจ 100% + โจมตีแรงขึ้น +30%!**",
+    };
+  }
+
+  // น้ำยาคลั่งสังหารบอส (+75% DMG, +200 HP, +20% Crit, เจาะเกราะ 100% ในดันเจี้ยนรอบหน้า!)
+  if (itemKey === "boss_slayer_elixir") {
+    if (user.buffs.bossSlayer) {
+      return { ok: false, notice: "🔥 เปิดบัฟ **น้ำยาคลั่งสังหารบอส** ค้างไว้สำหรับดันเจี้ยนรอบหน้าแล้วเพื่อน!" };
+    }
+    consumeOne();
+    user.buffs.bossSlayer = true;
+    saveEconomy(eco);
+    flushAllCaches();
+    return {
+      ok: true,
+      notice: "🔥 เปิดใช้ **น้ำยาคลั่งสังหารบอส** สำเร็จ! ลงดันเจี้ยนรอบหน้า **Max HP +200 • ตีแรง +75% • คริ +20% • เจาะเกราะ 100%!**",
+    };
+  }
+
+  // ตราเทพพิชิตอเวจี (+110% DMG, +350 HP, +25% Crit, เจาะเกราะ, ตัดฮีล -90%, กันครอบงำ 100%!)
+  if (itemKey === "boss_god_blessing") {
+    if (user.buffs.bossGodBuff) {
+      return { ok: false, notice: "🌌 เปิดบัฟ **ตราเทพพิชิตอเวจี** ค้างไว้สำหรับดันเจี้ยนรอบหน้าแล้วเพื่อน!" };
+    }
+    consumeOne();
+    user.buffs.bossGodBuff = true;
+    saveEconomy(eco);
+    flushAllCaches();
+    return {
+      ok: true,
+      notice: "🌌 เปิดใช้ **ตราเทพพิชิตอเวจี** สำเร็จ! ลงดันเจี้ยนรอบหน้า **Max HP +350 • ตีแรง +110% • คริ +25% • เจาะเกราะ • ตัดฮีล -90% • กันครอบงำ 100%!!**",
     };
   }
 

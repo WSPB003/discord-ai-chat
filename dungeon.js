@@ -688,6 +688,8 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
   let antiHealUsed = false;
   let titanPowerUsed = false;
   let mindWardUsed = false;
+  let bossSlayerUsed = false;
+  let bossGodUsed = false;
   let ecoDirty = false;
   if (consumeBuff && ecoUser.buffs) {
     if (ecoUser.buffs.dragonBlood) {
@@ -715,6 +717,16 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
       mindWardUsed = true;
       ecoDirty = true;
     }
+    if (ecoUser.buffs.bossSlayer) {
+      delete ecoUser.buffs.bossSlayer;
+      bossSlayerUsed = true;
+      ecoDirty = true;
+    }
+    if (ecoUser.buffs.bossGodBuff) {
+      delete ecoUser.buffs.bossGodBuff;
+      bossGodUsed = true;
+      ecoDirty = true;
+    }
     if (ecoDirty) saveEconomy(eco);
   }
 
@@ -723,12 +735,19 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     (rUser.level - 1) * 10 +
     hpBuff +
     eq.bonusHp +
-    (dragonBloodUsed ? 50 : 0);
+    (dragonBloodUsed ? 50 : 0) +
+    (bossSlayerUsed ? 200 : 0) +
+    (bossGodUsed ? 350 : 0);
   const maxMp = 100 + eq.bonusMp;
   const bonusDmg = (rUser.level - 1) * 2 + wandInfo.totalDmg + eq.accBonusDmg;
   const totalDmgMult =
     (dragonBloodUsed ? 1.2 : 1.0) *
-    (1 + eq.dmgMult + (titanPowerUsed ? 0.45 : 0) + (mindWardUsed ? 0.3 : 0));
+    (1 +
+      eq.dmgMult +
+      (titanPowerUsed ? 0.45 : 0) +
+      (mindWardUsed ? 0.3 : 0) +
+      (bossSlayerUsed ? 0.75 : 0) +
+      (bossGodUsed ? 1.1 : 0));
 
   return {
     id: userId,
@@ -741,14 +760,26 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     dragonBloodMult: totalDmgMult,
     titanPowerUsed,
     dragonBloodUsed,
-    mindWardUsed,
+    mindWardUsed: mindWardUsed || bossGodUsed,
+    bossSlayerUsed,
+    bossGodUsed,
     eqDmgMult: eq.dmgMult,
-    armorPierce: eq.armorPierce || pierceRuneUsed,
-    antiHeal: Math.max(eq.antiHeal, antiHealUsed ? 0.8 : 0),
+    armorPierce: eq.armorPierce || pierceRuneUsed || bossSlayerUsed || bossGodUsed,
+    antiHeal: Math.max(
+      eq.antiHeal,
+      antiHealUsed ? 0.8 : 0,
+      bossGodUsed ? 0.9 : 0
+    ),
     lifesteal: eq.lifesteal,
     mpRegen: eq.mpRegen,
     bonusDmg,
-    bonusCrit: 0.1 + wandInfo.bonusCrit + eq.accBonusCrit + (titanPowerUsed ? 0.15 : 0),
+    bonusCrit:
+      0.1 +
+      wandInfo.bonusCrit +
+      eq.accBonusCrit +
+      (titanPowerUsed ? 0.15 : 0) +
+      (bossSlayerUsed ? 0.2 : 0) +
+      (bossGodUsed ? 0.25 : 0),
     hp: maxHp,
     maxHp,
     mp: maxMp,
@@ -763,7 +794,15 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     skipImmune: 0, // กันโดนขัดเทิร์นซ้ำติดกัน 2 เทิร์น
     loadout: skillSetup.dungeonLoadout,
     skillCds: {}, // skillKey -> remaining turns
-    buffUsed: hpBuff > 0 || dragonBloodUsed || pierceRuneUsed || antiHealUsed || titanPowerUsed || mindWardUsed,
+    buffUsed:
+      hpBuff > 0 ||
+      dragonBloodUsed ||
+      pierceRuneUsed ||
+      antiHealUsed ||
+      titanPowerUsed ||
+      mindWardUsed ||
+      bossSlayerUsed ||
+      bossGodUsed,
   };
 }
 
@@ -3837,7 +3876,9 @@ async function startSoloDungeon(
   activeSoloRuns.set(userId, run);
 
   const buffTags = [];
-  if (fighter.mindWardUsed) buffTags.push("🕯️ ผนึกสติ 100% + ดาเมจ +30%");
+  if (fighter.bossGodUsed) buffTags.push("🌌 ตราเทพ +110% DMG & กันจิต 100%");
+  if (fighter.bossSlayerUsed) buffTags.push("🔥 คลั่งสังหารบอส +75% DMG");
+  if (fighter.mindWardUsed && !fighter.bossGodUsed) buffTags.push("🕯️ ผนึกสติ 100% + ดาเมจ +30%");
   if (fighter.titanPowerUsed) buffTags.push("⚡ พลังไททัน +45%");
   if (fighter.dragonBloodUsed) buffTags.push("🐉 โลหิตมังกร +20%");
   else if (fighter.buffUsed && buffTags.length === 0) buffTags.push("✨ บัฟยาบำรุงทำงาน!");
