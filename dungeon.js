@@ -759,6 +759,8 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     skillNullified: 0, // ถูกลบล้างสกิลทั้งหมดจากบอสชั้น 29+ (ห้ามใช้สกิลตามจำนวนเทิร์น)
     mindControlled: false, // ถูกบอสดันเจี้ยนเครื่องรางยมทูตดึงไปอยู่ฝั่งบอส!
     mindImmune: 0, // ภูมิคุ้มกันครอบงำจิตใจชั่วคราวหลังหลุดออกมา
+    turnSkipped: 0, // ถูกบอสดันเจี้ยนใหม่ขัดเทิร์น (ข้ามคิวรอบถัดไป!)
+    skipImmune: 0, // กันโดนขัดเทิร์นซ้ำติดกัน 2 เทิร์น
     loadout: skillSetup.dungeonLoadout,
     skillCds: {}, // skillKey -> remaining turns
     buffUsed: hpBuff > 0 || dragonBloodUsed || pierceRuneUsed || antiHealUsed || titanPowerUsed || mindWardUsed,
@@ -1536,6 +1538,7 @@ const CONTROL_REFLECT_SKILLS = new Set([
 function formatFighterBuffs(f) {
   const tags = [];
   if (f.mindControlled) tags.push("🧠ฝั่งบอส");
+  if (f.turnSkipped > 0) tags.push("💫ขัดเทิร์น");
   if (f.mindWardUsed) tags.push("🕯️กันจิต100%");
   if (f.mindImmune > 0) tags.push(`✨กันจิต(${f.mindImmune})`);
   if (f.shield) tags.push("🛡️");
@@ -2412,6 +2415,7 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       a.mp = Math.min(a.maxMp, a.mp + 25);
       a.shield = true;
       a.skillNullified = 0;
+      a.turnSkipped = 0;
     }
     const fallenToRevive = allies.filter((a) => a.hp <= 0).slice(0, 2);
     for (const f of fallenToRevive) {
@@ -2545,14 +2549,62 @@ function tryHallowsMindPull(battle, targets, logs) {
   }
 }
 
+// เลือกผู้เล่นฝั่งดีที่จะถูกบอสดันเจี้ยนใหม่ "ขัดเทิร์น" (กันล็อกทั้งตี้และกันโดนซ้ำติดกัน 2 เทิร์น!)
+function applyTurnSkipToTargets(aliveTargets, requestedCount = 1, preferredTargets = null) {
+  const goodAlive = (aliveTargets || []).filter(
+    (t) => t.hp > 0 && !t.mindControlled
+  );
+  if (goodAlive.length === 0) return [];
+
+  const alreadySkipped = goodAlive.filter((t) => (t.turnSkipped || 0) > 0).length;
+  // ในตี้ 2+ คน: เหลือคนออกท่าได้อย่างน้อย 1 คนเสมอ เพื่อไม่ให้โดนล็อกทั้งตี้พร้อมกัน!
+  const maxTotalSkipped =
+    goodAlive.length >= 2 ? Math.max(1, goodAlive.length - 1) : 1;
+  const remainingSlots = Math.max(0, maxTotalSkipped - alreadySkipped);
+  const count = Math.min(requestedCount, remainingSlots);
+  if (count <= 0) return [];
+
+  const isEligible = (t) =>
+    t &&
+    t.hp > 0 &&
+    !t.mindControlled &&
+    (t.turnSkipped || 0) <= 0 &&
+    (t.skipImmune || 0) <= 0;
+
+  const picked = [];
+  if (Array.isArray(preferredTargets) && preferredTargets.length > 0) {
+    for (const p of preferredTargets) {
+      if (picked.length >= count) break;
+      if (isEligible(p) && !picked.includes(p)) {
+        p.turnSkipped = 1;
+        picked.push(p);
+      }
+    }
+  }
+
+  if (picked.length < count) {
+    const pool = goodAlive.filter((t) => isEligible(t) && !picked.includes(t));
+    while (picked.length < count && pool.length > 0) {
+      const idx = randInt(0, pool.length - 1);
+      const chosen = pool.splice(idx, 1)[0];
+      chosen.turnSkipped = 1;
+      picked.push(chosen);
+    }
+  }
+  return picked;
+}
+
 function applyBossTurn(battle, targets) {
   const logs = [];
   if (battle.bossHp <= 0) return logs;
 
-  // ลดภูมิคุ้มกันครอบงำจิตใจลง 1 เทิร์นสำหรับคนที่อยู่ฝั่งผู้เล่น
+  // ลดภูมิคุ้มกันครอบงำจิตใจ & กันโดนขัดเทิร์นซ้ำลง 1 เทิร์น
   for (const t of targets) {
     if (t.hp > 0 && !t.mindControlled && (t.mindImmune || 0) > 0) {
       t.mindImmune -= 1;
+    }
+    if (t.hp > 0 && (t.skipImmune || 0) > 0) {
+      t.skipImmune -= 1;
     }
   }
 
@@ -2726,6 +2778,9 @@ function applyBossTurn(battle, targets) {
   const isNightmare = Boolean(battle.spec.isNightmare);
   const isAbyssBoss = Boolean(battle.spec.isAbyssBoss);
   const isApexBoss = Boolean(battle.spec.isApexBoss);
+  const isNewDungeon = Boolean(
+    battle.spec?.isHallows || battle.spec?.isDeathEater
+  );
 
   // โหมดนรก (ชั้น 20+): บอส/มอนสเตอร์เลือดต่ำกว่า 50% เข้าโหมดคลั่งถาวร (+20% ATK)!
   if (
@@ -2791,6 +2846,193 @@ function applyBossTurn(battle, targets) {
     return logs;
   }
 
+  const NEW_DUNGEON_VARIED_SKILLS = [
+    "new_turn_disrupt",
+    "new_chain_barrage",
+    "new_mvp_suppress",
+    "new_reaper_execute",
+    "new_void_collapse",
+    "new_twin_curse",
+  ];
+
+  // ⚔️ ชุดท่าโจมตีหลากหลาย + ขัดเทิร์นผู้เล่น (เฉพาะดันเจี้ยนใหม่: เครื่องรางยมทูต & ป้อมผู้เสพความตาย!)
+  const runNewDungeonVariedSkill = (picked) => {
+    const isHL = Boolean(battle.spec?.isHallows);
+
+    // 1) ⚡💫 คลื่นสยบจังหวะ / ระฆังหยุดสติ (ตีหมู่ AoE + สูบ MP + ขัดเทิร์นผู้เล่น 1–3 คน!)
+    if (picked === "new_turn_disrupt") {
+      const hits = [];
+      const mult = alive.length > 1 ? 0.85 : 1.15;
+      for (const t of alive) {
+        const res = applyHitToTarget(t, Math.round(baseRoll * mult));
+        t.mp = Math.max(0, t.mp - 20);
+        hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+      }
+      const wantSkip = alive.length >= 7 ? 3 : alive.length >= 4 ? 2 : 1;
+      const skipped = applyTurnSkipToTargets(alive, wantSkip);
+      const skipNote =
+        skipped.length > 0
+          ? ` + 💫 **ขัดเทิร์นข้ามคิว:** ${skipped.map((x) => `**${x.name}**`).join(", ")}!`
+          : "";
+      const skillTitle = isHL
+        ? "ระฆังหยุดสติยมทูต (ตีหมู่ + ขัดเทิร์น!!)"
+        : "คำสาปตรึงร่างหมู่ Petrificus Maxima (ตีหมู่ + ขัดเทิร์น!!)";
+      logs.push(
+        `⚡💫 **${battle.spec.enemyName}** ปลดปล่อย **${skillTitle}** สูบ -20 MP${skipNote} → ${hits.join(" | ")}`
+      );
+      return true;
+    }
+
+    // 2) 🌩️ พายุอสุนีสุ่มฟาด (ยิงสายฟ้าสุ่ม 4–5 นัดซ้อน โดนซ้ำคนเดิมได้ + ขัดเทิร์น 1 คน!)
+    if (picked === "new_chain_barrage") {
+      const boltCount = battle.spec.isBoss ? 5 : 4;
+      const hitMap = new Map();
+      const victimSet = new Set();
+      for (let i = 0; i < boltCount; i++) {
+        const livingNow = alive.filter((t) => t.hp > 0);
+        if (livingNow.length === 0) break;
+        const t = livingNow[randInt(0, livingNow.length - 1)];
+        const res = applyHitToTarget(t, Math.round(baseRoll * 0.62), {
+          pierceShield: true,
+        });
+        victimSet.add(t);
+        const prev = hitMap.get(t.id) || { name: t.name, dmg: 0, hits: 0, ko: "" };
+        prev.dmg += res.dmg;
+        prev.hits += 1;
+        if (t.hp <= 0) prev.ko = " 💀";
+        hitMap.set(t.id, prev);
+      }
+      const skipped = applyTurnSkipToTargets(alive, 1, [...victimSet]);
+      const skipNote =
+        skipped.length > 0
+          ? ` + 💫 **ช็อตขัดเทิร์น:** **${skipped[0].name}**!`
+          : "";
+      const summary = [...hitMap.values()]
+        .map((v) => `**${v.name}** -${v.dmg}${v.hits > 1 ? ` (×${v.hits})` : ""}${v.ko}`)
+        .join(" | ");
+      logs.push(
+        `🌩️⚡ **${battle.spec.enemyName}** กระหน่ำ **พายุอสุนีสุ่มฟาด ${boltCount} สาย!!**${skipNote} → ${summary}`
+      );
+      return true;
+    }
+
+    // 3) 🎯⏳ พันธนาการข่มจอมเวท (ล็อกเป้าผู้เล่นที่ดาเมจ/เลเวลแรงสุด + ดันคูลดาวน์ +1 + ขัดเทิร์น!)
+    if (picked === "new_mvp_suppress") {
+      const sortedByPower = [...alive].sort(
+        (a, b) =>
+          (b.bonusDmg || 0) * (b.dragonBloodMult || 1) +
+          (b.level || 1) * 5 -
+          ((a.bonusDmg || 0) * (a.dragonBloodMult || 1) + (a.level || 1) * 5)
+      );
+      const targetCount = alive.length >= 5 ? 2 : 1;
+      const mvps = sortedByPower.slice(0, targetCount);
+      const hits = [];
+      for (const mvp of mvps) {
+        const res = applyHitToTarget(mvp, Math.round(baseRoll * 1.25), {
+          pierceShield: true,
+        });
+        for (const sKey of mvp.loadout || []) {
+          mvp.skillCds[sKey] = Math.max(mvp.skillCds[sKey] || 0, 1);
+        }
+        hits.push(`**${mvp.name}** -${res.dmg}${res.ko}`);
+      }
+      const skipped = applyTurnSkipToTargets(alive, targetCount, mvps);
+      const skipNote =
+        skipped.length > 0
+          ? ` + 💫 **ขัดเทิร์นตัวแบก:** ${skipped.map((x) => `**${x.name}**`).join(", ")}!`
+          : "";
+      logs.push(
+        `🎯⏳ **${battle.spec.enemyName}** ล็อกเป้าตัวตึง! ร่าย **พันธนาการข่มจอมเวท** ดันคูลดาวน์สกิล +1${skipNote} → ${hits.join(" | ")}`
+      );
+      return true;
+    }
+
+    // 4) 🩸🎯 คมเคียวปลิดชีพคนเลือดน้อย (เจาะเกราะ 100% ใส่คนที่เลือดน้อยสุด — ถ้าฆ่าได้บอสฮีลตัวเอง!)
+    if (picked === "new_reaper_execute") {
+      const sortedByLowHp = [...alive].sort((a, b) => a.hp - b.hp);
+      const count = alive.length >= 5 ? 2 : 1;
+      const preyList = sortedByLowHp.slice(0, count);
+      const hits = [];
+      let killedAny = false;
+      for (const prey of preyList) {
+        const res = applyHitToTarget(prey, Math.round(baseRoll * 1.35), {
+          pierceShield: "full",
+        });
+        if (prey.hp <= 0) killedAny = true;
+        hits.push(`**${prey.name}** -${res.dmg}${res.ko}`);
+      }
+      let healNote = "";
+      if (killedAny) {
+        const rawHeal = Math.min(8000, Math.max(150, Math.round(battle.bossMaxHp * 0.08)));
+        const { actual, antiNote } = applyBossHealWithAntiHeal(rawHeal);
+        healNote = ` • 💀 **เก็บวิญญาณสำเร็จ! บอสฮีล +${fmt(actual)} HP**${antiNote}`;
+      }
+      logs.push(
+        `🩸🎯 **${battle.spec.enemyName}** หวด **คมเคียวปลิดชีพ** ล็อกเป้าคนเลือดน้อยสุด (เจาะเกราะ 100%!) → ${hits.join(" | ")}${healNote}`
+      );
+      return true;
+    }
+
+    // 5) 🌑 หลุมดำสูบพลัง & ล้างเกราะ (AoE ล้างเกราะ + ลบบัฟเสริมพลัง + สูบ -35 MP + บอสกางเกราะเวท!)
+    if (picked === "new_void_collapse") {
+      battle.bossShield = 1;
+      const hits = [];
+      const mult = alive.length > 1 ? 0.85 : 1.15;
+      for (const t of alive) {
+        t.shield = false;
+        t.empowered = false;
+        t.mp = Math.max(0, t.mp - 35);
+        const res = applyHitToTarget(t, Math.round(baseRoll * mult));
+        hits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+      }
+      logs.push(
+        `🌑🌀 **${battle.spec.enemyName}** เปิด **หลุมดำสูบอาคม!!** ล้างเกราะ & บัฟทั้งหมด + สูบ **-35 MP** ทุกคน + กาง **🛡️ เกราะเวทบอส (-50%)** → ${hits.join(" | ")}`
+      );
+      return true;
+    }
+
+    // 6) 🔥❄️ เพลิงน้ำแข็งคู่พิฆาต (แบ่งครึ่งตี้: ครึ่งแรกโดนไฟเจาะเกราะ / ครึ่งหลังโดนน้ำแข็งสูบ MP + ขัดเทิร์น!)
+    if (picked === "new_twin_curse") {
+      if (alive.length === 1) {
+        const t = alive[0];
+        const r1 = applyHitToTarget(t, Math.round(baseRoll * 0.7), { pierceShield: true });
+        const r2 = t.hp > 0 ? applyHitToTarget(t, Math.round(baseRoll * 0.6)) : { dmg: 0, ko: "" };
+        t.mp = Math.max(0, t.mp - 25);
+        const skipped = applyTurnSkipToTargets(alive, 1, [t]);
+        const skipNote = skipped.length > 0 ? " + 💫 **โดนแช่แข็งขัดเทิร์น!**" : "";
+        logs.push(
+          `🔥❄️ **${battle.spec.enemyName}** กระหน่ำ **เพลิงน้ำแข็งคู่พิฆาต** ใส่ **${t.name}** -${r1.dmg} (🔥) & -${r2.dmg} (❄️) + สูบ -25 MP${skipNote}${t.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
+        );
+        return true;
+      }
+      const mid = Math.ceil(alive.length / 2);
+      const fireGroup = alive.slice(0, mid);
+      const iceGroup = alive.slice(mid);
+      const fireHits = [];
+      const iceHits = [];
+      for (const t of fireGroup) {
+        const res = applyHitToTarget(t, Math.round(baseRoll * 1.05), { pierceShield: true });
+        fireHits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+      }
+      for (const t of iceGroup) {
+        const res = applyHitToTarget(t, Math.round(baseRoll * 0.75));
+        t.mp = Math.max(0, t.mp - 25);
+        iceHits.push(`**${t.name}** -${res.dmg}${res.ko}`);
+      }
+      const skipped = applyTurnSkipToTargets(alive, 1, iceGroup);
+      const skipNote =
+        skipped.length > 0 ? ` + 💫 **แช่แข็งขัดเทิร์น:** **${skipped[0].name}**!` : "";
+      logs.push(
+        `🔥❄️ **${battle.spec.enemyName}** ปลดปล่อย **เพลิงน้ำแข็งคู่พิฆาต!!**${skipNote}\n` +
+          `• 🔥 เผาเจาะเกราะ: ${fireHits.join(" | ")}\n` +
+          `• ❄️ เยือกแข็ง (-25 MP): ${iceHits.join(" | ")}`
+      );
+      return true;
+    }
+
+    return false;
+  };
+
   const runBossMainAction = () => {
   // =========================================================
   // 🌌 บอสอเวจี (บอสชั้น 25, 29, 30): สกิลระดับเรดบอสโคตรโหดครบชุด!
@@ -2805,6 +3047,10 @@ function applyBossTurn(battle, targets) {
       "abyss_legendary_spell",
       "abyss_aoe_cataclysm",
     ];
+    if (isNewDungeon) {
+      // เฉพาะบอสดันเจี้ยนใหม่: เพิ่มชุดท่าหลากหลาย + ท่าขัดเทิร์นผู้เล่น!
+      abyssSkillPool.push(...NEW_DUNGEON_VARIED_SKILLS, "new_turn_disrupt");
+    }
     if (isApexBoss) {
       // บอสชั้น 29–30: เพิ่มสกิลสุดโหด "ลบล้างสกิลผู้เล่นทั้งหมด" และ "กระจกสะท้อนสกิล 100%" (น้ำหนักสูง!)
       abyssSkillPool.push(
@@ -2824,6 +3070,10 @@ function applyBossTurn(battle, targets) {
     // บอสชั้น 29+ ออกสกิลพิเศษทุกเทิร์น 100%! (ชั้น 25 ออก 85% / เทิร์นคู่ 100%)
     if (isApexBoss || battle.turn % 2 === 0 || Math.random() < 0.85) {
       const picked = abyssSkillPool[randInt(0, abyssSkillPool.length - 1)];
+
+      if (isNewDungeon && runNewDungeonVariedSkill(picked)) {
+        return logs;
+      }
 
       // 0A) 🌀 ม่านลบล้างอาคมสูงสุด (บอสชั้น 29+): ลบล้างบัฟ + ผนึกสกิลผู้เล่นทั้งหมด + รีเซ็ตคูลดาวน์ + ล้างดีบัฟบนบอส + ตีหมู่ AoE!
       if (picked === "apex_nullify_all") {
@@ -3108,10 +3358,12 @@ function applyBossTurn(battle, targets) {
     return logs;
   }
 
-  // โหมดนรก (ชั้น 20+) ใช้สกิลบอสหลากหลายทุก 2 เทิร์น (ชั้น 1-19 ใช้ท่าไม้ตายทุก 3 เทิร์นเหมือนเดิม)
-  const isSpecial = isNightmare
-    ? battle.turn % 2 === 0
-    : battle.turn % 3 === 0;
+  // โหมดนรก (ชั้น 20+) ใช้สกิลบอสหลากหลายทุก 2 เทิร์น (ดันเจี้ยนใหม่: ออกท่าหลากหลาย + ขัดเทิร์นได้ทุกเทิร์น 60% / บอส 100%!)
+  const isSpecial = isNewDungeon
+    ? battle.spec.isBoss || battle.turn % 2 === 0 || Math.random() < 0.6
+    : isNightmare
+      ? battle.turn % 2 === 0
+      : battle.turn % 3 === 0;
 
   if (isNightmare && isSpecial) {
     const skillPool = [
@@ -3121,6 +3373,9 @@ function applyBossTurn(battle, targets) {
       "aoe_frostwave",
       "signature",
     ];
+    if (isNewDungeon) {
+      skillPool.push(...NEW_DUNGEON_VARIED_SKILLS, "new_turn_disrupt");
+    }
     // โหมดนรกชั้น 20+: ถ้าเลือดบอสลดต่ำกว่า 85% มีโอกาสใช้สกิลฮีลฟื้นเลือดตัวเอง (สูงสุด 3 ครั้ง/รอบ)
     if (
       battle.bossHp < Math.floor(battle.bossMaxHp * 0.85) &&
@@ -3129,6 +3384,10 @@ function applyBossTurn(battle, targets) {
       skillPool.push("boss_heal");
     }
     const picked = skillPool[randInt(0, skillPool.length - 1)];
+
+    if (isNewDungeon && runNewDungeonVariedSkill(picked)) {
+      return logs;
+    }
 
     // 0) ฟื้นฟูศาสตร์มืด (บอสฮีลเลือดตัวเอง +14% Max HP + ล้างดีบัฟลด 1 เทิร์น!)
     if (picked === "boss_heal") {
@@ -3320,9 +3579,16 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null, battle 
     : [];
   const hasMindCurse =
     controlledList.length > 0 || Boolean(battle?.soloMindShadow);
-  const goodAliveCount = Array.isArray(allies)
-    ? allies.filter((a) => a.hp > 0 && !a.mindControlled).length
-    : 1;
+  const goodAliveAll = Array.isArray(allies)
+    ? allies.filter((a) => a.hp > 0 && !a.mindControlled)
+    : [];
+  const goodCanAct = goodAliveAll.filter((a) => (a.turnSkipped || 0) <= 0);
+  const goodAliveCount =
+    goodCanAct.length > 0
+      ? goodCanAct.length
+      : goodAliveAll.length > 0
+        ? goodAliveAll.length
+        : 1;
   const votesCount = battle?.curseBreakVotes?.size || 0;
   const bestScroll = getBestScrollInInventory(fighter.id);
   const tail = suffix ? `:${suffix}` : "";
@@ -3775,9 +4041,12 @@ function buildPartyBattlePayload(party, logText = "") {
       : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`;
 
   const memberFields = buildPartyMemberFields(party);
-  const goodAliveCount = party.fighters.filter(
+  const goodAliveAll = party.fighters.filter(
     (f) => f.hp > 0 && !f.mindControlled
-  ).length;
+  );
+  const goodCanAct = goodAliveAll.filter((f) => (f.turnSkipped || 0) <= 0);
+  const goodAliveCount =
+    goodCanAct.length > 0 ? goodCanAct.length : goodAliveAll.length;
   const voteCount = party.curseBreakVotes?.size || 0;
   const ritualLine =
     voteCount > 0
@@ -3972,6 +4241,24 @@ function schedulePartyTurnTimeout(party) {
   party.turnTimeout.unref?.();
 }
 
+// หาผู้เล่นฝั่งดีคนถัดไปที่พร้อมออกท่า (ถ้าใครโดนบอสขัดเทิร์น -> ข้ามคิวทันทีและติดกันโดนซ้ำ 1 เทิร์น!)
+function findNextActingPlayerIndex(party, startIndex, logs) {
+  for (let i = startIndex; i < party.fighters.length; i++) {
+    const f = party.fighters[i];
+    if (!f || f.hp <= 0 || f.mindControlled) continue;
+    if ((f.turnSkipped || 0) > 0) {
+      f.turnSkipped -= 1;
+      f.skipImmune = 1;
+      logs.push(
+        `💫 **${f.name}** ถูกบอส **ขัดเทิร์น!!** เสียจังหวะข้ามคิวในรอบนี้ทันที!`
+      );
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
 async function advancePartyTurn(
   party,
   interaction = null,
@@ -3987,16 +4274,10 @@ async function advancePartyTurn(
     return;
   }
 
-  // หาคนถัดไปฝั่งผู้เล่นที่ยังมีชีวิตและไม่ได้ถูกครอบงำอยู่ในรอบนี้
-  let nextIdx = -1;
-  if (!forceBossTurn) {
-    for (let i = party.turnIndex + 1; i < party.fighters.length; i++) {
-      if (party.fighters[i].hp > 0 && !party.fighters[i].mindControlled) {
-        nextIdx = i;
-        break;
-      }
-    }
-  }
+  // หาคนถัดไปฝั่งผู้เล่นที่ยังมีชีวิต ไม่ถูกครอบงำ และไม่โดนขัดเทิร์นในรอบนี้
+  let nextIdx = forceBossTurn
+    ? -1
+    : findNextActingPlayerIndex(party, party.turnIndex + 1, logs);
 
   // ถ้าครบทุกคนในฝั่งผู้เล่นแล้ว (หรือทั้งทีมกด 🕯️ ปลดคำสาปจิตใจจบเทิร์นทันที) -> บอสโจมตี + ขึ้นเทิร์นใหม่!
   if (forceBossTurn || nextIdx === -1) {
@@ -4017,7 +4298,33 @@ async function advancePartyTurn(
     }
 
     party.turn += 1;
-    nextIdx = party.fighters.findIndex((f) => f.hp > 0 && !f.mindControlled);
+    nextIdx = findNextActingPlayerIndex(party, 0, logs);
+
+    // กรณีผู้รอดชีวิตเหลือคนเดียวแล้วโดนขัดเทิร์น -> บอสฉวยโอกาสฟาดซ้ำ 1 ที (×0.75) แล้วคืนคิวให้เล่นต่อ (ไม่ค้าง!)
+    if (nextIdx === -1) {
+      const lone = party.fighters.find((f) => f.hp > 0 && !f.mindControlled);
+      if (lone) {
+        let followDmg = Math.round(
+          randInt(party.spec.minDmg, party.spec.maxDmg) * 0.75
+        );
+        if (lone.shield) {
+          followDmg = Math.max(1, Math.round(followDmg * 0.45));
+          lone.shield = false;
+        }
+        if (lone.armorReduce > 0) {
+          followDmg = Math.max(1, Math.round(followDmg * (1 - lone.armorReduce)));
+        }
+        lone.hp = Math.max(0, lone.hp - followDmg);
+        logs.push(
+          `⚡ **${party.spec.enemyName}** ฉวยจังหวะที่ **${lone.name}** โดนขัดเทิร์นฟาดซ้ำ **-${fmt(followDmg)} HP**!${lone.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
+        );
+      }
+      if (!party.fighters.some((f) => f.hp > 0 && !f.mindControlled)) {
+        await finishPartyDungeon(party, false, interaction, logs);
+        return;
+      }
+      nextIdx = party.fighters.findIndex((f) => f.hp > 0 && !f.mindControlled);
+    }
   }
 
   party.turnIndex = nextIdx;
@@ -4486,6 +4793,33 @@ async function handleDungeonInteraction(interaction) {
     if (!freeAction && run.bossHp > 0 && run.fighter.hp > 0) {
       logs.push(...applyBossTurn(run, [run.fighter]));
       run.turn += 1;
+
+      // 💫 โหมดเดี่ยวดันเจี้ยนใหม่: ถ้าบอสขัดเทิร์นผู้เล่น -> เสียจังหวะ 1 รอบและบอสฉวยโอกาสฟาดซ้ำทันที!
+      if (
+        run.bossHp > 0 &&
+        run.fighter.hp > 0 &&
+        (run.fighter.turnSkipped || 0) > 0
+      ) {
+        run.fighter.turnSkipped -= 1;
+        run.fighter.skipImmune = 1;
+        let followDmg = Math.round(
+          randInt(run.spec.minDmg, run.spec.maxDmg) * 0.75
+        );
+        if (run.fighter.shield) {
+          followDmg = Math.max(1, Math.round(followDmg * 0.45));
+          run.fighter.shield = false;
+        }
+        if (run.fighter.armorReduce > 0) {
+          followDmg = Math.max(
+            1,
+            Math.round(followDmg * (1 - run.fighter.armorReduce))
+          );
+        }
+        run.fighter.hp = Math.max(0, run.fighter.hp - followDmg);
+        logs.push(
+          `💫 **${run.fighter.name}** ถูกบอส **ขัดเทิร์น!!** เสียจังหวะขยับตัวไม่ได้ 1 รอบ — **${run.spec.enemyName}** ฉวยโอกาสฟาดซ้ำทันที **-${fmt(followDmg)} HP**!${run.fighter.hp <= 0 ? " 💀 *(หมดสติ!)*" : ""}`
+        );
+      }
     }
 
     // ชนะ!
@@ -4908,9 +5242,11 @@ async function handleDungeonInteraction(interaction) {
         party.curseBreakVotes = new Set();
       }
       party.curseBreakVotes.add(cur.id);
-      const goodAlive = party.fighters.filter(
+      const goodAliveAll = party.fighters.filter(
         (f) => f.hp > 0 && !f.mindControlled
       );
+      const goodCanAct = goodAliveAll.filter((f) => (f.turnSkipped || 0) <= 0);
+      const goodAlive = goodCanAct.length > 0 ? goodCanAct : goodAliveAll;
       const allVoted = goodAlive.every((f) => party.curseBreakVotes.has(f.id));
 
       if (allVoted) {
@@ -5007,6 +5343,8 @@ module.exports = {
   grantDungeonVictoryRewards,
   applyPlayerMove,
   applyBossTurn,
+  applyTurnSkipToTargets,
+  findNextActingPlayerIndex,
   buildCombatButtons,
   buildPartyMemberFields,
   isDungeonCommand,
