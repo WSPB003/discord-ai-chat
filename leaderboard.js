@@ -165,8 +165,8 @@ const CATEGORIES = {
   dungeon: {
     key: "dungeon",
     emoji: "🏰",
-    name: "ผู้พิชิตหอคอยดันเจี้ยน",
-    short: "ดันเจี้ยน & เลเวล",
+    name: "ผู้พิชิตหอคอยฮอกวอตส์ (30 ชั้น)",
+    short: "หอคอยฮอกวอตส์",
     color: 0x9b59b6,
     getRows() {
       const data = loadRpgStats();
@@ -180,6 +180,68 @@ const CATEGORIES = {
           runs: Number(u.clearedRuns) || 0,
         }))
         .filter((r) => r.highest > 0 || r.level > 1)
+        .sort((a, b) => {
+          if (b.highest !== a.highest) return b.highest - a.highest;
+          if (b.level !== a.level) return b.level - a.level;
+          return b.bosses - a.bosses;
+        });
+    },
+    formatRow(r) {
+      return `**ชั้น ${r.highest}/30** • **Lv.${r.level}** *(บอส ${r.bosses} ตัว)*`;
+    },
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **ชั้น ${r.highest}/30 • Lv.${r.level}**`;
+    },
+  },
+
+  dungeon_de: {
+    key: "dungeon_de",
+    emoji: "☠️",
+    name: "ผู้พิชิตป้อมผู้เสพความตาย (50 ชั้น)",
+    short: "ป้อมผู้เสพความตาย",
+    color: 0xc0392b,
+    getRows() {
+      const data = loadRpgStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          highest: Number(u.deHighestCleared) || 0,
+          level: Number(u.level) || 1,
+          bosses: Number(u.bossesKilled) || 0,
+        }))
+        .filter((r) => r.highest > 0)
+        .sort((a, b) => {
+          if (b.highest !== a.highest) return b.highest - a.highest;
+          if (b.level !== a.level) return b.level - a.level;
+          return b.bosses - a.bosses;
+        });
+    },
+    formatRow(r) {
+      return `**ชั้น ${r.highest}/50** • **Lv.${r.level}** *(บอส ${r.bosses} ตัว)*`;
+    },
+    formatTop1(r, ctx) {
+      return `${formatUserLabel(r.uid, ctx)} — **ชั้น ${r.highest}/50 • Lv.${r.level}**`;
+    },
+  },
+
+  dungeon_hl: {
+    key: "dungeon_hl",
+    emoji: "🕯️",
+    name: "ผู้พิชิตเครื่องรางยมทูต (30 ชั้น)",
+    short: "เครื่องรางยมทูต",
+    color: 0x1abc9c,
+    getRows() {
+      const data = loadRpgStats();
+      return Object.entries(data)
+        .filter(([uid, u]) => uid && !uid.startsWith("__") && u)
+        .map(([uid, u]) => ({
+          uid,
+          highest: Number(u.hlHighestCleared) || 0,
+          level: Number(u.level) || 1,
+          bosses: Number(u.bossesKilled) || 0,
+        }))
+        .filter((r) => r.highest > 0)
         .sort((a, b) => {
           if (b.highest !== a.highest) return b.highest - a.highest;
           if (b.level !== a.level) return b.level - a.level;
@@ -381,6 +443,8 @@ const CATEGORIES = {
 const CATEGORY_ORDER = [
   "wealth",
   "dungeon",
+  "dungeon_de",
+  "dungeon_hl",
   "pvp",
   "casino",
   "heist",
@@ -434,23 +498,47 @@ function buildLeaderboardPanelPayload(ctx = {}) {
           .join("\n")
       : "*ยังไม่มีข้อมูล*";
 
-  // 3) Top 5 หอคอยดันเจี้ยน
+  // 3) Top 5 หอคอยฮอกวอตส์ (30 ชั้น)
   const dungeonRows = CATEGORIES.dungeon.getRows().slice(0, 5);
   const dungeonText =
     dungeonRows.length > 0
       ? dungeonRows
           .map(
             (r, i) =>
-              `${medals[i]} ${formatUserLabel(r.uid, ctx)} — **ชั้น ${r.highest}** (Lv.${r.level})`
+              `${medals[i]} ${formatUserLabel(r.uid, ctx)} — **ชั้น ${r.highest}/30** (Lv.${r.level})`
           )
           .join("\n")
       : "*ยังไม่มีข้อมูล*";
+
+  // 4) Top 5 ป้อมผู้เสพความตาย (50 ชั้น)
+  const deRows = CATEGORIES.dungeon_de.getRows().slice(0, 5);
+  const deText =
+    deRows.length > 0
+      ? deRows
+          .map(
+            (r, i) =>
+              `${medals[i]} ${formatUserLabel(r.uid, ctx)} — **ชั้น ${r.highest}/50** (Lv.${r.level})`
+          )
+          .join("\n")
+      : "*ยังไม่มีผู้พิชิต*";
+
+  // 5) Top 5 เครื่องรางยมทูต (30 ชั้น)
+  const hlRows = CATEGORIES.dungeon_hl.getRows().slice(0, 5);
+  const hlText =
+    hlRows.length > 0
+      ? hlRows
+          .map(
+            (r, i) =>
+              `${medals[i]} ${formatUserLabel(r.uid, ctx)} — **ชั้น ${r.highest}/30** (Lv.${r.level})`
+          )
+          .join("\n")
+      : "*ยังไม่มีผู้พิชิต*";
 
   const embed = new EmbedBuilder()
     .setTitle("🏆 หอเกียรติยศฮอกวอตส์ | Hogwarts Hall of Fame Dashboard")
     .setDescription(
       "กระดานจัดอันดับสดของพ่อมดแม่มดทั่วเซิร์ฟเวอร์ — เลือกหมวดจากเมนูด้านล่างเพื่อดู **Top 10** หรือกด **`🔍 อันดับของฉัน`** เพื่อเช็กอันดับตัวเองครบทุกสาย!\n\n" +
-        "**👑 ทำเนียบแชมป์อันดับ 1 ประจำเซิร์ฟเวอร์ (8 สาย):**\n" +
+        `**👑 ทำเนียบแชมป์อันดับ 1 ประจำเซิร์ฟเวอร์ (${CATEGORY_ORDER.length} สาย):**\n` +
         champLines.join("\n")
     )
     .addFields(
@@ -460,8 +548,18 @@ function buildLeaderboardPanelPayload(ctx = {}) {
         inline: true,
       },
       {
-        name: "🏰 Top 5 พิชิตหอคอยดันเจี้ยน",
+        name: "🏰 Top 5 หอคอยฮอกวอตส์ (30 ชั้น)",
         value: dungeonText,
+        inline: true,
+      },
+      {
+        name: "☠️ Top 5 ป้อมผู้เสพความตาย (50 ชั้น)",
+        value: deText,
+        inline: true,
+      },
+      {
+        name: "🕯️ Top 5 เครื่องรางยมทูต (30 ชั้น)",
+        value: hlText,
         inline: true,
       }
     )
@@ -517,6 +615,8 @@ async function buildLeaderboardPanelPayloadResolved(ctx = {}) {
   }
   for (const r of CATEGORIES.wealth.getRows().slice(0, 5)) idsToWarm.push(r.uid);
   for (const r of CATEGORIES.dungeon.getRows().slice(0, 5)) idsToWarm.push(r.uid);
+  for (const r of CATEGORIES.dungeon_de.getRows().slice(0, 5)) idsToWarm.push(r.uid);
+  for (const r of CATEGORIES.dungeon_hl.getRows().slice(0, 5)) idsToWarm.push(r.uid);
   await warmUserNames(idsToWarm, ctx);
   return buildLeaderboardPanelPayload(ctx);
 }
@@ -657,6 +757,14 @@ const CAT_ALIASES = {
   lv: "dungeon",
   ดัน: "dungeon",
   ดันเจี้ยน: "dungeon",
+  deatheater: "dungeon_de",
+  de: "dungeon_de",
+  ผู้เสพ: "dungeon_de",
+  ป้อม: "dungeon_de",
+  hallows: "dungeon_hl",
+  hl: "dungeon_hl",
+  ยมทูต: "dungeon_hl",
+  เครื่องราง: "dungeon_hl",
   pvp: "pvp",
   duel: "pvp",
   ประลอง: "pvp",
