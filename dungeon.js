@@ -1606,10 +1606,15 @@ const SELF_SUPPORT_SKILLS = new Set([
   "phoenix_song",
   "spec_merlin_sanctuary",
   "spec_ctrl_chrono_rewind",
+  "spec_ctrl_time_dominion",
   "spec_sup_divine_mend",
   "spec_sup_phoenix_rebirth",
+  "spec_sup_holy_grace",
+  "spec_sup_immortal_vow",
   "spec_sup_mana_fountain",
   "spec_sup_mind_aegis",
+  "spec_sup_war_banner",
+  "spec_sup_citadel_blessing",
 ]);
 
 const CONTROL_REFLECT_SKILLS = new Set([
@@ -1936,7 +1941,9 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
         moveType === "celestial_bolt" ||
         moveType === "dragon_heavens" ||
         moveType === "spec_supernova" ||
-        moveType === "spec_dest_solar_flare";
+        moveType === "spec_dest_solar_flare" ||
+        moveType === "spec_dest_phoenix_cataclysm" ||
+        moveType === "spec_dark_doomsday";
       if (shattersShield) {
         battle.bossShield = 0;
         notes.push("💥 ทะลุ & ทำลายเกราะเวทบอส!");
@@ -1945,8 +1952,13 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
         moveType === "abyss_rend" ||
         moveType === "spec_soul_eclipse" ||
         moveType === "spec_dest_thunder_spear" ||
+        moveType === "spec_dest_railgun_bolt" ||
+        moveType === "spec_dest_zeus_wrath" ||
         moveType === "spec_dark_crimson_pact" ||
-        moveType === "spec_dark_oblivion"
+        moveType === "spec_dark_vampiric_nova" ||
+        moveType === "spec_dark_immortal_drain" ||
+        moveType === "spec_dark_oblivion" ||
+        moveType === "spec_dark_soul_shackle"
       ) {
         notes.push("🗡️ เจาะเกราะ 100%!");
       } else {
@@ -2036,7 +2048,8 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
       battle.bossSkillReflect > 0 &&
       !SELF_SUPPORT_SKILLS.has(moveType) &&
       moveType !== "spec_time_shatter" &&
-      moveType !== "spec_ctrl_mirror_break"
+      moveType !== "spec_ctrl_mirror_break" &&
+      moveType !== "spec_ctrl_void_dispel"
     ) {
       const floorMult = battle.spec?.floor >= 30 ? 1.55 : 1.35;
       const rawReflect = Math.round(
@@ -2847,6 +2860,308 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 2);
     logs.push(
       `🕳️☠️ **${fighter.name}** ปลดปล่อย **[ย่อย: คำสาปพิฆาต] ห้วงอเวจีดับสูญ!!** เจาะเกราะ **${fmt(dmg)} ดาเมจ** *(โบนัส ${debuffCount} ดีบัฟ ×${debuffMult.toFixed(2)})* + ตัดฮีล 100%!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  // ===== 🌿 เพิ่มอีก 16 คาถาสายย่อยขั้น 3 & ขั้น 4 (รวมสายย่อยละ 4 ท่า • 36 ท่าเฉพาะทาง!) =====
+  if (moveType === "spec_dest_magma_eruption") {
+    const detonate = (battle.bossBurn || 0) > 0 ? 1.3 : 1.0;
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(54, 70) + fighter.bonusDmg) * 5.8 * detonate),
+      0.25
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 5);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 4);
+    logs.push(
+      `🌋🔥 **${fighter.name}** ปะทุ **[ย่อย: เพลิงผลาญ] ภูเขาไฟระเบิดปฐพี!!** ซัด **${fmt(dmg)} ดาเมจ**${detonate > 1 ? " 💥*(ระเบิดไฟซ้ำ +30%!)*" : ""} + เผา 5 ตา + เปราะ 4 ตา!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dest_phoenix_cataclysm") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(64, 84) + fighter.bonusDmg) * 8.0),
+      0.35
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 5);
+    const healSelf = Math.round(fighter.maxHp * 0.25);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + healSelf);
+    fighter.shield = true;
+    logs.push(
+      `🔥👑 **${fighter.name}** ปลดปล่อยท่าสูงสุด **[ย่อย: เพลิงผลาญ] เพลิงจักรพรรดิเผาฟ้า!!** ทำลายเกราะเวท **${fmt(dmg)} ดาเมจมหึมา!!** + เผา 5 ตา + ฮีลตัวเอง +25% HP & กางเกราะ!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dest_railgun_bolt") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(54, 70) + fighter.bonusDmg) * 5.4),
+      0.6
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    fighter.mp = Math.min(fighter.maxMp, fighter.mp + 40);
+    logs.push(
+      `⚡💥 **${fighter.name}** ยิง **[ย่อย: อัสนีคริ] อัสนีทลายมิติ!!** เจาะเกราะ 100% **${fmt(dmg)} ดาเมจ!!** + ฟื้น +40 MP!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dest_zeus_wrath") {
+    fighter.luckyCrit = true; // การันตีคริ 100% ท่านี้!
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(66, 86) + fighter.bonusDmg) * 8.4),
+      0.5
+    );
+    fighter.luckyCrit = true; // การันตีคริ 100% ในตาหน้าอีกที!
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    logs.push(
+      `🌩️👑 **${fighter.name}** อัญเชิญท่าสูงสุด **[ย่อย: อัสนีคริ] ทัณฑ์เทพอัสนีพิพากษา!!** เจาะเกราะ 100% คริการันตี **${fmt(dmg)} ดาเมจ!!** + ตาหน้าคริ 100% อีกครั้ง!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_ctrl_absolute_zero") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(48, 62) + fighter.bonusDmg) * 4.6),
+      0.15
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossStun = 1;
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 4);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 3);
+    logs.push(
+      `🧊❄️ **${fighter.name}** ปลดปล่อย **[ย่อย: เหมันต์] ศูนย์องศาสัมบูรณ์!!** ซัด **${fmt(dmg)} ดาเมจ** + **แช่แข็งบอส 100%** + เปราะ 4 ตา + อ่อนแรง 3 ตา!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_ctrl_ice_age") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(54, 70) + fighter.bonusDmg) * 6.2),
+      0.2
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    if ((battle.bossChronoImmune || 0) <= 0) {
+      battle.bossChronoStop = 1;
+      battle.bossChronoImmune = 2;
+    } else {
+      battle.bossStun = 1;
+    }
+    battle.bossConfuse = Math.max(battle.bossConfuse || 0, 3);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 4);
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) a.shield = true;
+    logs.push(
+      `🏔️👑 **${fighter.name}** ปลดปล่อยท่าสูงสุด **[ย่อย: เหมันต์] ยุคน้ำแข็งนิรันดร์!!** ซัด **${fmt(dmg)} ดาเมจ** + **หยุดบอสข้ามเทิร์น 100%** + สับสน 3 ตา + อ่อนแรง 4 ตา + เกราะหมู่!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_ctrl_void_dispel") {
+    const broken = [];
+    if (battle.bossSkillReflect > 0) {
+      battle.bossSkillReflect = 0;
+      broken.push("🪞กระจกสะท้อน 100%");
+    }
+    if (battle.bossReflect > 0) {
+      battle.bossReflect = 0;
+      broken.push("🪞เกราะสะท้อน");
+    }
+    if (battle.bossShield > 0) {
+      battle.bossShield = 0;
+      broken.push("🛡️เกราะเวท");
+    }
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(46, 60) + fighter.bonusDmg) * 4.2),
+      0.15
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossSilenced = Math.max(battle.bossSilenced || 0, 2);
+    logs.push(
+      `🌀💥 **${fighter.name}** ร่าย **[ย่อย: มิติกาล] ลบล้างอาคมบอสสมบูรณ์!!** ซัด **${fmt(dmg)} ดาเมจ**${broken.length > 0 ? ` + **ทำลาย ${broken.join(", ")}!**` : ""} + **ปิดผนึกสกิลบอส 2 ตา!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_ctrl_time_dominion") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.turnSkipped = 0;
+      a.skillNullified = 0;
+      a.mp = Math.min(a.maxMp, a.mp + 40);
+      for (const k of Object.keys(a.skillCds || {})) {
+        if (k !== "spec_ctrl_time_dominion" && a.skillCds[k] > 0) {
+          a.skillCds[k] = Math.max(0, a.skillCds[k] - 2);
+        }
+      }
+    }
+    battle.bossSilenced = Math.max(battle.bossSilenced || 0, 2);
+    logs.push(
+      `⏳👑 **${fighter.name}** เปิดท่าสูงสุด **[ย่อย: มิติกาล] อาณาจักรกาลเวลา!!** ล้างขัดเทิร์น & ผนึกสกิลทั้งทีม + **ลดคูลดาวน์ทุกคน -2 ตา + เติม +40 MP ทั้งทีม + ปิดผนึกสกิลบอส 2 ตา!!**`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_sup_holy_grace") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.hp = Math.min(
+        a.maxHp,
+        a.hp + Math.round(a.maxHp * 0.65 * supportHealMult)
+      );
+      a.mp = Math.min(a.maxMp, a.mp + 35);
+      a.shield = true;
+      a.turnSkipped = 0;
+      a.skillNullified = 0;
+    }
+    const pctLabel = Math.round(65 * supportHealMult);
+    logs.push(
+      `✨💚 **${fighter.name}** ร่าย **[ย่อย: นักบุญ] พรแห่งแสงบริสุทธิ์!!** ฮีลฝั่งผู้เล่น **+${pctLabel}% HP** + เติม +35 MP + กางเกราะหมู่ + ล้างขัดเทิร์น/ผนึกสกิล!`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_sup_immortal_vow") {
+    const fallenAll = allies.filter((a) => a.hp <= 0);
+    for (const f of fallenAll) {
+      f.hp = f.maxHp;
+      f.mp = Math.min(f.maxMp, f.mp + 60);
+      f.shield = true;
+      f.mindControlled = false;
+      f.turnSkipped = 0;
+      f.skillNullified = 0;
+      f.deathCause = null;
+    }
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.hp = a.maxHp;
+      a.shield = true;
+      a.turnSkipped = 0;
+      a.skillNullified = 0;
+    }
+    logs.push(
+      `🕊️👑 **${fighter.name}** ปลดปล่อยท่าสูงสุด **[ย่อย: นักบุญ] คำปฏิญาณอมตะ!!** ${fallenAll.length > 0 ? `ชุบคนตายทั้งหมด **${fallenAll.length} คน** กลับมาเต็ม 100% HP + ` : ""}ฮีลฝั่งผู้เล่นทุกคน **เต็ม 100% HP** + กางเกราะหมู่ + ล้างดีบัฟเกลี้ยง!!`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_sup_war_banner") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.shield = true;
+      a.empowered = true;
+      a.luckyCrit = true;
+    }
+    logs.push(
+      `🚩🔥 **${fighter.name}** ปัก **[ย่อย: ปราการ] ธงศึกมหาจอมเวท!!** ฝั่งผู้เล่นทุกคนได้เกราะหมู่ + **ตีแรง +35% + การันตีคริ 100% ในตาถัดไป!!**`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_sup_citadel_blessing") {
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      a.mp = Math.min(a.maxMp, a.mp + 100);
+      a.shield = true;
+      a.empowered = true;
+      a.mindImmune = Math.max(a.mindImmune || 0, 3);
+      a.skipImmune = Math.max(a.skipImmune || 0, 3);
+    }
+    logs.push(
+      `🏰👑 **${fighter.name}** กางท่าสูงสุด **[ย่อย: ปราการ] ป้อมปราการเทพพิทักษ์!!** เติม **+100 MP** ทั้งทีม + เกราะหมู่ + ตีแรง +35% + **กันครอบงำจิตใจ & กันขัดเทิร์น 3 ตาทุกคน!!**`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dark_vampiric_nova") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(52, 68) + fighter.bonusDmg) * 5.5),
+      0.2
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBleed = Math.max(battle.bossBleed || 0, 5);
+    const drain = Math.max(40, Math.round(dmg * 0.65));
+    const healed = Math.min(fighter.maxHp - fighter.hp, drain);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + drain);
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      if (a.id !== fighter.id) {
+        a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.2));
+      }
+    }
+    logs.push(
+      `🩸🌋 **${fighter.name}** ระเบิด **[ย่อย: สูบโลหิต] โนวาโลหิตกลืนกิน!!** เจาะเกราะ **${fmt(dmg)} ดาเมจ** + เลือดออก 5 ตา + ดูดเลือด **+${healed} HP** & ฮีลเพื่อน +20% HP!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dark_immortal_drain") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(60, 78) + fighter.bonusDmg) * 7.4),
+      0.25
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossAntiHeal = 1.0;
+    battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 4);
+    fighter.hp = fighter.maxHp;
+    const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    for (const a of goodAlive) {
+      if (a.id !== fighter.id) {
+        a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.35));
+      }
+    }
+    logs.push(
+      `🦇👑 **${fighter.name}** ปลดปล่อยท่าสูงสุด **[ย่อย: สูบโลหิต] ราชันย์แวมไพร์อมตะ!!** เจาะเกราะ **${fmt(dmg)} ดาเมจ!!** + ฟื้นเลือดตัวเองเต็ม 100% + ฮีลเพื่อน +35% + ตัดฮีล 100% (4 ตา)!${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dark_soul_shackle") {
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(50, 66) + fighter.bonusDmg) * 5.2),
+      0.15
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossBurn = Math.max(battle.bossBurn || 0, 4);
+    battle.bossBleed = Math.max(battle.bossBleed || 0, 4);
+    battle.bossPoison = Math.max(battle.bossPoison || 0, 4);
+    battle.bossVulnerable = Math.max(battle.bossVulnerable || 0, 4);
+    battle.bossWeaken = Math.max(battle.bossWeaken || 0, 4);
+    battle.bossAntiHeal = 1.0;
+    battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 3);
+    logs.push(
+      `⛓️☠️ **${fighter.name}** สาป **[ย่อย: คำสาปพิฆาต] โซ่ตรวนกลืนวิญญาณ!!** เจาะเกราะ **${fmt(dmg)} ดาเมจ** + **ยัด 5 ดีบัฟรวด (เผา/เลือดออก/พิษ/เปราะ/อ่อนแรง 4 ตา) + ตัดฮีล 100%!**${note}`
+    );
+    return { ok: true, freeAction: false, logs };
+  }
+
+  if (moveType === "spec_dark_doomsday") {
+    const missingPct = Math.max(
+      0,
+      Math.min(1, 1 - battle.bossHp / Math.max(1, battle.bossMaxHp))
+    );
+    const debuffCount = [
+      battle.bossBurn > 0,
+      battle.bossBleed > 0,
+      battle.bossPoison > 0,
+      battle.bossVulnerable > 0,
+      battle.bossWeaken > 0,
+      battle.bossConfuse > 0,
+      battle.bossAntiHealTurns > 0,
+    ].filter(Boolean).length;
+    const totalBonus = (1 + 0.5 * missingPct) * (1 + Math.min(0.72, debuffCount * 0.12));
+    const { dmg, note } = calcFinalDmg(
+      Math.round((randInt(62, 82) + fighter.bonusDmg) * 7.8 * totalBonus),
+      0.3
+    );
+    battle.bossHp = Math.max(0, battle.bossHp - dmg);
+    battle.bossAntiHeal = 1.0;
+    battle.bossAntiHealTurns = Math.max(battle.bossAntiHealTurns || 0, 4);
+    logs.push(
+      `🌑👑 **${fighter.name}** ปลดปล่อยท่าสูงสุด **[ย่อย: คำสาปพิฆาต] วันพิพากษาต้องห้าม!!** ทำลายเกราะ **${fmt(dmg)} ดาเมจมหึมา!!** *(ประหาร ×${totalBonus.toFixed(2)})* + ตัดฮีล 100% (4 ตา)!${note}`
     );
     return { ok: true, freeAction: false, logs };
   }
