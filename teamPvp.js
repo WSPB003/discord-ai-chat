@@ -209,6 +209,10 @@ function createTeamEntity(teamKey, rawMembers, mode) {
     maxStamina,
     potionsUsed: 0,
     maxPotions: (PVP_MAX_POTIONS || 2) * members.length,
+    isUnderdog: false,
+    underdogDmgMult: 1.0,
+    underdogShield: false,
+    underdogStaminaRegen: 0,
     wandDmg: 0,
     wandCrit: 0,
     advLevel: 1,
@@ -416,9 +420,13 @@ function formatSharedTeamField(team, currentTurnId) {
     .map((m) => (m.id === currentTurnId ? `👉 **${m.name}**` : `• ${m.name}`))
     .join("\n");
 
+  const underdogLine = team.isUnderdog
+    ? `\n⚡ *บัฟทีมคนน้อย: +${Math.round((team.underdogDmgMult - 1) * 100)}% ดาเมจ • เกราะ 60% • +${team.underdogStaminaRegen} แรง/ตา*`
+    : "";
+
   return (
     `❤️ **${team.hp}**/${team.maxHp}\n` +
-    `💧 **${team.stamina}**/${team.maxStamina} ${makeBar(team.stamina, team.maxStamina, "🟦")}\n` +
+    `💧 **${team.stamina}**/${team.maxStamina} ${makeBar(team.stamina, team.maxStamina, "🟦")}${underdogLine}\n` +
     roster
   );
 }
@@ -765,6 +773,14 @@ async function resolveTeamTurn(
     nextTeam = attackerTeam;
   }
 
+  // ฟื้นแรงเวทอัตโนมัติให้ทีมคนน้อยกว่า (Underdog Tactical Regen)
+  if (nextTeam.underdogStaminaRegen > 0) {
+    nextTeam.stamina = Math.min(
+      nextTeam.maxStamina,
+      nextTeam.stamina + nextTeam.underdogStaminaRegen
+    );
+  }
+
   // ดาเมจต่อเนื่อง + อีเวนต์สุ่มต้นเทิร์นของทีมที่กำลังจะเล่น
   logs.push(...applyDotOnTurnStart(nextTeam));
   const eventLog = rollTurnEvent(nextTeam);
@@ -985,6 +1001,30 @@ async function handleTeamInteraction(interaction) {
 
       const teamA = createTeamEntity("A", lobby.teamA, lobby.mode);
       const teamB = createTeamEntity("B", lobby.teamB, lobby.mode);
+
+      // ⚖️ ระบบสมดุลทีมคนไม่เท่ากัน (เช่น 2v3): ให้ทีมคนน้อยกว่ามีบัฟวางแผนสู้ชนะได้จริง!
+      let balanceNote = "";
+      if (teamA.members.length !== teamB.members.length) {
+        const small = teamA.members.length < teamB.members.length ? teamA : teamB;
+        const big = small === teamA ? teamB : teamA;
+        const diff = big.members.length - small.members.length;
+        const hpBoost = Math.round((big.maxHp - small.maxHp) * 0.5);
+        const stBoost = Math.round((big.maxStamina - small.maxStamina) * 0.5);
+
+        small.maxHp += hpBoost;
+        small.hp = small.maxHp;
+        small.maxStamina += stBoost;
+        small.stamina = small.maxStamina;
+        small.isUnderdog = true;
+        small.underdogDmgMult = Math.min(1.35, 1 + diff * 0.15);
+        small.underdogShield = true;
+        small.underdogStaminaRegen = Math.min(15, diff * 8);
+        // โควตาน้ำยาเท่ากันทั้ง 2 ทีม (อิงตามฝั่งคนน้อย) เพื่อไม่ให้ฝั่งคนเยอะชนะด้วยขวดยา!
+        big.maxPotions = small.maxPotions;
+
+        balanceNote = `\n⚖️ **สมดุลทีมคนน้อย (${small.members.length}v${big.members.length}):** ${small.displayTag} ได้เลือด **${small.maxHp} HP**, ดาเมจ **+${Math.round((small.underdogDmgMult - 1) * 100)}%**, เกราะเวท **60%**, ฟื้นแรง **+${small.underdogStaminaRegen}/ตา** และโควตายาเท่ากัน **${small.maxPotions} ขวด**!`;
+      }
+
       const firstTeamKey = Math.random() < 0.5 ? "A" : "B";
       const firstTeam = firstTeamKey === "A" ? teamA : teamB;
       const firstMember = pickNextMember(firstTeam);
@@ -1010,7 +1050,7 @@ async function handleTeamInteraction(interaction) {
           embeds: [
             buildTeamBattleEmbed(
               match,
-              `🎲 สุ่มได้ ${getTeamLabel(firstTeamKey)} (<@${firstMember.id}>) เปิดฉากก่อน!`
+              `🎲 สุ่มได้ ${getTeamLabel(firstTeamKey)} (<@${firstMember.id}>) เปิดฉากก่อน!${balanceNote}`
             ),
           ],
           components: buildTeamBattleComponents(match, id),
@@ -1224,10 +1264,17 @@ async function handleTeamInteraction(interaction) {
         logs.push(`🧊 ${defenderTeam.name} โดนแช่แข็ง! ข้ามเทิร์นทันที!`);
         nextTeamKey = attackerTeam.key;
       }
-      match.turnTeam = nextTeamKey;
-      match.turnCount += 1;
       const nextTeam = nextTeamKey === "A" ? match.teamA : match.teamB;
-      match.activeMember = pickNextMember(nextTeam);
+      if (nextTeam.underdogStaminaRegen > 0) {
+        nextTeam.stamina = Math.min(
+          nextTeam.maxStamina,
+          nextTeam.stamina + nextTeam.underdogStaminaRegen
+        );
+      }
+      match.round += 1;
+      match.activeTeamKey = nextTeamKey;
+      const nextMember = pickNextMember(nextTeam);
+      match.turnPlayerId = nextMember.id;
       drawRandomSpells(nextTeam, 3);
 
       await interaction.update({

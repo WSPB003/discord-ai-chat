@@ -1003,6 +1003,9 @@ function applyDamage(
   { pierce = "none", attacker = null, allowCrit = true } = {}
 ) {
   let dmg = rawDmg;
+  if (attacker && attacker.underdogDmgMult > 1.01) {
+    dmg = Math.round(dmg * attacker.underdogDmgMult);
+  }
   let critNote = "";
 
   const critRate = 0.1 + (attacker ? attacker.wandCrit || 0 : 0);
@@ -1034,6 +1037,9 @@ function applyDamage(
     } else if (effectivePierce === "half") {
       dmg = Math.round(dmg * 0.75);
       shieldNote = " *(เจาะเกราะได้บางส่วน)*";
+    } else if (target.underdogShield) {
+      dmg = Math.round(dmg * 0.4);
+      shieldNote = " *(เกราะโฟกัส ลดดาเมจ 60%)*";
     } else {
       dmg = Math.round(dmg * 0.5);
       shieldNote = " *(ติดเกราะ ลดดาเมจ 50%)*";
