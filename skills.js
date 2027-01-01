@@ -1331,6 +1331,29 @@ const SPEC_ENTRY_COST = 500000;
 const SPEC_SWITCH_COST = 500000; // เปลี่ยนสายเสีย 500,000 G + ลด -10 Lv. + ลบคาถาขั้นกว่าสายเดิมถาวร!
 const SPEC_SWITCH_LEVEL_PENALTY = 10;
 
+// ===== ⬆️ ระบบอัปเกรดคาถาเฉพาะทางเป็นขั้นกว่า (+1 ถึง +5 MAX!) =====
+const SKILL_UPGRADE_MAX = 5;
+const SKILL_UPGRADE_TIERS = [
+  { level: 0, label: "พื้นฐาน", cost: 0, powerMult: 1.0, mpDiscount: 0, critBonus: 0, cdReduce: 0 },
+  { level: 1, label: "ขั้นกว่า I (+1)", cost: 150000, powerMult: 1.15, mpDiscount: 5, critBonus: 0, cdReduce: 0 },
+  { level: 2, label: "ขั้นกว่า II (+2)", cost: 250000, powerMult: 1.3, mpDiscount: 10, critBonus: 0.05, cdReduce: 0 },
+  { level: 3, label: "ขั้นกว่า III (+3)", cost: 400000, powerMult: 1.5, mpDiscount: 15, critBonus: 0.1, cdReduce: 0 },
+  { level: 4, label: "ขั้นกว่า IV (+4)", cost: 650000, powerMult: 1.75, mpDiscount: 20, critBonus: 0.15, cdReduce: 0 },
+  { level: 5, label: "👑 ขั้นเทพสูงสุด (+5)", cost: 1000000, powerMult: 2.1, mpDiscount: 25, critBonus: 0.2, cdReduce: 1 },
+];
+
+function getSkillUpgradeInfo(level = 0) {
+  const lv = Math.max(0, Math.min(SKILL_UPGRADE_MAX, Math.floor(Number(level) || 0)));
+  return SKILL_UPGRADE_TIERS[lv] || SKILL_UPGRADE_TIERS[0];
+}
+
+function getEffectiveSkillMpCost(skill, upgradeLevel = 0) {
+  if (!skill) return 0;
+  if (skill.mpCost <= 0) return skill.mpCost;
+  const upg = getSkillUpgradeInfo(upgradeLevel);
+  return Math.max(10, skill.mpCost - upg.mpDiscount);
+}
+
 const SPECIALTY_PATHS = {
   destruction: {
     key: "destruction",
@@ -1744,6 +1767,7 @@ function getUserSkillSetup(userId) {
         ? dungeonLoadout
         : ["slash", "heavy", "shield", "heal"],
     pvpSignature,
+    skillUpgrades: { ...(u.skillUpgrades || {}) },
   };
 }
 
@@ -2023,6 +2047,12 @@ function buildSpecialtyMenuView(userId, notice = "") {
       .setStyle(ButtonStyle.Success)
       .setDisabled(!curSpec),
     new ButtonBuilder()
+      .setCustomId("skill:spec_upgrade_menu")
+      .setLabel("อัปเกรดขั้นกว่า (+1–+5)")
+      .setEmoji("⬆️")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(!curSpec),
+    new ButtonBuilder()
       .setCustomId("skill:equip_dungeon")
       .setLabel("จัดสกิลดันเจี้ยน")
       .setEmoji("⚔️")
@@ -2124,6 +2154,11 @@ function buildSpecialtySpellsView(userId, notice = "") {
   components.push(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
+        .setCustomId("skill:spec_upgrade_menu")
+        .setLabel("อัปเกรดสกิลขั้นกว่า (+1–+5)")
+        .setEmoji("⬆️")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
         .setCustomId("skill:equip_dungeon")
         .setLabel("จัดสกิลดันเจี้ยน (4 ช่อง)")
         .setEmoji("⚔️")
@@ -2137,6 +2172,97 @@ function buildSpecialtySpellsView(userId, notice = "") {
         .setCustomId("skill:mybook")
         .setLabel("สมุดคาถา")
         .setEmoji("📖")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
+
+  return { embeds: [embed], components };
+}
+
+// ===== ⬆️ หน้าอัปเกรดคาถาเฉพาะทางเป็นขั้นกว่า (+1 ถึง +5 MAX!) =====
+function buildSpecialtyUpgradeView(userId, notice = "") {
+  const setup = getUserSkillSetup(userId);
+  const p = setup.specialtyInfo;
+  if (!p) {
+    return buildSpecialtyMenuView(
+      userId,
+      "🔒 คุณยังไม่ได้ปลุกพลังสายเฉพาะทาง! เลือกสายหลักก่อนนะครับ"
+    );
+  }
+  const ecoUser = getEconomyUser(loadEconomy(), userId);
+  const header = notice ? `> ${notice}\n\n` : "";
+
+  const ownedSpecKeys = getAllSpecialtySkillKeys(p.key).filter((k) =>
+    setup.learned.includes(k)
+  );
+
+  const lines = ownedSpecKeys.map((k) => {
+    const s = SKILLS[k];
+    const curLv = Math.max(0, Math.min(SKILL_UPGRADE_MAX, Number(setup.skillUpgrades?.[k]) || 0));
+    const curInfo = getSkillUpgradeInfo(curLv);
+    const nextInfo = curLv < SKILL_UPGRADE_MAX ? getSkillUpgradeInfo(curLv + 1) : null;
+    const bonusStr =
+      curLv > 0
+        ? ` *(พลัง +${Math.round((curInfo.powerMult - 1) * 100)}% • มานา -${curInfo.mpDiscount}${curInfo.critBonus > 0 ? ` • คริ +${Math.round(curInfo.critBonus * 100)}%` : ""}${curInfo.cdReduce > 0 ? " • CD -1" : ""})*`
+        : "";
+    const nextStr = nextInfo
+      ? `→ อัป **+${nextInfo.level}** (${fmt(nextInfo.cost)} G: พลัง +${Math.round((nextInfo.powerMult - 1) * 100)}%, มานา -${nextInfo.mpDiscount}${nextInfo.cdReduce > 0 ? ", CD -1!" : ""})`
+      : "👑 **MAX ขั้นเทพสูงสุดแล้ว!**";
+    return `• ${s.emoji} **${s.shortLabel}** ${curLv > 0 ? `**[+${curLv}]**` : "`+0`"}${bonusStr}\n  ${nextStr}`;
+  });
+
+  const upgradeOptions = ownedSpecKeys
+    .filter((k) => (Number(setup.skillUpgrades?.[k]) || 0) < SKILL_UPGRADE_MAX)
+    .map((k) => {
+      const s = SKILLS[k];
+      const curLv = Number(setup.skillUpgrades?.[k]) || 0;
+      const nextInfo = getSkillUpgradeInfo(curLv + 1);
+      const canAfford = (ecoUser.galleons || 0) >= nextInfo.cost;
+      return {
+        label: `${s.shortLabel} (+${curLv} → +${nextInfo.level}) — ${fmt(nextInfo.cost)} G`.slice(0, 100),
+        description: `${canAfford ? "✅ อัปเกรดได้!" : "❌ เงินไม่พอ"} พลัง +${Math.round((nextInfo.powerMult - 1) * 100)}% • มานา -${nextInfo.mpDiscount}${nextInfo.cdReduce > 0 ? " • CD -1!" : ""}`.slice(0, 100),
+        value: k,
+        emoji: s.emoji,
+      };
+    });
+
+  const embed = new EmbedBuilder()
+    .setTitle(`⬆️ อัปเกรดคาถาเฉพาะทางขั้นกว่า (+1 ถึง +5 MAX!)`)
+    .setDescription(
+      `${header}💰 เงินสด: **${fmt(ecoUser.galleons)} G** | 🌟 สาย: ${p.emoji} **${p.title}**\n` +
+        `✨ **โบนัสอัปเกรดขั้นกว่า:** \`+1\` (+15%) • \`+2\` (+30%, คริ+5%) • \`+3\` (+50%, คริ+10%) • \`+4\` (+75%, คริ+15%) • **\`+5 MAX\` (+110%, มานา -25, คริ+20%, CD -1!)**\n\n` +
+        `${lines.join("\n")}\n\n` +
+        `💡 *เลือกคาถาจากเมนูด้านล่างเพื่ออัปเกรดเป็นขั้นกว่าทันที (ติด 100% ไม่แตก!)*`
+    )
+    .setColor(0xf1c40f);
+
+  const components = [];
+  if (upgradeOptions.length > 0) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId("skill:spec_upgrade_do")
+          .setPlaceholder("⬆️ เลือกคาถาเฉพาะทางที่จะอัปเกรดขั้นกว่า...")
+          .addOptions(upgradeOptions.slice(0, 25))
+      )
+    );
+  }
+  components.push(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("skill:spec_spells")
+        .setLabel("เรียนคาถาสายย่อย")
+        .setEmoji("🌿")
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId("skill:equip_dungeon")
+        .setLabel("จัดสกิลดันเจี้ยน")
+        .setEmoji("⚔️")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId("skill:spec_menu")
+        .setLabel("กลับหน้าสายเฉพาะทาง")
+        .setEmoji("⬅️")
         .setStyle(ButtonStyle.Secondary)
     )
   );
@@ -2767,6 +2893,75 @@ async function handleSkillInteraction(interaction) {
       return true;
     }
 
+    // ⬆️ อัปเกรดคาถาเฉพาะทางเป็นขั้นกว่า (+1 ถึง +5 MAX!)
+    if (interaction.customId === "skill:spec_upgrade_do") {
+      const skillKey = interaction.values[0];
+      const s = SKILLS[skillKey];
+      const stats = loadRpgStats();
+      const u = getRpgUser(stats, userId);
+
+      if (
+        !s ||
+        !s.specialtyOnly ||
+        u.specialty !== s.specialtyOnly ||
+        !u.learnedSkills.includes(skillKey)
+      ) {
+        await interaction.update(
+          buildSpecialtyUpgradeView(
+            userId,
+            "❌ คุณยังไม่ได้เรียนคาถาเฉพาะทางท่านี้ครับ!"
+          )
+        );
+        return true;
+      }
+
+      const curLv = Math.max(0, Math.min(SKILL_UPGRADE_MAX, Number(u.skillUpgrades?.[skillKey]) || 0));
+      if (curLv >= SKILL_UPGRADE_MAX) {
+        await interaction.update(
+          buildSpecialtyUpgradeView(
+            userId,
+            `👑 ${s.emoji} **${s.name}** อยู่ที่ขั้นเทพสูงสุด **+${SKILL_UPGRADE_MAX} MAX** แล้วครับ!`
+          )
+        );
+        return true;
+      }
+
+      const nextInfo = getSkillUpgradeInfo(curLv + 1);
+      const eco = loadEconomy();
+      const ecoUser = getEconomyUser(eco, userId);
+      if ((ecoUser.galleons || 0) < nextInfo.cost) {
+        await interaction.update(
+          buildSpecialtyUpgradeView(
+            userId,
+            `❌ เงินไม่พออัปเกรด ${s.emoji} **${s.shortLabel} → +${nextInfo.level}** *(ต้องใช้ **${fmt(nextInfo.cost)} G** • มี **${fmt(ecoUser.galleons)} G**)*`
+          )
+        );
+        return true;
+      }
+
+      ecoUser.galleons -= nextInfo.cost;
+      if (!u.skillUpgrades || typeof u.skillUpgrades !== "object") u.skillUpgrades = {};
+      u.skillUpgrades[skillKey] = nextInfo.level;
+      saveEconomy(eco);
+      saveRpgStats(stats);
+      flushAllCaches();
+
+      await interaction.update(
+        buildSpecialtyUpgradeView(
+          userId,
+          `🎉⬆️ อัปเกรด ${s.emoji} **${s.name}** ขึ้นเป็น **${nextInfo.label}** สำเร็จ!! *(จ่าย -${fmt(nextInfo.cost)} G • พลัง +${Math.round((nextInfo.powerMult - 1) * 100)}% • มานา -${nextInfo.mpDiscount}${nextInfo.cdReduce > 0 ? " • คูลดาวน์ -1 ตา!" : ""})*`
+        )
+      );
+
+      if (nextInfo.level >= SKILL_UPGRADE_MAX) {
+        await sendSkillPublicAnnouncement(
+          interaction,
+          `👑🔥 **บรรลุคาถาขั้นเทพสูงสุด (+5 MAX)!!** <@${userId}> อัปเกรด ${s.emoji} **${s.name}** ถึงระดับ **+5 MAX** *(พลัง +110% • มานา -25 • คริ +20% • CD -1 ตา!)*!!`
+        );
+      }
+      return true;
+    }
+
     // 🌿 เรียนคาถาสายย่อยเฉพาะทาง (เฉพาะผู้ที่ปลุกพลังสายหลักนั้นแล้ว!)
     if (interaction.customId === "skill:spec_learn") {
       const skillKey = interaction.values[0];
@@ -2881,6 +3076,11 @@ async function handleSkillInteraction(interaction) {
     return true;
   }
 
+  if (action === "spec_upgrade_menu") {
+    await respond(buildSpecialtyUpgradeView(userId));
+    return true;
+  }
+
   if (action === "spec_pick") {
     const pathKey = parts[2];
     await respond(buildSpecialtyConfirmView(userId, pathKey));
@@ -2914,6 +3114,9 @@ async function handleSkillInteraction(interaction) {
       u.xp = 0;
       u.learnedSkills = u.learnedSkills.filter((k) => !oldKeys.has(k));
       u.dungeonLoadout = u.dungeonLoadout.filter((k) => !oldKeys.has(k));
+      if (u.skillUpgrades && typeof u.skillUpgrades === "object") {
+        for (const k of oldKeys) delete u.skillUpgrades[k];
+      }
       if (u.dungeonLoadout.length === 0) {
         u.dungeonLoadout = ["slash", "heavy", "shield", "heal"];
       }
@@ -3214,9 +3417,13 @@ module.exports = {
   SPEC_ENTRY_COST,
   SPEC_SWITCH_COST,
   SPEC_SWITCH_LEVEL_PENALTY,
+  SKILL_UPGRADE_MAX,
+  SKILL_UPGRADE_TIERS,
   SCROLL_MISCAST_CHANCE,
   MAX_DUNGEON_SLOTS,
   getSkillTier,
+  getSkillUpgradeInfo,
+  getEffectiveSkillMpCost,
   getSkillMiscastChance,
   getScrollMiscastChance,
   formatMiscastPct,
@@ -3225,6 +3432,7 @@ module.exports = {
   getAllSpecialtySkillKeys,
   checkSpecialtyEligibility,
   buildSpecialtySpellsView,
+  buildSpecialtyUpgradeView,
   buildSkillPanelPayload,
   buildMySpellbookView,
   handleSkillCommand,

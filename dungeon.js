@@ -28,6 +28,8 @@ const {
 const {
   SKILLS,
   SPECIALTY_PATHS,
+  getSkillUpgradeInfo,
+  getEffectiveSkillMpCost,
   getSkillMiscastChance,
   getScrollMiscastChance,
   formatMiscastPct,
@@ -794,6 +796,7 @@ function createDungeonFighter(userId, displayName, { consumeBuff = false } = {})
     skipImmune: 0, // กันโดนขัดเทิร์นซ้ำติดกัน 2 เทิร์น
     deathCause: null, // สาเหตุการตาย (บันทึกไว้แสดงตอนหมดสติ & หน้าแพ้!)
     loadout: skillSetup.dungeonLoadout,
+    skillUpgrades: { ...(skillSetup.skillUpgrades || {}) },
     skillCds: {}, // skillKey -> remaining turns
     buffUsed:
       hpBuff > 0 ||
@@ -1894,7 +1897,12 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     return { ok: true, freeAction: true, logs };
   }
 
-  const supportHealMult = fighter.specialty === "support" ? 1.35 : 1.0;
+  const skillUpg = SKILLS[moveType]?.specialtyOnly
+    ? getSkillUpgradeInfo(fighter.skillUpgrades?.[moveType] || 0)
+    : getSkillUpgradeInfo(0);
+  const supportHealMult =
+    (fighter.specialty === "support" ? 1.35 : 1.0) *
+    (skillUpg.level > 0 ? skillUpg.powerMult : 1.0);
 
   const tickSkillCds = () => {
     for (const k of Object.keys(fighter.skillCds || {})) {
@@ -1907,6 +1915,13 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
     let dmg = Math.round(rawDmg * totalMult);
     let critBonus = extraCrit;
     const notes = [];
+    if (skillUpg.level > 0) {
+      dmg = Math.round(dmg * skillUpg.powerMult);
+      critBonus += skillUpg.critBonus || 0;
+      notes.push(
+        `⬆️ ขั้นกว่า +${skillUpg.level} (+${Math.round((skillUpg.powerMult - 1) * 100)}%)`
+      );
+    }
     if (
       fighter.specialty === "destruction" &&
       SKILLS[moveType]?.category === "ทำลายล้าง"
@@ -2014,23 +2029,24 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
         error: `⏳ ${skillDef.emoji} **${skillDef.name}** ยังติดคูลดาวน์อีก **${cdLeft} เทิร์น**`,
       };
     }
-    if (skillDef.mpCost > 0 && fighter.mp < skillDef.mpCost) {
+    const effMpCost = getEffectiveSkillMpCost(skillDef, skillUpg.level);
+    if (effMpCost > 0 && fighter.mp < effMpCost) {
       return {
         ok: false,
-        error: `❌ มานาไม่พอร่าย ${skillDef.emoji} **${skillDef.name}** (ต้องใช้ **${skillDef.mpCost} MP**)`,
+        error: `❌ มานาไม่พอร่าย ${skillDef.emoji} **${skillDef.name}** (ต้องใช้ **${effMpCost} MP**)`,
       };
     }
-    if (skillDef.mpCost > 0) {
-      fighter.mp -= skillDef.mpCost;
+    if (effMpCost > 0) {
+      fighter.mp -= effMpCost;
     } else {
-      fighter.mp = Math.min(fighter.maxMp, fighter.mp + Math.abs(skillDef.mpCost));
+      fighter.mp = Math.min(fighter.maxMp, fighter.mp + Math.abs(effMpCost));
     }
     tickSkillCds();
     if (skillDef.cooldown > 0) {
       const cdReduce =
-        fighter.specialty === "control" && skillDef.category === "คุมเกม"
+        (fighter.specialty === "control" && skillDef.category === "คุมเกม"
           ? 1
-          : 0;
+          : 0) + (skillUpg.cdReduce || 0);
       fighter.skillCds[moveType] = Math.max(1, skillDef.cooldown - cdReduce);
     }
 
@@ -2764,12 +2780,14 @@ function executePlayerMoveCore(fighter, battle, moveType, allies = [fighter]) {
   // --- 🛡️ ซัพพอร์ต: สายย่อย 3B ปราการคุ้มครองจิต ---
   if (moveType === "spec_sup_mana_fountain") {
     const goodAlive = allies.filter((a) => a.hp > 0 && !a.mindControlled);
+    const mpAmt = Math.round(80 * skillUpg.powerMult);
     for (const a of goodAlive) {
-      a.mp = Math.min(a.maxMp, a.mp + 80);
+      a.mp = Math.min(a.maxMp, a.mp + mpAmt);
       a.shield = true;
     }
+    const upgTag = skillUpg.level > 0 ? ` *(⬆️ ขั้นกว่า +${skillUpg.level})*` : "";
     logs.push(
-      `💧🏰 **${fighter.name}** เปิด **[ย่อย: ปราการ] น้ำพุเวทมนตร์หมู่!!** เติมมานาให้ฝั่งผู้เล่นทุกคน **+80 MP** + กางเกราะหมู่ -55%!`
+      `💧🏰 **${fighter.name}** เปิด **[ย่อย: ปราการ] น้ำพุเวทมนตร์หมู่!!** เติมมานาให้ฝั่งผู้เล่นทุกคน **+${mpAmt} MP** + กางเกราะหมู่ -55%!${upgTag}`
     );
     return { ok: true, freeAction: false, logs };
   }
@@ -4390,14 +4408,17 @@ function buildCombatButtons(fighter, prefix, suffix = "", allies = null, battle 
     if (!s) continue;
     const cdLeft = fighter.skillCds?.[sKey] || 0;
     const isNullified = (fighter.skillNullified || 0) > 0;
-    const costTag = s.mpCost > 0 ? `-${s.mpCost}` : `+${Math.abs(s.mpCost)}`;
+    const upgLv = s.specialtyOnly ? Number(fighter.skillUpgrades?.[sKey]) || 0 : 0;
+    const effMp = getEffectiveSkillMpCost(s, upgLv);
+    const costTag = effMp > 0 ? `-${effMp}` : effMp < 0 ? `+${Math.abs(effMp)}` : "0";
+    const nameWithLv = upgLv > 0 ? `${s.shortLabel}+${upgLv}` : s.shortLabel;
     const label = isNullified
       ? `🚫 ถูกลบล้าง`
       : cdLeft > 0
-        ? `${s.shortLabel} (รอ ${cdLeft})`
-        : `${s.shortLabel} (${costTag})`;
+        ? `${nameWithLv} (รอ ${cdLeft})`
+        : `${nameWithLv} (${costTag})`;
     const disabled =
-      isNullified || cdLeft > 0 || (s.mpCost > 0 && fighter.mp < s.mpCost);
+      isNullified || cdLeft > 0 || (effMp > 0 && fighter.mp < effMp);
 
     row1.addComponents(
       new ButtonBuilder()
