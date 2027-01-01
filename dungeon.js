@@ -2862,15 +2862,76 @@ function clampEmbedDesc(text, maxLen = 3950) {
   return `${text.slice(0, maxLen - 30)}\n*...และสมาชิกคนอื่นๆ ในตี้*`;
 }
 
+// หลอดข้อความแบบประหยัดอีโมจิ (ใช้ตัวอักษร █░ เพื่อไม่ชนลิมิตอีโมจิ ~120 ตัวของ Discord เวลามีคนในตี้เยอะๆ!)
+function makeCompactBar(current, max, length = 5) {
+  const safeMax = Math.max(1, Number(max) || 1);
+  const clamped = Math.max(0, Math.min(safeMax, Number(current) || 0));
+  const filled =
+    clamped > 0
+      ? Math.max(1, Math.min(length, Math.round((clamped / safeMax) * length)))
+      : 0;
+  return `\`${"█".repeat(filled)}${"░".repeat(length - filled)}\``;
+}
+
+// แบ่งรายชื่อสมาชิกตี้เป็นหลายคอลัมน์ (2 คอลัมน์เคียงกันสำหรับ 2–14 คน หรือ 3+ คอลัมน์ถ้าเกิน 14 คน) เพื่อให้เห็นครบทุกคนและไม่ยาวล้นจอ!
+function buildPartyMemberFields(party) {
+  const fighters = party.fighters || [];
+  const total = fighters.length;
+  if (total === 0) return [];
+
+  const entries = fighters.map((f, idx) => {
+    const num = idx + 1;
+    const dead = f.hp <= 0;
+    const isTurn = idx === party.turnIndex && !dead;
+    if (dead) {
+      return `**${num}.** 💀 ~~<@${f.id}>~~ *(Lv.${f.level})*`;
+    }
+    const hpBar = makeCompactBar(f.hp, f.maxHp, 5);
+    const mpBar = makeCompactBar(f.mp, f.maxMp, 5);
+    const buffs = formatFighterBuffs(f);
+    const prefix = isTurn ? `🔥▶ **${num}.**` : `**${num}.**`;
+    return (
+      `${prefix} <@${f.id}> *(Lv.${f.level})*${buffs}\n` +
+      `❤️ ${hpBar} **${f.hp}/${f.maxHp}**\n` +
+      `💧 ${mpBar} **${f.mp}/${f.maxMp}**`
+    );
+  });
+
+  // แบ่งเป็น 2 คอลัมน์ (ซ้าย-ขวา) สำหรับ 2–14 คน; ถ้าเกิน 14 คน แบ่งคอลัมน์ละ 6 คน (ไม่เกิน 1,024 ตัวอักษรต่อฟิลด์แน่นอน!)
+  const numCols = total <= 1 ? 1 : total <= 14 ? 2 : Math.ceil(total / 6);
+  const perCol = Math.ceil(total / numCols);
+  const fields = [];
+
+  for (let start = 0; start < total; start += perCol) {
+    const end = Math.min(total, start + perCol);
+    const chunk = entries.slice(start, end);
+    let value = chunk.join("\n");
+    if (value.length > 1020) {
+      value = `${value.slice(0, 1010)}…`;
+    }
+    fields.push({
+      name: `👥 สมาชิกตี้ (${start + 1}–${end})`,
+      value,
+      inline: true,
+    });
+  }
+  return fields;
+}
+
 function buildPartyLobbyPayload(party) {
   const spec = party.spec;
   const lines = party.members.map(
-    (m, i) => `${i + 1}. <@${m.id}>${m.id === party.hostId ? " *(หัวตี้)*" : ""}`
+    (m, i) => `**${i + 1}.** <@${m.id}>${m.id === party.hostId ? " *(หัวตี้)*" : ""}`
   );
 
   const scaledHp = Math.round(
     spec.baseHp * (1 + Math.max(0, party.members.length - 1) * 0.45)
   );
+
+  const useColumns = party.members.length >= 6;
+  const lobbyMemberBlock = useColumns
+    ? ""
+    : `⚔️ **สมาชิกในตี้ (${party.members.length} คน):**\n${lines.join("\n")}\n\n`;
 
   const embed = new EmbedBuilder()
     .setTitle(
@@ -2880,7 +2941,7 @@ function buildPartyLobbyPayload(party) {
       clampEmbedDesc(
         `👹 **ศัตรู:** **${spec.enemyName}** *(HP ประมาณ **${fmt(scaledHp)}** | ATK **${spec.minDmg}–${spec.maxDmg}**)*${spec.isAbyssBoss ? "\n🌌 **บอสอเวจี:** ดูดเลือด • เกราะเวท & สะท้อน • สกิลตำนาน • 🧠 บังคับจิตใจ • เจาะเกราะ 100% • **ตายคืนชีพร่างแท้จริง!**" : spec.isNightmare ? "\n💀 **โหมดนรก:** สกิลตีหมู่ AoE + คลั่ง • ของรางวัลระดับสูง!" : ""}\n` +
           `⚡ **ใช้สเตมิน่า:** คนละ **${spec.staminaCost} ⚡** | 💰 รางวัลคนละ **${fmt(spec.goldMin)}–${fmt(spec.goldMax)} G** + **+${spec.xpReward} XP**${spec.isDeathEater ? (spec.floor >= 50 ? " + 👑 **การันตีหีบ SSR ×1–2!**" : " + 🎁 **มีโอกาสดรอปกล่องสุ่ม!**") : spec.floor >= 30 ? " + 👑 **สุ่มของหีบต้องห้าม SSR ×1!**" : ""}\n\n` +
-          `⚔️ **สมาชิกในตี้ (${party.members.length} คน):**\n${lines.join("\n")}\n\n` +
+          `${lobbyMemberBlock}` +
           (spec.isDeathEater
             ? `🔒 *สมาชิกทุกคนต้องผ่านหอคอยฮอกวอตส์ชั้น ${DE_UNLOCK_OLD_FLOOR} แล้วจึงจะกดเข้าร่วมได้*\n`
             : "") +
@@ -2888,6 +2949,22 @@ function buildPartyLobbyPayload(party) {
       )
     )
     .setColor(spec.isDeathEater ? 0xc0392b : 0x2ecc71);
+
+  if (useColumns) {
+    const total = lines.length;
+    const numCols = total <= 16 ? 2 : Math.ceil(total / 8);
+    const perCol = Math.ceil(total / numCols);
+    const fields = [];
+    for (let start = 0; start < total; start += perCol) {
+      const end = Math.min(total, start + perCol);
+      fields.push({
+        name: `⚔️ สมาชิก (${start + 1}–${end})`,
+        value: lines.slice(start, end).join("\n").slice(0, 1020),
+        inline: true,
+      });
+    }
+    embed.addFields(fields);
+  }
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -2921,24 +2998,6 @@ function buildPartyBattlePayload(party, logText = "") {
   const cur = party.fighters[party.turnIndex];
   const headerLog = logText ? `${logText}\n\n` : "";
 
-  const memberLines = party.fighters.map((f, idx) => {
-    const dead = f.hp <= 0;
-    const isTurn = idx === party.turnIndex && !dead;
-    if (dead) {
-      return `💀 ~~<@${f.id}>~~ *(Lv.${f.level} — หมดสติ)*`;
-    }
-    const barLen = isTurn ? 7 : 6;
-    const hpColor = getPlayerHpBarEmoji(f.hp, f.maxHp);
-    const hpBar = makeHpBar(f.hp, f.maxHp, barLen, hpColor);
-    const mpBar = makeHpBar(f.mp, f.maxMp, barLen, "🟦");
-    const buffs = formatFighterBuffs(f);
-    const statsBlock = `❤️ ${hpBar} **${f.hp}/${f.maxHp}**\n💧 ${mpBar} **${f.mp}/${f.maxMp}**`;
-    if (isTurn) {
-      return `🔥 **▶ [ตาตอนนี้!]** <@${f.id}> *(Lv.${f.level})*${buffs}\n${statsBlock}`;
-    }
-    return `▫️ <@${f.id}> *(Lv.${f.level})*${buffs}\n${statsBlock}`;
-  });
-
   const bossTitleTag = spec.isApexBoss
     ? party.bossTrueForm
       ? " [☠️ ร่างเทพอเวจีแท้จริง!!]"
@@ -2949,6 +3008,8 @@ function buildPartyBattlePayload(party, logText = "") {
         : " [🌌 บอสอเวจี!!]"
       : `${spec.isBoss ? " [BOSS 🔥]" : ""}${spec.isNightmare ? " [โหมดนรก ×2 💀]" : ""}`;
 
+  const memberFields = buildPartyMemberFields(party);
+
   const embed = new EmbedBuilder()
     .setTitle(`👥 ตี้ ${spec.dungeonName || "🏰 หอคอย"} (${party.fighters.length} คน) ชั้น ${spec.floor}${bossTitleTag} — เทิร์นที่ ${party.turn}`)
     .setDescription(
@@ -2958,11 +3019,11 @@ function buildPartyBattlePayload(party, logText = "") {
           `❤️ **${fmt(party.bossHp)}/${fmt(party.bossMaxHp)}** ${makeHpBar(party.bossHp, party.bossMaxHp, 8, "🟥")}\n\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
           `## 🎯 ตาของ: <@${cur.id}> ⏳ (15 วิ!)\n` +
-          `> **กดเลือกสกิล / ไอเทมที่ปุ่มด้านล่างเลย!**\n` +
-          `━━━━━━━━━━━━━━━━━━━━\n` +
-          `${memberLines.join("\n")}`
+          `> **กดเลือกสกิล / ไอเทมที่ปุ่มด้านล่างเลย!**`,
+        3800
       )
     )
+    .addFields(memberFields)
     .setColor(spec.isBoss ? 0xe74c3c : 0x9b59b6)
     .setFooter({
       text: `🎯 คิวตอนนี้: ${cur.name || "ผู้เล่น"} • ตี้ ${party.fighters.length} คน • เทิร์นที่ ${party.turn} • หมดเวลา 15 วิ ยิงคาถาให้อัตโนมัติ`,
