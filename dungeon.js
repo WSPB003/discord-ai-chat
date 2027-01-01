@@ -438,15 +438,15 @@ function getDeathEaterLockMessage(rUser, targetName = "☠️ ป้อมปร
 function getFloorSpec(floor, dungeonKey = "hogwarts") {
   const dKey = normalizeDungeonKey(dungeonKey);
 
-  // ===== ⚯ ดันเจี้ยนที่ 3: เครื่องรางยมทูต — แดนจิตใจ (30 ชั้น) =====
+  // ===== ⚯ ดันเจี้ยนที่ 3: เครื่องรางยมทูต — แดนจิตใจ (30 ชั้น • โหดมหาภัยทุกชั้น!) =====
   if (dKey === "hallows") {
     const f = Math.max(1, Math.min(HALLOWS_MAX_FLOOR, Math.floor(floor)));
     const zone = getHallowsZoneForFloor(f);
     const isBoss = f % 5 === 0;
     const isNightmare = true;
-    const isAbyssZone = f >= 10;
-    const isAbyssBoss = isBoss && f >= 15;
-    const isApexBoss = isBoss && f >= 25;
+    const isAbyssZone = true; // ทุกชั้น 1–30 ตีหมู่ AoE โหดทุกตา!
+    const isAbyssBoss = isBoss; // บอสทุก 5 ชั้น (5,10,15,20,25,30) ใช้ชุดสกิลอเวจี + คืนชีพร่างแท้จริง!
+    const isApexBoss = isBoss && f >= 15; // บอสชั้น 15,20,25,30 มีลบล้างสกิล + กระจกสะท้อนสกิล 100%!
 
     const enemyName = isBoss
       ? zone.bossName
@@ -454,16 +454,16 @@ function getFloorSpec(floor, dungeonKey = "hogwarts") {
 
     const bossHpMult = isBoss
       ? f >= 30
-        ? 2.1
+        ? 2.6
         : f >= 20
-          ? 1.75
-          : 1.5
+          ? 2.1
+          : 1.75
       : 1.0;
     const baseHp = Math.round(
-      (5000 + f * 900 + Math.pow(f, 1.8) * 18) * bossHpMult
+      (28000 + f * 4800 + Math.pow(f, 2.05) * 140) * bossHpMult
     );
-    const minDmg = Math.round((115 + f * 6.5) * (isBoss ? 1.18 : 1.0));
-    const maxDmg = Math.round((170 + f * 9.5) * (isBoss ? 1.2 : 1.0));
+    const minDmg = Math.round((260 + f * 18) * (isBoss ? 1.25 : 1.0));
+    const maxDmg = Math.round((390 + f * 26) * (isBoss ? 1.28 : 1.0));
 
     const staminaCost = f <= 15 ? 25 : 30;
     const goldMin =
@@ -502,15 +502,15 @@ function getFloorSpec(floor, dungeonKey = "hogwarts") {
     };
   }
 
-  // ===== ☠️ ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (50 ชั้น) =====
+  // ===== ☠️ ดันเจี้ยนที่ 2: ป้อมปราการผู้เสพความตาย (50 ชั้น • โหดมหาภัยทุกชั้น!) =====
   if (dKey === "deatheater") {
     const f = Math.max(1, Math.min(DE_MAX_FLOOR, Math.floor(floor)));
     const zone = getDeZoneForFloor(f);
     const isBoss = f % 5 === 0;
     const isNightmare = true;
-    const isAbyssZone = f >= 11;
-    const isAbyssBoss = isBoss && f >= 15;
-    const isApexBoss = isBoss && f >= 40; // บอสชั้น 40, 45, 50 มีลบล้างสกิลทั้งหมด + สะท้อนสกิล 100%!
+    const isAbyssZone = true; // ทุกชั้น 1–50 ตีหมู่ AoE โหดทุกตา!
+    const isAbyssBoss = isBoss; // บอสทุก 5 ชั้น (5–50) ใช้ชุดสกิลอเวจี + คืนชีพร่างแท้จริง!
+    const isApexBoss = isBoss && f >= 25; // บอสชั้น 25, 30, 35, 40, 45, 50 มีลบล้างสกิล + กระจกสะท้อนสกิล 100%!
 
     const enemyName = isBoss
       ? zone.bossName
@@ -518,16 +518,16 @@ function getFloorSpec(floor, dungeonKey = "hogwarts") {
 
     const bossHpMult = isBoss
       ? f >= 50
-        ? 1.95
-        : f >= 40
-          ? 1.75
-          : 1.5
+        ? 2.4
+        : f >= 35
+          ? 2.0
+          : 1.65
       : 1.0;
     const baseHp = Math.round(
-      (4200 + f * 650 + Math.pow(f, 1.85) * 14) * bossHpMult
+      (20000 + f * 3200 + Math.pow(f, 2.0) * 95) * bossHpMult
     );
-    const minDmg = Math.round((105 + f * 4.4) * (isBoss ? 1.2 : 1.0));
-    const maxDmg = Math.round((155 + f * 6.4) * (isBoss ? 1.22 : 1.0));
+    const minDmg = Math.round((210 + f * 11) * (isBoss ? 1.22 : 1.0));
+    const maxDmg = Math.round((315 + f * 16) * (isBoss ? 1.25 : 1.0));
 
     const staminaCost = f <= 20 ? 25 : 30;
     const goldMin =
@@ -2654,7 +2654,7 @@ function applyBossTurn(battle, targets) {
 
   const dotCap =
     battle.spec?.isDeathEater || battle.spec?.isHallows
-      ? 1800
+      ? 4500
       : battle.spec?.floor >= 30
         ? 1500
         : battle.spec?.isApexBoss
@@ -3357,7 +3357,7 @@ function applyBossTurn(battle, targets) {
         battle.bossHealCount = (battle.bossHealCount || 0) + 1;
         const rawHeal = Math.min(
           battle.spec?.isDeathEater || battle.spec?.isHallows
-            ? 10000
+            ? 25000
             : battle.spec?.floor >= 30
               ? 7000
               : Infinity,
@@ -3397,9 +3397,9 @@ function applyBossTurn(battle, targets) {
     return logs;
   }
 
-  // โหมดนรก (ชั้น 20+) ใช้สกิลบอสหลากหลายทุก 2 เทิร์น (ดันเจี้ยนใหม่: ออกท่าหลากหลาย + ขัดเทิร์นได้ทุกเทิร์น 60% / บอส 100%!)
+  // โหมดนรก (ชั้น 20+) ใช้สกิลบอสหลากหลายทุก 2 เทิร์น (ดันเจี้ยนใหม่: ออกท่าหลากหลาย + ขัดเทิร์นได้เกือบทุกตา 85% / บอส 100%!)
   const isSpecial = isNewDungeon
-    ? battle.spec.isBoss || battle.turn % 2 === 0 || Math.random() < 0.6
+    ? battle.spec.isBoss || battle.turn % 2 === 0 || Math.random() < 0.85
     : isNightmare
       ? battle.turn % 2 === 0
       : battle.turn % 3 === 0;
