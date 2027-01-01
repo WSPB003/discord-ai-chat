@@ -696,7 +696,7 @@ const SPEC_MIN_LEVEL = 25;
 const SPEC_MIN_FLOOR = 20;
 const SPEC_MIN_CAT_SKILLS = 5;
 const SPEC_MIN_CAT_MASTER = 1;
-const SPEC_ENTRY_COST = 100000;
+const SPEC_ENTRY_COST = 500000;
 const SPEC_SWITCH_COST = 500000; // เปลี่ยนสายเสีย 500,000 G + ลด -10 Lv. + ลบคาถาขั้นกว่าสายเดิมถาวร!
 const SPEC_SWITCH_LEVEL_PENALTY = 10;
 
