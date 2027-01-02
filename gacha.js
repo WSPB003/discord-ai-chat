@@ -361,7 +361,7 @@ const GACHA_BOXES = {
   hallows_box: {
     key: "hallows_box",
     invKey: "box_hallows",
-    emoji: "⚯",
+    emoji: "🕯️",
     name: "หีบเครื่องรางยมทูต SSR",
     price: 0,
     buyable: false,
