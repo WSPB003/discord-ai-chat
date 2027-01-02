@@ -964,7 +964,7 @@ function grantDungeonVictoryRewards(userId, spec) {
       ecoUser.inventory[droppedBoxKey] =
         (ecoUser.inventory[droppedBoxKey] || 0) + droppedBoxQty;
       drops.push(
-        `🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS[droppedBoxKey].name}** ×${droppedBoxQty}!!`
+        `🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS[droppedBoxKey].name}** ×${droppedBoxQty}!! *(เก็บในคลัง → กด 🎒 เปิดกล่องในคลัง)*`
       );
     }
   }
@@ -988,11 +988,11 @@ function grantDungeonVictoryRewards(userId, spec) {
         ecoUser.inventory.box_hallows =
           (ecoUser.inventory.box_hallows || 0) + 1;
         drops.push(
-          `⚯🌟 **ดรอปหีบเฉพาะบอส!!** **${SHOP_ITEMS.box_hallows.name}** ×1!!`
+          `🕯️🌟 **ดรอปหีบเฉพาะบอส!!** **${SHOP_ITEMS.box_hallows.name}** ×1!! *(เก็บในคลัง → กด 🎒 เปิดกล่องในคลัง)*`
         );
       } else if (Math.random() < 0.55 && SHOP_ITEMS.box_wizard) {
         ecoUser.inventory.box_wizard = (ecoUser.inventory.box_wizard || 0) + 1;
-        drops.push(`🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS.box_wizard.name}** ×1`);
+        drops.push(`🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS.box_wizard.name}** ×1 *(เก็บในคลัง → กด 🎒 เปิดกล่องในคลัง)*`);
       }
     } else if (Math.random() < 0.25) {
       const fallbackKey =
@@ -1000,7 +1000,7 @@ function grantDungeonVictoryRewards(userId, spec) {
       ecoUser.inventory[fallbackKey] =
         (ecoUser.inventory[fallbackKey] || 0) + 1;
       drops.push(
-        `🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS[fallbackKey].name}** ×1`
+        `🎁 **กล่องสุ่มดรอป:** **${SHOP_ITEMS[fallbackKey].name}** ×1 *(เก็บในคลัง → กด 🎒 เปิดกล่องในคลัง)*`
       );
     }
   }

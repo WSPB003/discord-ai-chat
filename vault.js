@@ -572,6 +572,9 @@ function buildVaultView(userId, displayName, notice = "") {
         `🪬 **กำไล:** ${braceLine}${totalGearLine}\n\n` +
         `💰 เงินสด: **${user.galleons.toLocaleString()} G** • 🔐 ธนาคาร: **${(user.bankBalance || 0).toLocaleString()} G**\n` +
         `💧 แรงเริ่ม: **${maxSt}/100** • 📊 คลัง: **${usedSlots}/${MAX_VAULT_SLOTS} ช่อง**` +
+        (totalStoredBoxes > 0
+          ? `\n🎒 **กล่องสุ่มในคลัง (${totalStoredBoxes} กล่อง):** กดปุ่ม **🎒 เปิดกล่องในคลัง (${totalStoredBoxes})** ด้านล่างเพื่อเปิดได้เลย!`
+          : "") +
         `${formatActiveBuffsLine(user.buffs)}`
     )
     .addFields(
@@ -702,8 +705,8 @@ function buildVaultView(userId, displayName, notice = "") {
     actionRow.addComponents(
       new ButtonBuilder()
         .setCustomId("gacha:stash_open_menu")
-        .setLabel(`เปิดกล่องสุ่ม (${totalStoredBoxes})`)
-        .setEmoji("🎲")
+        .setLabel(`เปิดกล่องในคลัง (${totalStoredBoxes})`)
+        .setEmoji("🎒")
         .setStyle(ButtonStyle.Primary)
     );
   }

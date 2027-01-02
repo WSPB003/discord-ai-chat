@@ -650,8 +650,9 @@ function buildGachaMenuView(userId, notice = "") {
         `• ⚔️ **หีบนักล่าบอส (\`400,000 G\`):** 🌟 SSR 70% / 👑 MYTHIC 30% *(เกียร์สังหารบอส + น้ำยาคลั่ง +75% DMG)*\n` +
         `• 🔥 **หีบราชันย์สังหารบอส (\`700,000 G\`):** 🌟 SSR 45% / 👑 MYTHIC 55% *(ลุ้นเซตราชันย์ & จักรพรรดิ + ตราเทพ +110%)*\n` +
         `• 🌌 **หีบจักรพรรดิพิชิตอเวจี (\`1,000,000 G\`):** 👑 **MYTHIC+ 85%** / 🌟 SSR 15% *(เซตจักรพรรดิทลายดาราแรงสุดในเกม!)*\n` +
-        `• ⚯ **หีบเครื่องรางยมทูต SSR (\`ดรอปบอสเท่านั้น!\`):** 🌟 SSR 82% / 👑 MYTHIC 18% *(เฉพาะบอสดันเจี้ยนเครื่องรางยมทูต)*\n\n` +
-        `🛒 *กด **เปิดทันที** ด้านล่าง หรือ **ซื้อเก็บเข้าคลัง** ไว้เปิดทีหลัง / ส่งให้เพื่อน / ใส่อั่งเปาก็ได้!*`
+        `• 🕯️ **หีบเครื่องรางยมทูต SSR (\`ดรอปบอสเท่านั้น!\`):** 🌟 SSR 82% / 👑 MYTHIC 18% *(เฉพาะบอสดันเจี้ยนเครื่องรางยมทูต)*\n\n` +
+        `⚡ **แถวปุ่มบน (เปิดสด):** จ่ายเงินแล้วหมุนเปิดทันที\n` +
+        `📍 **ซื้อเก็บ / กล่องดรอปจากบอสไปอยู่ไหน?** จะเก็บไว้ใน **📦 คลังเก็บของ** → กดปุ่ม **🎒 เปิดกล่องในคลัง** ด้านล่าง *(หรือหน้า #ตรอกไดแอกอน / ในคลังเก็บของ)* เพื่อเปิดทีละ 1 หรือเปิดรวด ×5 / ×10 ได้เลย!`
     )
     .setColor(0x9b59b6);
 
@@ -662,19 +663,19 @@ function buildGachaMenuView(userId, notice = "") {
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("gacha:open:student_box")
-      .setLabel(`นักเรียน (${fmt(GACHA_BOXES.student_box.price)} G)`)
+      .setLabel("เปิดสด: นักเรียน (4K)")
       .setEmoji("📦")
       .setStyle(ButtonStyle.Primary)
       .setDisabled(user.galleons < GACHA_BOXES.student_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:wizard_box")
-      .setLabel(`พ่อมด (${fmt(GACHA_BOXES.wizard_box.price)} G)`)
+      .setLabel("เปิดสด: พ่อมด (10K)")
       .setEmoji("🔮")
       .setStyle(ButtonStyle.Success)
       .setDisabled(user.galleons < GACHA_BOXES.wizard_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:ssr_box")
-      .setLabel(`หีบ SSR (${fmt(GACHA_BOXES.ssr_box.price)} G)`)
+      .setLabel("เปิดสด: หีบ SSR (100K)")
       .setEmoji("👑")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(user.galleons < GACHA_BOXES.ssr_box.price)
@@ -683,19 +684,19 @@ function buildGachaMenuView(userId, notice = "") {
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("gacha:open:boss_slayer_box")
-      .setLabel("นักล่าบอส (400K)")
+      .setLabel("เปิดสด: นักล่าบอส (400K)")
       .setEmoji("⚔️")
       .setStyle(ButtonStyle.Primary)
       .setDisabled(user.galleons < GACHA_BOXES.boss_slayer_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:boss_overlord_box")
-      .setLabel("ราชันย์บอส (700K)")
+      .setLabel("เปิดสด: ราชันย์ (700K)")
       .setEmoji("🔥")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(user.galleons < GACHA_BOXES.boss_overlord_box.price),
     new ButtonBuilder()
       .setCustomId("gacha:open:boss_emperor_box")
-      .setLabel("จักรพรรดิ (1M)")
+      .setLabel("เปิดสด: จักรพรรดิ (1M)")
       .setEmoji("🌌")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(user.galleons < GACHA_BOXES.boss_emperor_box.price)
@@ -714,7 +715,7 @@ function buildGachaMenuView(userId, notice = "") {
           ? `เปิดกล่องในคลัง (${stored.total})`
           : "เปิดกล่องในคลัง"
       )
-      .setEmoji("🎁")
+      .setEmoji("🎒")
       .setStyle(stored.total > 0 ? ButtonStyle.Success : ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("gacha:rates")
@@ -750,7 +751,9 @@ function buildStashBuyMenuView(userId, notice = "") {
     .setDescription(
       `${header}💰 เงินสดของคุณ: **${fmt(user.galleons)} G**\n` +
         `🎒 **กล่องในคลังตอนนี้:** ${storedSummary}\n\n` +
-        `เลือกชนิดกล่องที่ต้องการซื้อเก็บเข้าคลังด้านล่าง *(แถวบน: กล่องทั่วไป/SSR • แถวล่าง: ⚔️ กล่องตีบอส 400K / 700K / 1M — ขายคืนร้านไม่ได้)*`
+        `📦 **ซื้อแล้วเก็บที่ไหน?** กล่องที่ซื้อจะถูกเก็บไว้ใน **📦 คลังเก็บของ** อัตโนมัติ *(ส่งให้เพื่อน / ใส่อั่งเปาได้ • ขายคืนร้านไม่ได้)*\n` +
+        `👉 **กดเปิดที่ไหน?** กดปุ่ม **🎒 เปิดกล่องในคลัง** ด้านล่างนี้, หน้า **#ตรอกไดแอกอน**, หรือใน **📦 คลังเก็บของ** ได้เลย!\n\n` +
+        `เลือกชนิดกล่องที่ต้องการซื้อเก็บด้านล่าง *(แถวบน: กล่องทั่วไป/SSR • แถวล่าง: ⚔️ กล่องตีบอส 400K / 700K / 1M)*`
     )
     .setColor(0x3498db);
 
@@ -831,24 +834,24 @@ function buildStashBuyQtyView(userId, boxKey, notice = "") {
       `${header}💰 **ราคาต่อกล่อง:** **${fmt(box.price)} G** *(เงินสดของคุณ: **${fmt(user.galleons)} G**)*\n` +
         `🎒 **มีเก็บในคลังตอนนี้:** **×${owned} กล่อง**\n` +
         `🔢 **ซื้อได้สูงสุดตอนนี้:** **${maxAfford} กล่อง** *(สูงสุด ${MAX_STASH_BUY_QTY} กล่อง/ครั้ง)*\n\n` +
-        `เลือกจำนวนที่ต้องการซื้อเก็บเข้าคลัง หรือกด **✏️ พิมพ์จำนวนเอง** ได้เลยครับ`
+        `📦 *เมื่อซื้อแล้วกล่องจะถูกเก็บไว้ใน **คลังเก็บของ** — กดปุ่มสีเขียว **🎁 เปิดกล่องนี้เลย** ด้านล่าง หรือเปิดจาก **📦 คลังเก็บของ / หน้า #ตรอกไดแอกอน** ได้ทุกเมื่อ!*`
     )
     .setColor(0x2ecc71);
 
   const qtyRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`gacha:stash_buy_qty:${boxKey}:1`)
-      .setLabel(`ซื้อ ×1 (${fmt(box.price)} G)`)
+      .setLabel(`ซื้อเก็บ ×1 (${fmt(box.price)} G)`)
       .setStyle(ButtonStyle.Primary)
       .setDisabled(maxAfford < 1),
     new ButtonBuilder()
       .setCustomId(`gacha:stash_buy_qty:${boxKey}:5`)
-      .setLabel(`ซื้อ ×5 (${fmt(box.price * 5)} G)`)
+      .setLabel(`ซื้อเก็บ ×5 (${fmt(box.price * 5)} G)`)
       .setStyle(ButtonStyle.Primary)
       .setDisabled(maxAfford < 5),
     new ButtonBuilder()
       .setCustomId(`gacha:stash_buy_qty:${boxKey}:10`)
-      .setLabel(`ซื้อ ×10 (${fmt(box.price * 10)} G)`)
+      .setLabel(`ซื้อเก็บ ×10 (${fmt(box.price * 10)} G)`)
       .setStyle(ButtonStyle.Success)
       .setDisabled(maxAfford < 10)
   );
@@ -861,16 +864,21 @@ function buildStashBuyQtyView(userId, boxKey, notice = "") {
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(maxAfford < 1),
     new ButtonBuilder()
+      .setCustomId(`gacha:stash_open_single:${boxKey}`)
+      .setLabel(owned > 0 ? `เปิดกล่องนี้เลย (×${owned})` : "เปิดกล่องนี้เลย")
+      .setEmoji("🎁")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(owned <= 0),
+    new ButtonBuilder()
+      .setCustomId("gacha:stash_open_menu")
+      .setLabel("กล่องในคลังทั้งหมด")
+      .setEmoji("🎒")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
       .setCustomId("gacha:stash_buy_menu")
       .setLabel("เลือกกล่องอื่น")
       .setEmoji("⬅️")
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId("gacha:stash_open_menu")
-      .setLabel("ไปเปิดกล่องในคลัง")
-      .setEmoji("🎁")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(owned <= 0)
+      .setStyle(ButtonStyle.Secondary)
   );
 
   return { embeds: [embed], components: [qtyRow, ctrlRow], files: [] };
@@ -1214,7 +1222,9 @@ async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
       buildStashBuyQtyView(
         userId,
         boxKey,
-        `✅ ซื้อ ${res.box.emoji} **${res.box.name}** ×${res.qty} เก็บเข้าคลังเรียบร้อย! *(จ่าย -${fmt(res.totalCost)} G • ในคลังตอนนี้ ×${res.ownedNow} กล่อง)*`
+        `✅ **ซื้อเก็บเข้าคลังสำเร็จ!!** ${res.box.emoji} **${res.box.name}** ×${res.qty} *(จ่าย -${fmt(res.totalCost)} G)*\n` +
+          `📦 **เก็บไว้ที่:** **คลังเก็บของของคุณ** *(มีกล่องนี้ทั้งหมด ×${res.ownedNow} กล่อง)*\n` +
+          `👉 **วิธีเปิด:** กดปุ่มสีเขียว **🎁 เปิดกล่องนี้เลย** ด้านล่าง หรือเข้า **📦 คลังเก็บของ → 🎒 เปิดกล่องในคลัง** / หน้า **#ตรอกไดแอกอน → 🎒 เปิดกล่องในคลัง** ได้ทุกเมื่อ!`
       )
     );
     return true;
@@ -1257,6 +1267,7 @@ async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
       action === "stash_buy_qty" ||
       action === "stash_buy_modal" ||
       action === "stash_open_menu" ||
+      action === "stash_open_single" ||
       action === "stash_open")
   ) {
     const lockedPayload = {
@@ -1342,7 +1353,9 @@ async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
       ? buildStashBuyQtyView(
           userId,
           boxKey,
-          `✅ ซื้อ ${res.box.emoji} **${res.box.name}** ×${res.qty} เก็บเข้าคลังเรียบร้อย! *(จ่าย -${fmt(res.totalCost)} G • ในคลังตอนนี้ ×${res.ownedNow} กล่อง)*`
+          `✅ **ซื้อเก็บเข้าคลังสำเร็จ!!** ${res.box.emoji} **${res.box.name}** ×${res.qty} *(จ่าย -${fmt(res.totalCost)} G)*\n` +
+            `📦 **เก็บไว้ที่:** **คลังเก็บของของคุณ** *(มีกล่องนี้ทั้งหมด ×${res.ownedNow} กล่อง)*\n` +
+            `👉 **วิธีเปิด:** กดปุ่มสีเขียว **🎁 เปิดกล่องนี้เลย** ด้านล่าง หรือเข้า **📦 คลังเก็บของ → 🎒 เปิดกล่องในคลัง** / หน้า **#ตรอกไดแอกอน → 🎒 เปิดกล่องในคลัง** ได้ทุกเมื่อ!`
         )
       : buildStashBuyQtyView(userId, boxKey, res.error);
     if (isFromEphemeral) {
@@ -1355,6 +1368,17 @@ async function handleGachaInteraction(interaction, { fastMode = false } = {}) {
 
   if (action === "stash_open_menu") {
     const payload = buildStashOpenMenuView(userId);
+    if (isFromEphemeral) {
+      await interaction.update({ ...payload, attachments: [] });
+    } else {
+      await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
+  if (action === "stash_open_single") {
+    const boxKey = parts[2];
+    const payload = buildStashOpenSingleBoxView(userId, boxKey);
     if (isFromEphemeral) {
       await interaction.update({ ...payload, attachments: [] });
     } else {
